@@ -167,7 +167,7 @@ test.describe('AgentOS operator mailbox mounted delivery journey (#15377)', () =
                   controllerId  = viewportState.controller.id;
             const viewportDom = page.locator('.agent-os-viewport');
 
-            for (const theme of ['neo-theme-neo-light', 'neo-theme-neo-dark']) {
+            for (const theme of ['neo-theme-fleet-light', 'neo-theme-fleet-dark']) {
                 await app.callMethod(controllerId, 'setTheme', [theme, false]);
                 await expect.poll(async () => (await app.getComponent(viewport.properties.id, ['theme'])).theme).toBe(theme);
                 await expect(viewportDom).toHaveClass(new RegExp(`\\b${theme}\\b`));

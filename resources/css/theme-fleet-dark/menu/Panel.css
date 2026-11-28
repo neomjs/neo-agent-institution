@@ -1,0 +1,3 @@
+:where(.neo-theme-fleet-dark) { /* .neo-menu */
+    --neo-menu-border-color: var(--neo-sem-color-border-default);
+}

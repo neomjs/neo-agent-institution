@@ -85,7 +85,10 @@ test.describe('System keeper-view — visual baseline (populated plane cards)', 
                 `${DRIVER}?picture=${encodeURIComponent(JSON.stringify(picture))}&t=${width}`);
 
             expect(result.success, `systemPlanes driver: ${result.error?.message ?? ''}`).toBe(true);
-            await expect(page.locator('.fm-plane-card')).toHaveCount(rows.length, {timeout: 30000});
+            const cards = page.locator('.fm-plane-card');
+
+            await expect(cards).toHaveCount(rows.length, {timeout: 30000});
+            await expect(cards.first()).toHaveCSS('background-color', 'rgb(20, 26, 35)');
             await page.evaluate(() => document.fonts.ready);
 
             await expect(page.locator('.fm-system-view')).toHaveScreenshot(`system-view-populated-${width}.png`)
@@ -218,7 +221,7 @@ test.describe('System keeper-view — the reviewed seat move on the FM skin (#58
                 nextSkin  = async skin => {
                     await toggle.focus();
                     await page.keyboard.press('Enter');
-                    await expect(page.locator(`.agent-os-viewport.neo-theme-neo-${skin}`), `the switch reaches ${skin}`).toBeVisible();
+                    await expect(page.locator(`.agent-os-viewport.neo-theme-fleet-${skin}`), `the switch reaches ${skin}`).toBeVisible();
                     await toggle.blur();
                     await page.evaluate(() => document.fonts.ready)
                 },

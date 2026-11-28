@@ -4,25 +4,26 @@ import {sampleRoster}                          from '../../fixture/fleetSample.m
 import {expect, landFleetRoster, landFleetSample, test} from '../../fixtures.mjs';
 
 const
-    engineGlobal  = '/dist/development/css/theme-neo/Global.css',
-    fleetGlobal   = '/dist/development/css/theme-neo/apps/agentos/Global.css',
+    themeGlobal  = '/dist/development/css/theme-fleet/Global.css',
+    fleetGlobal   = '/dist/development/css/theme-fleet/apps/agentos/Global.css',
     paintRoles    = {
-        backgroundColor: '--neo-color-background-accent',
+        backgroundColor: '--neo-tooltip-background-color',
         color          : '--neo-color-text-on-accent'
     };
 
 /**
- * @summary Resolves the expected tooltip colors from the installed Engine and Fleet source sheets.
+ * @summary Resolves the expected tooltip colors from the Fleet theme and product palette source sheets.
  * @param {String} scheme
  * @returns {Promise<Object>}
  */
 async function resolveFleetTooltipPaint(scheme) {
     const {readThemeDeclarations, resolveValue} = await import('../../../../node_modules/neo.mjs/buildScripts/util/check-theme-palette.mjs');
-    const theme = `neo-theme-neo-${scheme}`;
+    const theme = `neo-theme-fleet-${scheme}`;
     const read = path => readThemeDeclarations(readFileSync(new URL(path, import.meta.url), 'utf8')).get(theme);
     const declarations = new Map([
-        ...read('../../../../node_modules/neo.mjs/resources/css/theme-neo/Global.css'),
-        ...read('../../../../resources/css/theme-neo/apps/agentos/Global.css')
+        ...read('../../../../resources/css/theme-fleet/Global.css'),
+        ...read('../../../../resources/css/theme-fleet/apps/agentos/Global.css'),
+        ...read('../../../../resources/css/theme-fleet/tooltip/Base.css')
     ]);
 
     return Object.fromEntries(Object.entries(paintRoles).map(([property, role]) => {
@@ -90,7 +91,7 @@ function readFleetCanvasPaint(page) {
  * @returns {Promise<void>}
  */
 async function expectFleetTooltipPaint(page, trigger, text, surface, proof) {
-    const paths = [engineGlobal, fleetGlobal];
+    const paths = [themeGlobal, fleetGlobal];
     const links = await page.evaluate(() => Array.from(document.styleSheets, sheet => sheet.href && new URL(sheet.href).pathname));
     const requests = proof.responses.get(page);
 
@@ -180,11 +181,11 @@ test.describe('AgentOS Fleet cockpit — agent-detail pop-out round-trip (Neural
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.agent-shell')).toBeVisible({timeout: 60000});
 
-        const theme = `neo-theme-neo-${scheme}`,
+        const theme = `neo-theme-fleet-${scheme}`,
               themePattern = new RegExp(`\\b${theme}\\b`),
               effectiveTheme = locator => locator.evaluate(node => {
                   for (let current = node; current; current = current.parentElement) {
-                      const value = [...current.classList].find(name => /^neo-theme-neo-(light|dark)$/.test(name));
+                      const value = [...current.classList].find(name => /^neo-theme-fleet-(light|dark)$/.test(name));
                       if (value) return value;
                   }
                   return null
@@ -302,9 +303,9 @@ test.describe('AgentOS Fleet cockpit — agent-detail pop-out round-trip (Neural
 
             if (scheme === 'dark') {
                 await page.locator('.agent-theme-button').click();
-                await expect(page.locator('body')).toHaveClass(/\bneo-theme-neo-light\b/);
-                await expect(popup.locator('body')).toHaveClass(/\bneo-theme-neo-light\b/);
-                await expect.poll(() => effectiveTheme(popup.locator('.fm-agent-detail'))).toBe('neo-theme-neo-light');
+                await expect(page.locator('body')).toHaveClass(/\bneo-theme-fleet-light\b/);
+                await expect(popup.locator('body')).toHaveClass(/\bneo-theme-fleet-light\b/);
+                await expect.poll(() => effectiveTheme(popup.locator('.fm-agent-detail'))).toBe('neo-theme-fleet-light');
 
                 const lightProof = {...paletteProof, expected: await resolveFleetTooltipPaint('light')};
 
@@ -407,7 +408,7 @@ test.describe('AgentOS Fleet cockpit — agent-detail pop-out round-trip (Neural
             const track     = response => {
                 const path = new URL(response.url()).pathname;
 
-                if (path === engineGlobal || path === fleetGlobal) {
+                if (path === themeGlobal || path === fleetGlobal) {
                     const window = response.frame().page();
                     const sheets = responses.get(window) ?? new Map();
 

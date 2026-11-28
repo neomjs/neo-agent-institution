@@ -186,8 +186,8 @@ test.describe('AgentOS fleet cockpit — the drill round-trip journey (card → 
               originalTheme   = popupViewport.properties.theme,
               narrowDetail    = popup.locator('.fm-agent-detail'),
               narrowThemeTags = [
-                  ['neo-theme-neo-dark',  'dark'],
-                  ['neo-theme-neo-light', 'light']
+                  ['neo-theme-fleet-dark',  'dark'],
+                  ['neo-theme-fleet-light', 'light']
               ];
 
         try {

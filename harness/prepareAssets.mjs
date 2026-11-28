@@ -5,18 +5,14 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import path                           from 'node:path';
 
 import {newestMtime} from '../node_modules/neo.mjs/buildScripts/util/developmentThemeAssets.mjs';
+import {REQUIRED_ASSET_PATHS} from './contentPolicy.mjs';
 
 const
     harnessDir = path.dirname(fileURLToPath(import.meta.url)),
     repoRoot   = path.resolve(harnessDir, '..'),
-    assets     = {
-        dark       : 'dist/development/css/theme-neo-dark/Global.css',
-        fontAwesome: 'node_modules/@fortawesome/fontawesome-free/css/all.min.css',
-        light      : 'dist/development/css/theme-neo-light/Global.css',
-        logo       : 'resources/images/logo/neo_logo_primary.svg',
-        map        : 'resources/theme-map.json',
-        source     : 'dist/development/css/src/Global.css'
-    };
+    assets     = REQUIRED_ASSET_PATHS.map(asset => asset.slice(1)),
+    cssAssets  = assets.filter(asset => asset.startsWith('dist/development/css/')),
+    fontAsset  = 'node_modules/@fortawesome/fontawesome-free/css/all.min.css';
 
 /**
  * @summary Returns whether a generated harness asset exists in the repo checkout.
@@ -71,7 +67,7 @@ export function buildThemes({spawnFn = spawn} = {}) {
 function themesAreStale() {
     const newestSource = newestMtime(path.join(repoRoot, 'resources', 'css'), '.css');
 
-    return [assets.dark, assets.light, assets.source].some(asset => {
+    return cssAssets.some(asset => {
         try {
             return fs.statSync(path.join(repoRoot, asset)).mtimeMs < newestSource
         } catch {
@@ -90,7 +86,7 @@ function themesAreStale() {
  */
 export async function prepareAssets({spawnFn = spawn} = {}) {
     const state = Object.fromEntries(
-        await Promise.all(Object.entries(assets).map(async ([key, value]) => [key, await assetExists(value)]))
+        await Promise.all(assets.map(async asset => [asset, await assetExists(asset)]))
     );
 
     if (Object.values(state).every(Boolean) && !themesAreStale()) {
@@ -103,14 +99,14 @@ export async function prepareAssets({spawnFn = spawn} = {}) {
         return
     }
 
-    if (!state.fontAwesome) {
+    if (!state[fontAsset]) {
         throw new Error('Harness source mode requires the repo-root dependencies; run npm install from the repo root')
     }
 
     await buildThemes({spawnFn});
 
     const missing = (await Promise.all(
-        Object.values(assets).map(async asset => [asset, await assetExists(asset)])
+        assets.map(async asset => [asset, await assetExists(asset)])
     )).filter(([, exists]) => !exists).map(([asset]) => asset);
 
     if (missing.length > 0) {

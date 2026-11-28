@@ -426,7 +426,7 @@ test.describe('AgentOS Fleet activity — buffered history possession (Neural Li
             controllerId  = viewportState.controller.id,
             viewport      = page.locator('.agent-os-viewport').first();
 
-        for (const theme of ['neo-theme-neo-light', 'neo-theme-neo-dark']) {
+        for (const theme of ['neo-theme-fleet-light', 'neo-theme-fleet-dark']) {
             await app.callMethod(controllerId, 'setTheme', [theme, false]);
             await expect(viewport).toHaveClass(new RegExp(`(?:^|\\s)${theme}(?:\\s|$)`));
             await page.evaluate(() => document.fonts.ready);

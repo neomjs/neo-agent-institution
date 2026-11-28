@@ -216,7 +216,7 @@ test.describe('AgentOS Fleet activity — All A2A and involves me', () => {
             if (skin === 'light') {
                 await page.locator('.agent-theme-button').focus();
                 await page.keyboard.press('Enter');
-                await expect(page.locator('.agent-os-viewport.neo-theme-neo-light')).toBeVisible()
+                await expect(page.locator('.agent-os-viewport.neo-theme-fleet-light')).toBeVisible()
             }
 
             await page.mouse.move(0, 0);

@@ -117,11 +117,11 @@ test.describe('AgentOS instance switcher — framework menu behavior', () => {
             // The menu is a body-level floating component, so each open must synchronize the
             // current viewport skin instead of retaining its creation-time theme class.
             for (const tag of ['dark', 'light']) {
-                await app.setProperties(viewportId, {theme: `neo-theme-neo-${tag}`});
-                await expect(page.locator('.agent-os-viewport').first()).toHaveClass(new RegExp(`neo-theme-neo-${tag}`));
+                await app.setProperties(viewportId, {theme: `neo-theme-fleet-${tag}`});
+                await expect(page.locator('.agent-os-viewport').first()).toHaveClass(new RegExp(`neo-theme-fleet-${tag}`));
                 await trigger.click();
                 await expect(menu).toBeVisible();
-                await expect(menu).toHaveClass(new RegExp(`neo-theme-neo-${tag}`));
+                await expect(menu).toHaveClass(new RegExp(`neo-theme-fleet-${tag}`));
                 await page.keyboard.press('Escape');
                 await expect(menu).toBeHidden()
             }
@@ -133,7 +133,7 @@ test.describe('AgentOS instance switcher — framework menu behavior', () => {
             }
 
             await app.setProperties(switcherId, {boundProfileId: originalBoundProfileId});
-            await app.setProperties(viewportId, {theme: 'neo-theme-neo-dark'})
+            await app.setProperties(viewportId, {theme: 'neo-theme-fleet-dark'})
         }
     })
 });

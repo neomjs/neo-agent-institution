@@ -195,7 +195,7 @@ test.describe('AgentOS fleet roster — semantic list selection + stable animate
 
         // BOTH THEMES: base list chrome stays fully neutral; item and card rectangles coincide;
         // the selected treatment belongs to the card, while pointer selection has no focus outline.
-        for (const theme of ['neo-theme-neo-dark', 'neo-theme-neo-light']) {
+        for (const theme of ['neo-theme-fleet-dark', 'neo-theme-fleet-light']) {
             await app.callMethod(controllerId, 'setTheme', [theme, false]);
             await expect.poll(async () => (await app.getComponent(viewport.properties.id, ['theme'])).theme, {
                 message: `the viewport re-themes to ${theme}`, timeout: 15000, intervals: [250]
@@ -268,8 +268,8 @@ test.describe('AgentOS fleet roster — semantic list selection + stable animate
             expect(skin.selected.cardOutline, `${theme}: pointer selection is not keyboard focus`).toBe('none')
         }
 
-        await app.callMethod(controllerId, 'setTheme', ['neo-theme-neo-dark', false]);
-        await expect.poll(async () => (await app.getComponent(viewport.properties.id, ['theme'])).theme).toBe('neo-theme-neo-dark');
+        await app.callMethod(controllerId, 'setTheme', ['neo-theme-fleet-dark', false]);
+        await expect.poll(async () => (await app.getComponent(viewport.properties.id, ['theme'])).theme).toBe('neo-theme-fleet-dark');
 
         // KEYBOARD: Navigator moves focus without changing selection; the focus ring paints the card,
         // never the li. Enter then selects the focused resident and re-targets both panes. The

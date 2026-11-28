@@ -39,7 +39,7 @@ const railHeader = (iconCls, route, text) => ({iconCls, route, text, tooltip: {t
  * cockpit, the default), **Observatory** (the Golden Path's graph neighbourhood as a 3D scene, the whole view), **System** (the connected instance's engine room: plane health from the
  * orchestrator's deployment-state picture, observe-only), **Accounts** (identity setup), **Chat**
  * (prompt → live pane, the dockable work-area seam). The Fleet keeper-view renders the roster as CARDS (the design SSOT), not a
- * data-grid table. Renders through `neo-theme-neo-dark` / `neo-theme-neo-light`.
+ * data-grid table. Renders through `neo-theme-fleet-dark` / `neo-theme-fleet-light`.
  *
  * The Viewport is also the composition authority between two deliberately separate projections:
  * Accounts owns `AgentDefinitions`, while FleetCockpit's liveness owner fills `FleetRoster`, which this

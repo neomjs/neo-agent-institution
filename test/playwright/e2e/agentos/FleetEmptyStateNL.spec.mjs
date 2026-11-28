@@ -110,7 +110,7 @@ test.describe('AgentOS fleet roster — the empty fleet\'s first-run CTA (#69)',
                 controllerId  = viewportState.controller.id,
                 viewportDom   = page.locator('.agent-os-viewport');
 
-            for (const theme of ['neo-theme-neo-dark', 'neo-theme-neo-light']) {
+            for (const theme of ['neo-theme-fleet-dark', 'neo-theme-fleet-light']) {
                 await app.callMethod(controllerId, 'setTheme', [theme, false]);
                 await expect(viewportDom).toHaveClass(new RegExp(`\\b${theme}\\b`));
 

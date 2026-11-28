@@ -857,25 +857,32 @@ test.describe('Agent OS — the Observatory keeper-view (NL)', () => {
         // Light-theme WCAG contrast check on .fm-observatory-selected-facts (>= 4.5 : 1)
         await rows.nth(18).click();
         await expect(facts).toBeVisible();
-        await page.evaluate(() => {
-            document.documentElement.classList.remove('neo-theme-neo-dark');
-            document.documentElement.classList.add('neo-theme-neo-light');
-            document.body?.classList.remove('neo-theme-neo-dark');
-            document.body?.classList.add('neo-theme-neo-light');
-        });
+        await page.locator('.agent-theme-button').click();
+        await expect(page.locator('.agent-os-viewport.neo-theme-fleet-light')).toBeVisible();
         const contrast = await pane.evaluate(paneEl => {
             const
                 factsEl = paneEl.querySelector('.fm-observatory-selected-facts'),
-                parse   = rgb => rgb.match(/\d+(\.\d+)?/g).slice(0, 3).map(v => {
-                    const c = Number(v) / 255;
-                    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-                }),
+                canvas  = document.createElement('canvas');
+
+            canvas.width = canvas.height = 1;
+
+            const context = canvas.getContext('2d', {willReadFrequently: true}),
+                  parse   = color => {
+                      context.clearRect(0, 0, 1, 1);
+                      context.fillStyle = color;
+                      context.fillRect(0, 0, 1, 1);
+
+                      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(value => {
+                          const channel = value / 255;
+                          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+                      })
+                  },
                 lum     = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
                 fg      = lum(parse(getComputedStyle(factsEl).color)),
                 bg      = lum(parse(getComputedStyle(paneEl).backgroundColor));
             return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
         });
-        expect(contrast, 'facts contrast in neo-theme-neo-light meets 4.5:1').toBeGreaterThanOrEqual(4.5)
+        expect(contrast, 'facts contrast in neo-theme-fleet-light meets 4.5:1').toBeGreaterThanOrEqual(4.5)
     });
 
     test('the Nodes filter finds a session past the 500-row budget by title or kind, offers Open in Memories, and names a way out on no match (#958 AC-4, AC-5)', async ({page, neuralLink}) => {

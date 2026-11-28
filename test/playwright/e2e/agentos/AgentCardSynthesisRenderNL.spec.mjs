@@ -372,13 +372,13 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
             }
         };
 
-        for (const theme of ['neo-theme-neo-dark', 'neo-theme-neo-light']) {
+        for (const theme of ['neo-theme-fleet-dark', 'neo-theme-fleet-light']) {
             await app.callMethod(controllerId, 'setTheme', [theme, false]);
             await expect.poll(async () => (await app.getComponent(viewport.properties.id, ['theme'])).theme, {
                 message: `the viewport re-themes to ${theme}`, timeout: 15000, intervals: [250]
             }).toBe(theme);
 
-            await captureWidthMatrix(theme.replace('neo-theme-neo-', ''))
+            await captureWidthMatrix(theme.replace('neo-theme-fleet-', ''))
         }
 
         // Motion contract: the ghost hover animates with the app's motion tokens, and the

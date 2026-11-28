@@ -1,0 +1,5 @@
+:where(.neo-theme-fleet-light) { /* .neo-box-label */
+    --neo-boxlabel-background-color: #fff;
+    --neo-boxlabel-border          : 1px solid #ddd;
+    --neo-boxlabel-color           : #000;
+}

@@ -1,0 +1,3 @@
+:where(.neo-theme-fleet-dark) { /* .neo-calendars-list */
+    --neo-calendars-list-edit-icon-color: var(--neo-sem-color-icon-primary-default);
+}

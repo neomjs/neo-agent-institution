@@ -56,7 +56,7 @@ class ViewportController extends Controller {
             if (value) {
                 me.setTheme(value, false)
             } else if (Neo.config.prefersDarkTheme) {
-                me.setTheme('neo-theme-neo-dark', false)
+                me.setTheme('neo-theme-fleet-dark', false)
             }
         });
 
@@ -816,7 +816,7 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Toggles the harness between the Neo dark and light themes, from the one on screen: with no
+     * @summary Toggles the harness between Fleet Dark and Fleet Light, from the one on screen: with no
      * theme stored and no dark preference the boot sets none, and the viewport shows the app's first
      * configured theme, which `getTheme()` answers where the `theme` config is still unset.
      * @param {Object} data
@@ -824,7 +824,7 @@ class ViewportController extends Controller {
     async onSwitchTheme(data) {
         let me       = this,
             oldTheme = me.component.getTheme(),
-            newTheme = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light';
+            newTheme = oldTheme === 'neo-theme-fleet-light' ? 'neo-theme-fleet-dark' : 'neo-theme-fleet-light';
 
         // A keyboard activation carries no coordinates. It used to reveal from 0,0 — a corner wipe
         // for an interaction that happened nowhere in particular; it now cross-fades, which is what
@@ -844,9 +844,13 @@ class ViewportController extends Controller {
      * @param {Boolean} [updateStorage=true]
      */
     setTheme(theme, updateStorage=true) {
+        if (typeof theme === 'string') {
+            theme = theme.replace(/^neo-theme-neo-(dark|light)$/, 'neo-theme-fleet-$1')
+        }
+
         let me      = this,
             btn     = me.getReference('theme-switch-button'),
-            iconCls = theme === 'neo-theme-neo-dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+            iconCls = theme === 'neo-theme-fleet-dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
 
         me.component.theme = theme;
         me.getReference('fleet-cockpit')?.syncVesselTheme(theme);

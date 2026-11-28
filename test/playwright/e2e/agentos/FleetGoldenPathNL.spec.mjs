@@ -75,7 +75,7 @@ test.describe('Fleet cockpit — the Golden Path pane (NL)', () => {
             [viewport]    = await app.queryComponent({className: 'AgentOS.view.Viewport'}, ['id']),
             viewportState = await app.getComponent(viewport.properties.id, ['controller']),
             land          = envelope => app.callMethod(cockpitState.controller.id, 'writeGoldenPath', [envelope]),
-            skins         = [['dark', 'neo-theme-neo-dark'], ['light', 'neo-theme-neo-light']],
+            skins         = [['dark', 'neo-theme-fleet-dark'], ['light', 'neo-theme-fleet-light']],
             settle        = async () => {
                 await page.mouse.move(8, 8);
                 await expect(page.locator('.neo-dashboard-dock-animating')).toHaveCount(0);

@@ -4,8 +4,8 @@ Source authority: #13022 and parent epic #13012. This file is the app-local cont
 
 ## Theme Pair
 
-- The harness loads `neo-theme-neo-dark` and `neo-theme-neo-light` from day one.
-- The app config lists `neo-theme-neo-dark` first, matching the harness baseline.
+- The harness loads `neo-theme-fleet-dark` and `neo-theme-fleet-light` from day one.
+- The app config lists `neo-theme-fleet-dark` first, matching the harness baseline.
 - When no saved preference exists, the controller applies dark mode if the browser prefers it.
 - Theme preference is stored under `agentosTheme` via the main-thread `LocalStorage` addon.
 - Child apps load the same theme pair so detached windows stay inside the same visual system.

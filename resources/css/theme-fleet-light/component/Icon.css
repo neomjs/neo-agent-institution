@@ -1,0 +1,4 @@
+:where(.neo-theme-fleet-light) {
+    --neo-icon-color    : inherit;
+    --neo-icon-font-size: inherit;
+}

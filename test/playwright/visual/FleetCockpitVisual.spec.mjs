@@ -847,10 +847,10 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
 
         // one click from the dark the viewport opens in, with no theme stored and no dark preference
         await page.locator('.agent-theme-button').click();
-        await expect(page.locator('.agent-os-viewport.neo-theme-neo-light'), 'the first click switches').toBeVisible();
+        await expect(page.locator('.agent-os-viewport.neo-theme-fleet-light'), 'the first click switches').toBeVisible();
 
         const light = await readContrast();
-        expect(light.theme, 'the light skin is on the viewport').toBe('neo-theme-neo-light');
+        expect(light.theme, 'the light skin is on the viewport').toBe('neo-theme-fleet-light');
         expect(light.contrast, 'the wordmark reads on the light band — it measured 1.04:1 before the ink binding').toBeGreaterThanOrEqual(4.5);
     });
 
@@ -1191,7 +1191,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
 
         await toggle.focus();
         await page.keyboard.press('Enter');
-        await expect(page.locator('.agent-os-viewport.neo-theme-neo-light'), 'the first activation switches').toBeVisible();
+        await expect(page.locator('.agent-os-viewport.neo-theme-fleet-light'), 'the first activation switches').toBeVisible();
         await toggle.blur();
         await page.evaluate(() => document.fonts.ready)
     };

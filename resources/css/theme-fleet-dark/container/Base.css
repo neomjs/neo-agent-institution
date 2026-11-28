@@ -1,0 +1,5 @@
+/* Match the installed Fleet container surface and inherited ink. */
+:where(.neo-theme-fleet-dark) {
+    --neo-container-background-color: #0d0f12;
+    --neo-container-color           : #f0f1f4;
+}

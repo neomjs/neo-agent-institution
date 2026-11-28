@@ -1,0 +1,3 @@
+:where(.neo-theme-fleet-dark) { /* .neo-calendar-timeaxis */
+    --neo-calendar-week-timeaxis-item-color: #999;
+}

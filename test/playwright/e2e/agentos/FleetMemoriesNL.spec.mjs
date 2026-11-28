@@ -459,7 +459,7 @@ test.describe('AgentOS Fleet memories — authenticated resident-tab journey (#1
                 [viewport] = await app.queryComponent({className: 'AgentOS.view.Viewport'}, ['id']),
                 viewportState = await app.getComponent(viewport.properties.id, ['controller']),
                 controllerId  = viewportState.controller.id,
-                skins         = [['dark', 'neo-theme-neo-dark'], ['light', 'neo-theme-neo-light']],
+                skins         = [['dark', 'neo-theme-fleet-dark'], ['light', 'neo-theme-fleet-light']],
                 setSkin       = async theme => {
                     await app.callMethod(controllerId, 'setTheme', [theme, false]);
                     await expect(page.locator('.agent-os-viewport')).toHaveClass(new RegExp(`(?:^|\\s)${theme}(?:\\s|$)`));

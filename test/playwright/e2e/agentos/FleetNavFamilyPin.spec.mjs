@@ -35,9 +35,9 @@ test.describe('AgentOS shell — the nav tab family, pinned per skin', () => {
 
         try {
             for (const tag of ['dark', 'light']) {
-                await app.setProperties(viewportId, {theme: `neo-theme-neo-${tag}`});
+                await app.setProperties(viewportId, {theme: `neo-theme-fleet-${tag}`});
                 await expect(page.locator('.agent-os-viewport').first(), `[${tag}] the skin is applied before any pin`)
-                    .toHaveClass(new RegExp(`neo-theme-neo-${tag}`));
+                    .toHaveClass(new RegExp(`neo-theme-fleet-${tag}`));
                 await page.evaluate(() => document.fonts.ready);
 
                 for (const [name, region] of [['keeper', keeper], ['south', south], ['rail', rail]]) {
@@ -46,7 +46,7 @@ test.describe('AgentOS shell — the nav tab family, pinned per skin', () => {
                 }
             }
         } finally {
-            await app.setProperties(viewportId, {theme: 'neo-theme-neo-dark'})
+            await app.setProperties(viewportId, {theme: 'neo-theme-fleet-dark'})
         }
     });
 });

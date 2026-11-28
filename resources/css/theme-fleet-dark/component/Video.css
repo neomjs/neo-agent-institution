@@ -1,0 +1,4 @@
+:where(.neo-theme-fleet-dark) { /* .neo-video */
+    --neo-video-ghost-color: rgba(200, 200, 200, 0.3);
+    --neo-video-ghost-size : 30px;
+}

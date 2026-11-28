@@ -148,7 +148,7 @@ test.describe('AgentOS operator mailbox — one window at boot, the next at the 
 test('older pages preserve the visible reading anchor, thread facts and selected detail', async ({page, neuralLink}) => {
     await neuralLink.routeConfig(page, config => ({
         ...config,
-        themes     : ['neo-theme-neo-dark', 'neo-theme-neo-light'],
+        themes     : ['neo-theme-fleet-dark', 'neo-theme-fleet-light'],
         useAiClient: true
     }));
     await page.goto('/test/playwright/component/apps/empty-viewport/index.html');
