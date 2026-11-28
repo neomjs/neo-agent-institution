@@ -1,0 +1,38 @@
+{
+  "engine": "7cb531044d98d63bce72a8747d53ff3fa429e15a",
+  "previousCandidate": "2528d5498942180b203e2e0dd3ce0ca61b7b482c",
+  "controlledFixture": true,
+  "candidateAppSha256": "d38f65ba64d24447d0c576044bacc9974990094133022a0999c7383cde228a00",
+  "compiledSheetsEqual": {
+    "app": true,
+    "dialog": true
+  },
+  "scopes": [
+    {
+      "theme": "neo-theme-fleet-light",
+      "checks": 30
+    },
+    {
+      "theme": "neo-theme-fleet-dark",
+      "checks": 30
+    },
+    {
+      "theme": "neo-theme-neo-light",
+      "checks": 30
+    },
+    {
+      "theme": "neo-theme-neo-dark",
+      "checks": 30
+    },
+    {
+      "theme": "neo-theme-light",
+      "checks": 30
+    },
+    {
+      "theme": "neo-theme-dark",
+      "checks": 30
+    }
+  ],
+  "differences": [],
+  "browser": "158.0.8127.38"
+}
