@@ -1,3 +1,13 @@
+/* Keep the installed flat dialog header in the two Fleet schemes. The Engine owns enabled hover. */
+:is(.neo-theme-fleet-dark, .neo-theme-fleet-light) .neo-dialog .neo-header-toolbar .neo-button {
+    height   : unset;
+    min-width: unset;
+
+    &:where(:not(.neo-dialog.neo-panel .neo-header-toolbar .neo-button:hover:not(.neo-disabled))) {
+        background-color: transparent;
+    }
+}
+
 /* The harness shell — everything scoped under the viewport root (its cls) for isolation:
    top chrome, the left-rail keeper-view nav, the agent-button hierarchy, and the Home/Chat surfaces.
    The instance, awaiting-merge and Nightshift menus are framework-floating document.body children, so
@@ -273,6 +283,12 @@
     --neo-button-ghost-color-hover: var(--fm-ink);
     --neo-button-ghost-color-pressed: var(--fm-ink);
 }
+/* The installed Fleet selection uses the same blue as its tooltip. */
+:is(.neo-theme-fleet-dark, .neo-theme-fleet-light) .neo-button-ghost:is(.fm-roster-sort, .fm-stream-mode-chip) {
+    --neo-button-ghost-background-color-pressed: var(--neo-sem-color-surface-primary-default);
+    --neo-button-ghost-color-pressed           : var(--neo-color-text-on-accent);
+}
+
 .agent-os-viewport.neo-viewport :where(.neo-button.neo-button-ghost):focus-visible,
 .fm-instance-menu :where(.neo-button.neo-button-ghost):focus-visible,
 .fm-awaiting-merge-menu :where(.neo-button.neo-button-ghost):focus-visible,

@@ -1,4 +1,4 @@
 /* The installed Fleet tooltip uses the Forge blue in both schemes. */
 :where(.neo-theme-fleet-dark, .neo-theme-fleet-light) {
-    --neo-tooltip-background-color: #3e63dd;
+    --neo-tooltip-background-color: var(--neo-sem-color-surface-primary-default);
 }

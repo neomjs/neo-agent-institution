@@ -15,6 +15,7 @@ import {
     reviveInstanceRoster,
     serializeInstanceRoster
 } from '../fleet/instanceRosterStorage.mjs';
+import {FLEET_THEME_STORAGE_KEY, resolveFleetTheme, serializeFleetTheme} from '../fleet/themePreference.mjs';
 
 /**
  * @class AgentOS.view.ViewportController
@@ -50,11 +51,13 @@ class ViewportController extends Controller {
         let me = this;
 
         Neo.main.addon.LocalStorage.readLocalStorageItem({
-            key     : 'agentosTheme',
+            key     : FLEET_THEME_STORAGE_KEY,
             windowId: me.windowId
         }).then(({value}) => {
-            if (value) {
-                me.setTheme(value, false)
+            const savedTheme = serializeFleetTheme(value);
+
+            if (savedTheme) {
+                me.setTheme(value, value !== savedTheme)
             } else if (Neo.config.prefersDarkTheme) {
                 me.setTheme('neo-theme-fleet-dark', false)
             }
@@ -839,14 +842,14 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Applies and persists the active harness theme.
+     * @summary Applies the Fleet theme and persists its rollback-compatible scheme name.
      * @param {String} theme
      * @param {Boolean} [updateStorage=true]
      */
     setTheme(theme, updateStorage=true) {
-        if (typeof theme === 'string') {
-            theme = theme.replace(/^neo-theme-neo-(dark|light)$/, 'neo-theme-fleet-$1')
-        }
+        theme = resolveFleetTheme(theme);
+
+        if (!theme) return;
 
         let me      = this,
             btn     = me.getReference('theme-switch-button'),
@@ -861,8 +864,8 @@ class ViewportController extends Controller {
 
         if (updateStorage) {
             Neo.main.addon.LocalStorage.updateLocalStorageItem({
-                key     : 'agentosTheme',
-                value   : theme,
+                key     : FLEET_THEME_STORAGE_KEY,
+                value   : serializeFleetTheme(theme),
                 windowId: me.windowId
             })
         }

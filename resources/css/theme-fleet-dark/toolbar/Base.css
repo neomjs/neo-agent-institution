@@ -1,4 +1,4 @@
 /* Match the installed Fleet toolbar surface. */
 :where(.neo-theme-fleet-dark) {
-    --neo-toolbar-background-color: #0d0f12;
+    --neo-toolbar-background-color: var(--neo-sem-color-surface-neutral-default);
 }
