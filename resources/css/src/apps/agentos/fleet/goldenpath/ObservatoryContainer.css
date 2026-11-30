@@ -42,23 +42,15 @@
             --neo-textfield-border-color             : var(--fm-line);
             --neo-textfield-border-color-active      : var(--fm-signal);
             --neo-textfield-border-color-hover       : var(--fm-ink-dim);
-            --neo-textfield-border-radius            : var(--fm-chip-radius);
-            --neo-textfield-border-width             : 1px;
             --neo-textfield-input-background-color   : var(--fm-panel-2);
-            --neo-textfield-input-color              : var(--fm-ink);
             --neo-textfield-input-font-family        : var(--fm-font-sans);
             --neo-textfield-input-font-size          : var(--fm-text-body-size);
-            --neo-textfield-input-font-weight        : normal;
             --neo-textfield-input-line-height        : var(--fm-text-body-line-height);
             --neo-textfield-input-height             : 24px;
             --neo-textfield-input-padding            : 0 var(--fm-space-2);
             --neo-textfield-input-placeholder-color  : var(--fm-ink-dim);
-            --neo-textfield-input-placeholder-opacity: 1;
-            --neo-textfield-outline-active           : none;
-            --neo-textfield-outline-hover            : none;
             --neo-trigger-background-color-hover     : transparent;
             --neo-trigger-border-width               : 0px;
-            --neo-trigger-color                      : var(--fm-ink-dim);
             --neo-trigger-color-hover                : var(--fm-ink);
 
             margin   : 0;

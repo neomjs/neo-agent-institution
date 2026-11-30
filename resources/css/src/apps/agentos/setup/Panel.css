@@ -58,11 +58,9 @@
        scale and radius as the button beside it, so the row reads as one line of controls */
     --neo-textfield-input-font-family: var(--fm-font-sans);
     --neo-textfield-input-font-size: var(--fm-text-body-size);
-    --neo-textfield-input-font-weight: normal;
     --neo-textfield-input-line-height: var(--fm-text-body-line-height);
     --neo-textfield-input-height: var(--neo-button-height);
     --neo-textfield-border-radius: var(--neo-button-border-radius);
-    --neo-textfield-label-color: var(--fm-ink-dim);
 }
 .agent-plane-setup.neo-panel .neo-toolbar {
     background: transparent;

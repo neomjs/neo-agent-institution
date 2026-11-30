@@ -744,7 +744,7 @@ resources/css/src/apps/agentos/fleet/goldenpath/Container.css
     dfa7158c05ade82f8e247e77eb1f1ed720e51695
 
 resources/css/src/apps/agentos/fleet/goldenpath/ObservatoryContainer.css
-    c253a65ff249525b5a1ea85b0275305bee5fa2ea
+    299a7feed19f1f9d3bb2326129460624c67d9255
 
 resources/css/src/apps/agentos/fleet/goldenpath/ObservatoryHeadComponent.css
     f1bd142f2b509afab2a53fdf01b0e5a5c266478a
@@ -831,7 +831,7 @@ resources/css/src/apps/agentos/setup/CreateContainer.css
     7aa817a5b822566979159465af1a9c41938b683c
 
 resources/css/src/apps/agentos/setup/Panel.css
-    f884e50d3b37335bcc727c94b4b27def7d855831
+    ca1ddfbb7207da541bcca10016cad921e90f60e4
 
 resources/css/src/apps/agentos/setup/StepList.css
     68faed959998f4ed49dc26ba712353b6eb3f57f9
