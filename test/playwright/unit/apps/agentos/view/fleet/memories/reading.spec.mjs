@@ -11,6 +11,7 @@ import Neo            from '../../../../../../../../node_modules/neo.mjs/src/Neo
 import * as core      from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import '../../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
 import MemoriesPane   from '../../../../../../../../apps/agentos/view/fleet/memories/Container.mjs';
+import RowModel       from '../../../../../../../../apps/agentos/view/fleet/memories/RowModel.mjs';
 
 /**
  * @summary Prose of an exact length, with word breaks and no ellipsis anywhere in it.
@@ -240,6 +241,7 @@ test.describe('MemoriesPane — reading a memory whole (#506)', () => {
         const {pane, reader, summaryGrid} = readyPane(),
               model                       = summaryGrid.view.selectionModel;
 
+        expect(model).toBeInstanceOf(RowModel);
         click(summaryGrid, 0);
         model.onNavKeyRow(1);
 

@@ -74,9 +74,10 @@ class Grid extends GridContainer {
          * A click or Up/Down selects one message, through the View's own row model; the pane opens
          * its detail. Selecting writes nothing. The thread toggle selects nothing
          * ({@link AgentOS.view.fleet.mailbox.RowModel}).
-         * @member {Object} viewConfig={selectionModel: {module: MailboxRowModel}}
+         * @member {Object} view={selectionModel: {module: MailboxRowModel}}
+         * @reactive
          */
-        viewConfig: {selectionModel: {module: MailboxRowModel}}
+        view: {selectionModel: {module: MailboxRowModel}}
     }
 
     /**

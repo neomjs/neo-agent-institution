@@ -20,6 +20,7 @@ import Neo             from '../../../../../../../../node_modules/neo.mjs/src/Ne
 import * as core       from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import InstanceManager from '../../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
 import MailboxPane     from '../../../../../../../../apps/agentos/view/fleet/mailbox/Container.mjs';
+import MailboxRowModel from '../../../../../../../../apps/agentos/view/fleet/mailbox/RowModel.mjs';
 import OperatorMailbox from '../../../../../../../../apps/agentos/view/fleet/mailbox/OperatorContainer.mjs';
 import LivenessCadence from '../../../../../../../../apps/agentos/util/LivenessCadence.mjs';
 
@@ -302,6 +303,7 @@ test.describe('AgentOS.view.fleet.mailbox.Container — the read-only S1 mailbox
         // pane-owned store (newest-first is the store's binding sort), no paging chrome anywhere
         const rowsGrid = pane.getReference('mailbox-rows');
         expect(rowsGrid.hidden).toBe(false);
+        expect(rowsGrid.view.selectionModel).toBeInstanceOf(MailboxRowModel);
         expect(rowsGrid.store).toBe(pane.store);
         expect(pane.store.getCount()).toBe(2);
         expect(pane.store.getAt(0).subject).toBe('newer');

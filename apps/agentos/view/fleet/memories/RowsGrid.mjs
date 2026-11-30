@@ -52,9 +52,10 @@ class RowsGrid extends GridContainer {
         /**
          * Selecting a row is how it is read: the engine's View owns the selection model (click
          * toggle, ↑/↓), and the grid relays its select / deselect to the pane.
-         * @member {Object} viewConfig={selectionModel: {module: RowModel}}
+         * @member {Object} view={selectionModel: {module: RowModel}}
+         * @reactive
          */
-        viewConfig: {selectionModel: {module: RowModel}}
+        view: {selectionModel: {module: RowModel}}
     }
 
     /**
