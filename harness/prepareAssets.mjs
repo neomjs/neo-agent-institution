@@ -10,11 +10,10 @@ const
     harnessDir = path.dirname(fileURLToPath(import.meta.url)),
     repoRoot   = path.resolve(harnessDir, '..'),
     assets     = {
-        dark       : 'dist/development/css/theme-neo-dark/Global.css',
         fontAwesome: 'node_modules/@fortawesome/fontawesome-free/css/all.min.css',
-        light      : 'dist/development/css/theme-neo-light/Global.css',
         logo       : 'resources/images/logo/neo_logo_primary.svg',
         map        : 'resources/theme-map.json',
+        neo        : 'dist/development/css/theme-neo/Global.css',
         source     : 'dist/development/css/src/Global.css'
     };
 
@@ -71,7 +70,7 @@ export function buildThemes({spawnFn = spawn} = {}) {
 function themesAreStale() {
     const newestSource = newestMtime(path.join(repoRoot, 'resources', 'css'), '.css');
 
-    return [assets.dark, assets.light, assets.source].some(asset => {
+    return [assets.neo, assets.source].some(asset => {
         try {
             return fs.statSync(path.join(repoRoot, asset)).mtimeMs < newestSource
         } catch {

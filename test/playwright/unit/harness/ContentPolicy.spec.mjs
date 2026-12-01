@@ -10,6 +10,7 @@ import {
     isHarnessPopupUrl,
     isExternalLinkUrl,
     EXTERNAL_LINK_HOSTS,
+    REQUIRED_ASSET_PATHS,
     windowOpenDisposition,
     parseHarnessUrl
 } from '../../../../harness/contentPolicy.mjs';
@@ -162,6 +163,12 @@ test.describe('harness content policy', () => {
 
         expect(isAllowedHarnessAssetPath('/ai/config.mjs')).toBe(false);
         expect(isAllowedHarnessAssetPath('/package.json')).toBe(false)
+    });
+
+    test('requires the paired theme-neo global stylesheet instead of retired split dark/light theme assets', () => {
+        expect(REQUIRED_ASSET_PATHS).toContain('/dist/development/css/theme-neo/Global.css');
+        expect(REQUIRED_ASSET_PATHS).not.toContain('/dist/development/css/theme-neo-dark/Global.css');
+        expect(REQUIRED_ASSET_PATHS).not.toContain('/dist/development/css/theme-neo-light/Global.css')
     });
 
     test('serves the public Fleet contract graph while denying existing private and unclassified package files', async () => {
