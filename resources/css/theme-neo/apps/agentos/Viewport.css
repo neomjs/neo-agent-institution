@@ -78,7 +78,7 @@
     --fm-kind-neutral  : var(--neo-color-text-muted);
 
     --fm-font-mono     : ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    --fm-font-sans     : system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --fm-font-sans     : var(--neo-font-family-sans);
 }
 
 /* DockPreview domain-alias projections (moved here from the app's DockPreview theme file
@@ -187,7 +187,7 @@
     --fm-kind-neutral  : var(--neo-color-text-muted);
 
     --fm-font-mono     : ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    --fm-font-sans     : system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --fm-font-sans     : var(--neo-font-family-sans);
 }
 
 /* DockPreview domain-alias projections (moved here from the app's DockPreview theme file

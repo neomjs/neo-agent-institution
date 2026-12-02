@@ -402,7 +402,7 @@ apps/agentos/view/fleet/cockpit/Container.mjs
     9dc68763d5f0cde80014ab190cb6c50fe67cd39a
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
-    4cbf20e62f92ad9afd85ae9ed278797de907c82b
+    10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
 
 apps/agentos/view/fleet/cockpit/Controller.mjs
     f139bcbe5b44374c4360bdad8ea3a31b3d586fce
@@ -849,7 +849,7 @@ resources/css/theme-neo/apps/agentos/Global.css
     5ed662d126821993b5c84570c1af11ab1c0fc291
 
 resources/css/theme-neo/apps/agentos/Viewport.css
-    4ca6ade2e887cbb61626e6cdf69ae2893d981f91
+    c7ddd2e5bf961252d0d6691116234d8da96aaeb4
 
 resources/css/theme-neo/apps/agentos/childapps/missioncontrol/Viewport.css
     1f57eea5f4e5fb1e31c1a63f11f5e639f265619d
@@ -858,109 +858,109 @@ test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs
     65d6a09bb57f87a20d912a273b23be73c8319bca
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-319-chromium-darwin.png
-    e2a843c356ef5ef48139d4004b68c09e76732439
+    092bc265b9ac927983d222413f4e351a05679660
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-320-chromium-darwin.png
-    4e52f236a0394c51f0ee52092efabee2ec07639c
+    4c27469d05c9f991ee7c03ca6c7bf466196d8cf2
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-328-chromium-darwin.png
-    edec4a890d435e59d157850b2839afcb863d994a
+    e242b924bc26c59154c16bef1c26e25a99e40438
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-narrow-294-chromium-darwin.png
-    ed5d16dc6b823aa18d2241aaa2a8b00b56caf90d
+    30fdf54f19a8cdbe93686f43b8c760165daec1cc
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-regular-360-chromium-darwin.png
-    459f6e511958d8b61bd15477646ff5591909c83b
+    9b97011b54ddb31cb186a6bc133b60529bc8664e
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-roomy-720-chromium-darwin.png
-    de14d4171b85d449186a3109810b08985dbb6daf
+    f70319038c20883f83731b271de842167fd21498
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-319-chromium-darwin.png
-    3c163a16cafa9c8a0531158c9457e849359d7dcf
+    bd44b4276070ce40863d335d7d85b888bd2342cb
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-320-chromium-darwin.png
-    54982ea544e8b93aee4d9fc0994efebdac136df2
+    f1e5f7780a4acabaff22dc104b168db47ac2fcf6
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-328-chromium-darwin.png
-    f2d74b49db51a3035c8c07897f3c5574eed01793
+    080ddbf0ec0db5b1cb9c525c42ad7ed7acd01b18
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-narrow-294-chromium-darwin.png
-    f5d318be251c4290aaa4e4aad91022eb3142aedc
+    37a8f58d25c56a012c95cc149e9d4b9b9c1be704
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-regular-360-chromium-darwin.png
-    3221cc783e6f413b07900bb076b1bdc0fe672aa7
+    6970f0fa300234a9d031c54fe085c7a6b8f97cb1
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-roomy-720-chromium-darwin.png
-    7e79e16b6f213ee48a5c403c6327870650e16112
+    1f31d86fc20675f5c586d6619f61acc459c38b4b
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs
     f8502c12838cf0e2c9bd61dbf628a1cd8a2c5f16
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs-snapshots/cockpit-bar-contract-800-chromium-darwin.png
-    13945bdb343bb69b74144c3dcad250055ef8b2b6
+    90200ab03477fa7e72879d4055bffbd943a7770c
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs-snapshots/cockpit-bar-vessel-narrow-520-chromium-darwin.png
-    f9950b7f322b56f0bd9e47bf64b3d850e5a07a1f
+    a6f6b78b41cbbade73a6f1cfecf47d750b210747
 
 test/playwright/e2e/agentos/FleetCockpitDrillRoundTripNL.spec.mjs
     864fb0444c99d147c7072aa2326d1937f0bb8a67
 
 test/playwright/e2e/agentos/FleetCockpitDrillRoundTripNL.spec.mjs-snapshots/agent-detail-dark-narrow-271-chromium-darwin.png
-    38f114b79a7c3d2ba9ecf83de98538dde9825e27
+    3cc12e0347095d485a7abb5dda28e8fb928f9084
 
 test/playwright/e2e/agentos/FleetCockpitDrillRoundTripNL.spec.mjs-snapshots/agent-detail-light-narrow-271-chromium-darwin.png
-    76623b3afc0384cf06dd3a4e761e8a61e967dc0a
+    8523a6d2982a13f640b72c716657f5864242acb7
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs
     40c0845633efd8c22b130e845053e4e6698e366c
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-current-dark-chromium-darwin.png
-    6bffb3df4c422d07e196a324c4ba657058de6496
+    c50f846e93e500040ff93be1f85d7cad3e28f7c4
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-current-light-chromium-darwin.png
-    3cbab13b99fb26e81bcbb41aebd74124e8f6cc52
+    216836365beb3035c5efd2f8a7ca71d72cca6a82
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-current-narrow-bottom-chromium-darwin.png
-    b7358160ad9b7f462be557e1239ddb99d4faf128
+    771a160b35f6730cc39ce6d7725a52482122502e
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-current-narrow-chromium-darwin.png
-    dcd154d42ae93186d9b8f7d1d3f2ffbe133bf57e
+    a3e1ea4ebac5b375b06692593f79428601a40cfa
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-degraded-dark-chromium-darwin.png
-    f4cd35feb089bc21db9259b998ffa6b15be51bac
+    21aa0cb50eb58e91c4f4d0d37c6b2b7a681041b5
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-degraded-light-chromium-darwin.png
-    0b0f50a771c9410c28ff43cd2fee23241e630687
+    e6da07c64fe0414498b4acacc6adaef733389418
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-unavailable-dark-chromium-darwin.png
-    126b93d423be299ae7b023c2fa1861b263263ac4
+    3c84a6e2fda1fe0992e28522c85a52e28f16365f
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-unavailable-light-chromium-darwin.png
-    aa22a8ff8bda24e6bf8286ad9c8b14a06119715b
+    1224b273b6ceebf92fb4a58af44e73fc3451f4ef
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-withheld-dark-chromium-darwin.png
-    9eef64f3b905cdbe00d0488fbbeed4323548e7bd
+    453fb139f3d4278189e51d4eb1d3c8b4718e224e
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-withheld-light-chromium-darwin.png
-    cdbcca581bc4c6ed8730c7650d35504be20641c7
+    71efc8b0734b4061b31e69834342e689cdc43234
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs
     ec6288116c4ebef783286678ac31db60495d3d8e
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs-snapshots/memories-summary-dark-chromium-darwin.png
-    6046347e602989cfa2a4839d797900b3575c949f
+    76a31bf0194f32ef243164a9549037ced179b246
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs-snapshots/memories-summary-light-chromium-darwin.png
-    c2a6dd72c15d8ad48c549ede603df92ea2c2a8d0
+    23de9a1ab7d7ef54177d78b9ccb823d9823841cd
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs-snapshots/memories-turns-dark-chromium-darwin.png
-    bc26f479d3060373863a5d26008af4dcd6d1b840
+    31fb4c1bd8c03fdee47ed54b1b0f47acfe0b28d8
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs-snapshots/memories-turns-light-chromium-darwin.png
-    dbea2babdcf9b0c5d240b9ab48d3695f23e69ba1
+    a18507c7629b94770104f51f9ff3fb4d2c5d1fe4
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs-snapshots/memories-turns-narrow-dark-chromium-darwin.png
-    346ba30244a9251b25e0017c593212198436cd24
+    6ecfb15b8a7fc69b336841f4f5d737b31c3b1ee2
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs
     e3e5e4ed7d1c7b3e8229cbaf686684f429c292bd
@@ -969,7 +969,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark
     7cb34b2788a8ca9b8ef78f58f470518b5a7447c3
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-rail-chromium-darwin.png
-    4b29b7815f132029ff7ea5b26baaa1afc4c45be4
+    4f22a72903c5bc351c74f6193d3b3f392f418548
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-south-chromium-darwin.png
     d99fc7edc3a0add5c28be897f2e648fbdb893d5d
@@ -978,97 +978,97 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     c0fea33882ae513452f28084fe5c4ca404d3b4d1
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-rail-chromium-darwin.png
-    8a158515442e25b700253a7e5ef6976442eb3eca
+    b2ad3e56b7dd6b974bbf48182b471ee1122a794a
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-south-chromium-darwin.png
     7efe9494bcba4891a28cf8b803a139a20479d0df
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    0d56024acea472f56d2486707a72cb001a6d030c
+    d200d476ef996e97bbce877a68ec337d14826f8b
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
-    0303bdd33dce4d3f190ff9a26682742708499405
+    6492fc469c5835043a7411c61ae62f8f37921943
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280x800.png
-    79fa08e2e55852016e7d7e263c200ef29676cb9f
+    f4ed6459bc9d87d619f20669a7fd8891a80217f1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
-    920a41e6df178aeb58b39f7c9bb8ec9b1996f23b
+    7f3ba1a7487925b34c07c9879dca235a6855109f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1280x800.png
-    d7a7547952d3d02f6e838af22f7b0373b438904c
+    6feb1bbcab8b66d64ed3bfa674cb7ca9c1741f4a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1000x640.png
-    f2c2d7b722305d5e8e161f22a66b1444d9ab28e8
+    f7688c141e6f5dfcbe218b71502f687513088817
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1280x800.png
-    ff118ebc575279183a2c7bc303b7c6059f4ebe8d
+    f5acc2102d99021b26cc60ffc30e2011664994ca
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-config-surface.png
-    7b2692da59f282d8e0937df3c05d258f516f7233
+    fba0960d599f74ced7be07f17b11278821cf6222
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/activity-stream-chips.png
-    107325227f1e7ca7caef8b1cafda0f19a4ba7fad
+    0ed993c9987f75ad9b68d615066c756e3bf205a8
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-11-candidates-light.png
-    a86bd9cea857687c86a3bfc3ec40ddfd99c1e3fc
+    0ca3dba914c8221b74f88f2ceb64f0fce960dd4c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-11-candidates.png
-    e1d7ae8ef86af7de0dd9150a6c7a3f669471f95e
+    cd2344c07f503d5dd8f4fdc597e1467faab0f9a6
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-candidates.png
-    16eef2d27d594e0352ce89ee994b193c671f2ecb
+    8c4174c9bcf73e3b97f3c449b10e208a0c5676ac
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-unavailable.png
-    c5bdedf803a4feaabd6ba2bb36ec3cd2e8a2bd68
+    2d984e19ebd53ac804ee336cac0750c9b4f3c5aa
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-account-changed.png
-    54092ac1903865d7a50e6949b857554d5e0addc5
+    23ca3e3658ea7d70b83d88b65b769e753b06ce7e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-not-a-plane.png
-    64002e259a61e949d379009f022dee348f82f403
+    dc3495287e16944d48d5042d8cfe28b9963c3afc
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused-light-720.png
     1ef9f96e75e7167595e69ab1c2b9b09ae227084f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused-light.png
-    aa4d0fe561cb6a2e54f310251200f9e4d6a7d09e
+    8174daf9d5c441bc75a49eed3696562958edabf1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused.png
-    02b711bb18dcc82529e033e2f721fb4af555025a
+    8c0132a7449115cdc729f5deba8ed434bdce1258
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-plane-unreachable.png
-    8d0de47e8c644478ba8ba8d2a5024f749fc89f71
+    48136c7e12cf2a9e0e4e3eb1abcf5fe3a6434bb2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-cold.png
-    02c5f6df49b621ac09bf28a32f923ae62c3ef2ce
+    8a86305355d04eb10cc4525ed43a80a1d95e21ec
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-default-shell.png
-    d060056992784dc30b7632cf5922bbfb9ff696a5
+    352ba3038a2bf43673ffac8b35618fce07bae6f1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty-light.png
-    a9be73cc41023b9217d6a9efc2f660ce8a2f12bd
+    f4ded9ad66b2173eadc87fc3284add6cd777cf24
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty.png
-    6aa816c0f620c7c1d8697576db5a270bb8ffee44
+    424e029aecd00ca28d5cafc46e356eaf457c3cb1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-intermediate-720.png
-    aee143e2ded9a54d11312dba6caf08743cc6fb3f
+    8be0f8add6f898a79f17bf6259a0b3d2505b713f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-review-1280.png
-    16d7d6915f29435747982dc6a376ec07205656d3
+    c0e0fe0b83dcd36554c3d6dd22509eb3db491379
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-vessel-314.png
-    1322cb107354ebf4a02315d682683320e09b5cff
+    3d589000fcc08030f9648bd04d62d83a18e3f339
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-preparation-light.png
     c698f514fde5a86554e36d1fa44b9082cdbdef39
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-preparation-live.png
-    134202dc6f47265e56b57aaacfefb90738ae71cf
+    b6d745ace74bb8a1efeedd6cb04d4a0b53ce1476
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-preparation.png
     330eb6a791ad534866b4fe25ff96e7081e4941da
@@ -1086,61 +1086,61 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-though
     943e3c772185a0f987397162c1959fa855f2dc50
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-start-4.png
-    c358dd5a480b487da7baee193cef2b1fae78ebc4
+    1be148e57098d0a60371192c8fa4dd3320df8e31
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-stop-8.png
-    7e14ccff47f65230d9c6f6687399b736829a3a35
+    8bab43caa879d570c3f2b5f1c6138494873e9401
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-stop-armed.png
-    2eedc96694e4188337a320b60ea43377e279d611
+    ca632096a031b1b5f746c82d91901ec880aefc87
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-stop-plan.png
-    e4ad1dddfe3977d4ceae37b7bcf5c0a50135164e
+    fb20681be34d37ef071f861678a5065c4cf59e65
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-cleanup-unresolved-light.png
-    2f8f645eb657f2daeb077f45a29e1f4b60479735
+    1496b49eb94ac36d5a86094a76355bc99b8fc5aa
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-cleanup-unresolved.png
-    0f9082322803968eb73bab2eac3f9a1fe34f8caf
+    ddf3c1c901282e0077ee613d523492ef7223cc44
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-lane-claim.png
-    d3d9a3bce9e44ffe0cd4a6136f3309868a415725
+    e6c827d1dbe3774d521b2b68e0967692cf727a25
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-lane-empty.png
-    d9f16fc13227dce1b1498d14a97a954aff0ee8b4
+    5f679843a0623e3ac371dadafa6740299aeba4ca
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-model-refused-light.png
-    98df4f6aea9c2f40a920e274651fd2337ed659a8
+    5659de59a64b741af730e426ffb3cfd1d69b05f7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-model-refused.png
-    ca50e796a385a40fb7214c2d99b75a83149d0ed7
+    581afa5af2da16c22916898573bca2ce1827bee2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-open-work-light.png
-    c5d87f584dfff4b8936972879a15367ecd9d5cda
+    fee8e2a55183cd96a8c935418b37bdcb4a5e6442
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-open-work.png
-    8456a79d07e77b380b23d09b78b389d6af20d8dc
+    8f8c2eefc90ef0ee6e4db135f270cb14c89d5ca5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-preparing-light.png
-    d953b5639ae64298229f11c402f8319629f23a5a
+    9811ed9b8f697e3a03bf98822efb1469a49f1f0e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-preparing.png
-    c9dbb224834dd75d778d73e0c61071862b476823
+    8ba79e12d49a1ee7cd20aabc11279b236948a5bf
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-rotation-completed.png
-    df04446349bb947032a1e83996226cb12cc3e153
+    c016fbc0e46c09d87387d70aff5be5a7201ca561
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-rotation-refused.png
-    6e5d33ac0870ff2d31c304297360615d7e6e7944
+    624c08f74656c49b3dd18873615aecf340900ff4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-skills-unverified-light.png
-    8677e6f3800c0e21711124c170ee6f83ec950664
+    0c08dd72cc97d459e26d3d6438e181e4e370e6c2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-skills-unverified.png
-    e7bf43ca10fb7f98a68d2b78ead3a2cfb0a06ed3
+    06d8008f1a0292e0692f8dca443f136e22e93d27
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards.png
-    ede4486cc3a26d0e5d5ce99fa68ce4d931b862db
+    175e284e74ccfde8073d47ed9f81dd4f95a64b9a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-awaiting-merge-light.png
     b66ecc38891d793f4cc4be40de5429a60b1a2388
@@ -1149,88 +1149,88 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-aw
     459983b7e489e303a971563afba9df4747eb778c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-merge-queue-open.png
-    18d5e08aa8b07053d4fa212cf441c23ed5eb71b1
+    5c4d58f3b82e7e16825d4e68b0ef76e75d2a5c12
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-merge-queue-stage-enabled-light.png
-    c8fc71f57d60ebf303c6a5c8531ec18263e9cd03
+    cc86c2f2d736acebff0b4eb19e43cec2fe18f092
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-merge-queue-stage-enabled.png
-    127b1b6a0f3d3915bd93401a2c748b2e6ec85c3a
+    1f51d3eb7547c318000214358e85367601f4c178
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-plane-unresolved-light.png
     14e6de6877cfcfb23a50838b67f7321436e63721
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-plane-unresolved.png
-    8b676d1b1d9179430d405feb5cd794d9881f05a2
+    c67c0277df0ecef3904605562a8242214d1dc60e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-first-run-light.png
-    10ecb6ec13efe29fc69a11e2630304c928b3acc3
+    bc3cbd91b17f7efdf65a54553d50e1930de3c1d8
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-first-run.png
-    edc80ad910f4af6bb79727bcdf6186e665c9e451
+    900ea05abbb2f505dad9312ed93e7d2d53371548
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-both-light.png
-    8043e1b66afd66e08a416c486d2ca1893483f8a6
+    49a286bbefc294e64cfab73d0be8ac3fe678983d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-both.png
-    2cd26540032f634788235e09bfa9e76a27059663
+    62330b85808b1a767bc4f480291b9837ea27d5b3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-expired-light.png
-    97a9de36f84bc03841716292a302eed49782d033
+    e125d0e5917eb09c42044ce590419ba6c5a7c719
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-expired-none.png
-    16d1f6478ba62310f6a75ba5997aae19238b7cad
+    6a243a77bb24c7fa574e84a1d70ab4044da2411c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-expired-nothing-light.png
-    ba12e3b6c84ab94c863251baee63132ec3eb8362
+    c9111fcd2a64a923aec19aef7aad1c1a27c1a368
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-expired-nothing.png
-    0340ffcbfdaf133dc49ec8b5afd15863818b6ff3
+    46109ca92ab9f54f73c8cd5cebd7c0fa250e02a7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-expired.png
-    61c23b8a12ea32f232f5666a2c13288ae6a2e17e
+    f2f75cd1fb26f4a5568c3e43831518775d12e187
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-nothing.png
-    f32778dbb465089f54a4fc9806855b08e06587ec
+    a2c0bbd2e75353c8568c129327ea115601b15064
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-stale.png
-    511cdc923c043f9b433bf1772c4767bd9c8dec66
+    2867b5a6e59a8454dcb0d29027ad16979d40bcd3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-operator-unreadable.png
-    cb1b0973b02926c88d6852b6599b54234159e88e
+    61a7a49c7c24b470b191f2a4e86adb7eab7f1eca
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-returning-cold.png
-    892cb1cac715f45c28ba62424672b483a6e2251a
+    30e402a557bcc15352d20b5288365381b3fdb61e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-returning-light.png
-    e284525e4125081aa7a6981f3b5ade884327d7fc
+    2ec904d9bb4ff1e0979c2dc3c7ccd81056050859
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/home-returning.png
-    3dc148131bea180b479e266650df5b444603d7ea
+    9041109a13e657d8a94ebc434587bf09b42544f5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-pane-720-light.png
-    d29bdb47fd99ad6494a5d5383073398cc10d2891
+    bccf191fa94de635f15af854fc9fbf823033f4d8
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-pane-720.png
-    7b6fcf7ab303233b239a76eee8247710247539db
+    a1d15ba5cf14c05dbd1ab3839375f08edca9e77d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-pane-reading-1280-light.png
-    70dd7136e4e4e9538a26d5461603b921da23d27c
+    643976e79957a01b63dd697533f2049982a5ff45
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-pane-reading-1280.png
-    611e4c3621a16b021c15f75c2973fe71feddeeb0
+    f69d9a3f7f9c674260f110957555ab50880f6b8c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-row-selected-1280-light.png
-    22ec726b5b43802fb65122b8bd621aeb4400d16b
+    5ca7524fe75ced5a4741e46106425074fd3e29ab
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-row-selected-1280.png
-    2301ce67723015fd63bf4a9b1af17f390e9298e2
+    1b1815976e6ce8e8f51a2a0305dd1a5b6c1e872e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-current.png
-    04c860c4e5a4a4c05fcaef2f211b19a5912335ff
+    b50f7a2a9d84efede872d21c74251f65d5bccb65
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-degraded-light.png
-    b4864defb303d58dc606db0e02821ce9b14171b9
+    0285b7eaaa7bb66a1125b45ffb8066256ddfcd61
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-heat-light.png
     01f0daaafe0b88a6ee6dd6a2a15eaf2d32eb2665
@@ -1245,25 +1245,25 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-p
     a9a88d600d0c5cd90cccc31a515ac0e2fa16f28a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-route-off.png
-    3ffc64337351ae4bed0fb8508b191edb05e91eff
+    d8801b095e0fd5363355161f3bc73e1e1fbae07f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-routeless-light.png
-    982a44108917eb4d66b0078e2bdde5c2da206050
+    aa0d65c9dd1a218918dcfd870c034875ef3d979f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-selected-source-light.png
-    6fafc6a9fa1a38927d3a844b684776ce6e5b3001
+    04a1c6d2388b68980c25ebb101cc96bfe45f931d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-selected.png
-    02398d5119ce6644ab32eda53884c60fb8378509
+    b62e78005a3c524f5b9f9212bb5b64012a009ac7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-truncated-light.png
-    270a36deeb37e46afab461b53d34ea7e7362d837
+    ad0ccdda6d988666debf2ab453ab2505d433eac5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-truncated.png
-    b50db94f47ff4486a55ec4f5ef7c497781bb9717
+    025e90cb67586a9d9e96c2bd87fb08bca49db988
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-unavailable-light.png
-    5f3ed8907cca04dddb692cb5547b08d325b3f1e7
+    dfbba00b7327f1b0ab4bdfc8a1e825a014c34df6
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-widened-light.png
     bb84012f50d4b9d5eca7e7c742afe6cabcab239b
@@ -1272,97 +1272,97 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-p
     1f5d7beb2ae0b08c32e1e4d27f35f2c83402c34e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-withheld-light.png
-    893ac03b589ba253c668fa01bdaeb4fe129bf5c1
+    91b406146beef0ce4f129b3303665952476d28a5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-activity.png
-    5dcaa16acbeb3826afcfad63c61fe4dbc87dee46
+    63c48ccea24c2e569085025ca206f15b8881e84f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-add-agent.png
     87013bf8ee85db5c8028b606139192be5768d6a3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-agent-detail.png
-    ae0bab72cfe9ab0693bebff2896bd1de01add3fd
+    9b91a41742d6aa17c97cc13d2ea1791db732d886
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-catch-up.png
-    9ab53916f5a0a746c425fe77eee03f6b5ac219e7
+    f93a3f7b8f57a5c1f57165efa5b6264fb7d8282e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-golden-path.png
-    c737c6259828944873189a0ca78e84b38349e453
+    c691b1dd7872ecff9011e3fef7eb3a397ba8f893
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox-expired-light.png
-    5ef90344c1b12fa9b44e6249a63155b1225439d6
+    654ef53551c00641360dcfecacfa03f8f53f23bd
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox-expired.png
-    5b9d5cddcdc6b9f9c89b3b245a9c97efc912ee8c
+    9383893bf9ceefd6fad8c2830b9792d041f7dbab
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox-open-questions.png
-    4041c53b61de138e0d8216c8d88315a051d38019
+    0fa9537abfbb3e675df424430f5a323fb350e2e2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox.png
     fbaa7404eeb4508d87b4eab302a02a9fa7d5ee12
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-memories.png
-    37e49d55ad05c537c058c2c7a48a601176f4dee8
+    7af13c39361b3309f823c07e434f2f2cc063fa33
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-perspectives.png
-    365467753820e8dd6383fa4c1efbadd5cdc4fd0b
+    2225fa7f9f9a7868bda53288da15dbcb90d3a1d3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-tasks.png
-    daf3cedcf065807f79949679c5904288ded9048d
+    ce863842cafd45a62bfc2e8b2d1a837b4f6e1466
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-wake-routes.png
-    e61edadf313b776841bd479d548173cfe03495ff
+    029babcffbbf7d6fd13fe67ce935118762faba57
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/participation-active.png
-    e9db81cf5b417dd58be30a31ff9376b4c5d9b3ae
+    0a5be09fd5d8326d5d1ad00115404deb6c825a46
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/participation-benched-light.png
-    9d740f4c0d0ede20d6b74ba2666d684cbd9a27ca
+    fef0aad98521e30d9769b739d93aa4405ae228a6
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/participation-benched.png
-    8f5f62b0992b2e0e374e004e8ca3dbe50719914b
+    ba0ff02f1a6db09b2cdf933371991ef818db6a53
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/participation-card-benched.png
-    f433c5258a6fb3f56c7e117f970e6d0f06afec32
+    e13c7b3ac9d946fabb015350d69192310810f9a5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/participation-own-plan.png
-    53e3f0611ffe2a6e44d79404a66e72272037d5e6
+    0f1795e1c36009fa57ee0192d740886cdefb23bc
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/participation-unobserved.png
-    66389912543f51e45f464bdd7cf38ecaf511b727
+    e55fec817cd27b62d4cb35a401bcde8321318b7e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/plane-setup-card-light.png
-    dbce20e2e6bc1e220230a056517bb37af6a2b083
+    07100b04cf55fe36f160ec5c5115eebbb02cbb41
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/plane-setup-card.png
-    a1f17195c86f250e428f7641c8581d0410c7f735
+    69cc4af611d47f2342d6089fc9afee4ace079d28
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-1280-light.png
-    e3d236f265387e427523c0d0e451c414b249cd44
+    1448893011cabdf6701a261cda774a5e7d83948b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-1280.png
-    d9b065dfb13e93669c2f6297c5c8b359ae102a98
+    8e0fd6bc8c661b3d00f39502c2d9332497d05f8a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-314-light.png
-    5d8c3197d5477d473ecd7acf4658e7fb5477939c
+    f3efd74219f4bb194d3e82cb0875c0017c7ef38c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-314.png
-    44341ea2a65edba46b303630b222b6ee813ca99f
+    c15a190b4eaec43e3b80d6b79a2922683e2eb39e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-720-light.png
-    2a1877cfa960133105997c8fb3f2581319a12499
+    de93bd50d185885a2291ab7bb22ee1f0b2e6234a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-720.png
-    f6faa02024645d2360fdc60f2eb1f37e5e2274c1
+    54516d471c593d337af0664e30b4acb1cf29ae5d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-published-light.png
-    ba4a2abf0681d06322b9c99824df4408e2621686
+    c4f0707036c608f4172eb28a657cac8ec5bf6b89
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-published.png
-    26131f250fce80b723f2748325177463b4d6336a
+    d7e048de4680e07228e3f965abc43b11e8d28e09
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-publishing.png
-    73a6f23e3f9fe5196438eede27a6f57cc9fc2795
+    d6d52af7ab43f83911ffcab3fa46fd3c107a2f6a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-switch-group-1280-light.png
     a426bb98b32641207b8366c36e54de89efcc19d4
@@ -1383,64 +1383,64 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-switc
     1e14882d56a827490a2463c8cd4a202bd5d735b5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-choice-light.png
-    6706faf16a1d6e109400d3554cb90a3ab8f0805b
+    82d183a0349936294f539ea5e599d8f12e941318
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-choice.png
-    9460ca1ace01f868de66c1c409109230bf78c65a
+    622f8b86267461c8d0a68f71f352e022ee655d00
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-recorded.png
-    5bed26527b2aa495ca4439140d79238e77690e0a
+    cd6e04b4efda33a6766bd4f749f3a18766ddeead
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-effort-light.png
-    bc109661c9683928dec20d85ba8176f7181447fc
+    653665808b20d7a44d8a8e8c54c6764ab27e1217
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-effort.png
-    f34c01fc77304955fbddf215fee49a4590827a2f
+    66b46dafed97460a3c967e7000b689d9779acf8b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app.png
-    9ea29756733e7d1545c510637e118d4471d16a22
+    a742b2d4c783d5f7060a880b3932f46771536b3b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-declared.png
-    3777bb7b9022dccc269484638f97b7354277e36f
+    cd89190cdfcb8f9363e6e8fe5a3d8d7ca4e4c867
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-derived.png
-    5ffd6b0b6589edf05cbdd46fb77d0ee222a6adf5
+    b99bf6d08d8f03d8e15b0ab4323694430490f47f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-differs-stopped-light.png
-    59bafe5f79faad7b3ebb80b7b2450de817d22e4b
+    424a940d7cdba27951c096becf47b0474bfb70ee
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-differs-stopped.png
-    f84859e98fb0158a94743e7b81b28945c67848a5
+    c8969627b45d87d81f6d3e9f320df9f7e414a60b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-refused.png
-    6d77fbd50af485e40cd343e7302960c06cbe8d26
+    bd2e1398f1f8694f523322cbeafac3b847ad2ec8
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-720.png
-    8e0d088c5f374850ac7c41adf07facdc64f0fc7d
+    8bb89977c2bca3c010d9b570afef097b1058a959
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-details.png
-    bca90c65948b103d65644bcf37c8f920a29be88b
+    15cb6495f1f362aaf9cdaafd364d71613899ccde
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-light.png
-    1984c7eba676573f5322873a0b8c1b6e22676a32
+    f7285b7d9efbdc333d8f539c71e4840db691aea9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create.png
-    e216f6a97f5df1c6ba1c7ae6b745e953284f394d
+    64328f3c4f6fa641d78854a6a3d4476e20e447d5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer-light.png
-    b6f36b1299a5c9c1cb23bab1ceee00703e03d443
+    0edcf870107ba05d6ed484347e418c08b5fdb176
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer.png
-    298f58956a90e9c84e7950201a7d729fd07c986e
+    423e0edfd39d1c2f2e54f5a02e1aa57b8b53d179
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-fresh-run-confirming.png
-    d225723f5cca4b42ef2ff4d88fe314addd6b2363
+    7c2e40995f6c1c70445493ca0572912abe2e2a16
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-fresh-run-light.png
-    e0a6d820514355cfa57004a3a8a61791b1139821
+    313d2ca91f95b6f9c4c9ecfd7142638cc943816b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-fresh-run.png
-    133860fc2c92d8a1682eee7dc51719ba8de02c88
+    6593a08220b67088882ee7de03a1b065616c214b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-last-unfaded-light.png
     b466ca6063baac5ff955213f0c67d29140b57345
@@ -1449,25 +1449,25 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-las
     ffa1ac08248c75df0b270b8121a6040fd42bd9b9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two-exits-confirming.png
-    8a201f35390259e3bc06f1249dde4ad35bea45ad
+    757edbea1803fb16d287a05c5acb31a056d37b0f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two-exits-light.png
-    6d3b72fadf8dcfae28a60fb3d843680f8c5a174f
+    41710fcfd246ea3d141f29baf8f3c523b18e71ed
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two-exits.png
-    26bcea3dd77b176b444e4e9dd3a2df75592b86ef
+    d54305661411d724679a5cdd612adbaa99bc1989
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-240-light.png
-    f7128a534771496008a012808fbbe78f2f084aff
+    fa1c04fabe19217587414afe75c19c0a97a109a2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-240.png
-    af9318d42a19ffe57696a8241adcb6256d0273c0
+    ed8c1cecd2406d649c6b48bbbcaaaf8e9598130c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-720-light.png
-    2aa8ba0ab93f6c119b5ea20f7b59fa175a266bec
+    b7910722122170bc5c0b7f396eb3c67144b763a4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-720.png
-    083acd132a3753eeaa709f87e864d1041f4af42c
+    64becb0a8db354d007cc27143fcac3404240a6d0
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-cold-light.png
     9fb133a024cb9f333dfe9c9e69b652ea19b58247
@@ -1476,27 +1476,27 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-co
     f6d6195569f5ea9ef69609c2fe525283e0b49045
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-seat-move-review-1552-light.png
-    9eb16ac03d152ab8abaa816138b8a4aeddb033e3
+    2546e39396c9c67ce64d5b27dc3e651fcf268c75
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-seat-move-review-1552.png
-    bae2bb9790d9133421ef23f83803723018300dae
+    34b6186e513ddba340ee4f72bf2373dec7c842c8
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-seat-move-review-560.png
-    167449ff827e475ec0f18ec929f20b1553f124da
+    424f0e105388231ca6adc0b6a13cc2455e74274e
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-cold.png
-    95aa347eacba6badfca2127222d82342cbb9ef01
+    6a320a2f902426f1247e839baaeffe1688e81455
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-populated-1504.png
-    57e3fd71fa99b047bad51bf3dc9dc4aab9abca1e
+    3432a4446419a3dfcab045c4453c975c52173b89
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-populated-700.png
-    4388c010dd5f5ef7b3943e7cf1cc4cf901fa4e3e
+    914012367fb83e79c66510ff0c67438d9347f09f
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-seat-move-committed.png
-    20e1ae3d2b15795c4b74953c2541b8d623ea5539
+    73599c261273fff56ce8612c5aee673595faf13c
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-seat-move-pending.png
-    44c3e3b818e25420df421428564c4a676168b903
+    ff597dff18d382d964c060ceae00f420c92c9045
 
 # end of stamp
