@@ -694,7 +694,178 @@ test.describe('harness app lifecycle', () => {
             expect(recovered).toHaveLength(2);
 
             cockpit.webContents.emit('did-finish-load');
+            await Promise.resolve();
             expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'})
+        });
+
+        test('preserves latest Brain boot outcome across both exit/settlement orderings (RA-1)', async () => {
+            // Ordering 1A: degraded boot -> exit -> successful settleBrainBoot -> stays degraded until recovery succeeds.
+            const
+                cockpitA   = createFakeWindow({id: 10, webContentsId: 110}),
+                trayA      = createFakeTrayFactory(),
+                lifecycleA = createAppLifecycle({
+                    app           : createFakeApp(),
+                    recoverCockpit: () => Promise.resolve(),
+                    teardownBrain : async () => ({})
+                });
+
+            lifecycleA.attachCockpitWindow(cockpitA);
+            lifecycleA.setBrainState('degraded');
+            lifecycleA.installTray(trayA.factory);
+
+            cockpitA.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(lifecycleA.settleBrainBoot(true)).toBe('degraded');
+            expect(lifecycleA.brainHealth.state).toBe('degraded');
+            expect(lifecycleA.brainHealth.cause).toMatchObject({detail: 'oom (exit 133)', source: 'render-process-gone'});
+            expect(trayA.states).toEqual([]);
+
+            cockpitA.webContents.emit('did-finish-load');
+            await Promise.resolve();
+            expect(lifecycleA.brainHealth).toEqual({cause: null, state: 'running'});
+            expect(trayA.states).toEqual(['running']);
+
+            // Ordering 1B: degraded boot -> exit -> plane-unreachable failure -> recovery projects plane-unreachable.
+            const
+                cockpitB   = createFakeWindow({id: 11, webContentsId: 111}),
+                trayB      = createFakeTrayFactory(),
+                lifecycleB = createAppLifecycle({
+                    app           : createFakeApp(),
+                    recoverCockpit: () => Promise.resolve(),
+                    teardownBrain : async () => ({})
+                });
+
+            lifecycleB.attachCockpitWindow(cockpitB);
+            lifecycleB.setBrainState('degraded');
+            lifecycleB.installTray(trayB.factory);
+
+            cockpitB.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(lifecycleB.settleBrainBoot(false, {detail: 'http://127.0.0.1:9', source: 'plane-unreachable'})).toBe('degraded');
+            cockpitB.webContents.emit('did-finish-load');
+            await Promise.resolve();
+
+            expect(lifecycleB.brainHealth.state).toBe('degraded');
+            expect(lifecycleB.brainHealth.cause).toMatchObject({detail: 'http://127.0.0.1:9', source: 'plane-unreachable'});
+            expect(trayB.states).toEqual([]);
+
+            // Reverse ordering control: plane-unreachable first -> exit -> recovery retains plane-unreachable.
+            const
+                cockpitC   = createFakeWindow({id: 12, webContentsId: 112}),
+                lifecycleC = createAppLifecycle({
+                    app           : createFakeApp(),
+                    recoverCockpit: () => Promise.resolve(),
+                    teardownBrain : async () => ({})
+                });
+
+            lifecycleC.attachCockpitWindow(cockpitC);
+            lifecycleC.settleBrainBoot(false, {detail: 'http://127.0.0.1:9', source: 'plane-unreachable'});
+            cockpitC.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(lifecycleC.brainHealth.cause).toMatchObject({detail: 'http://127.0.0.1:9', source: 'plane-unreachable'});
+
+            cockpitC.webContents.emit('did-finish-load');
+            await Promise.resolve();
+            expect(lifecycleC.brainHealth.state).toBe('degraded');
+            expect(lifecycleC.brainHealth.cause).toMatchObject({detail: 'http://127.0.0.1:9', source: 'plane-unreachable'})
+        });
+
+        test('keeps shell degraded through did-fail-load -> did-finish-load -> rejected loadURL and restores once on Open (RA-2)', async () => {
+            const
+                appUrl   = 'app://agentos.local/apps/agentos/index.html',
+                cockpit  = createFakeWindow({id: 13, webContentsId: 113}),
+                deferred = [],
+                events   = [],
+                lifecycle = createAppLifecycle({
+                    app               : createFakeApp(),
+                    isValidRecoveryUrl: url => url.startsWith('app://agentos.local/'),
+                    onRendererGone    : info => events.push(info),
+                    recoverCockpit    : () => new Promise((resolve, reject) => deferred.push({reject, resolve})),
+                    teardownBrain     : async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(deferred).toHaveLength(1);
+
+            // Electron sequence on missing file: did-fail-load(-6) -> did-finish-load (error page) -> loadURL rejects.
+            cockpit.webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', appUrl, true);
+            cockpit.webContents.emit('did-finish-load');
+
+            expect(lifecycle.brainHealth.state).toBe('degraded');
+            expect(lifecycle.brainHealth.cause).toMatchObject({source: 'render-process-gone'});
+
+            deferred[0].reject(new Error('ERR_FILE_NOT_FOUND (-6)'));
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            expect(lifecycle.brainHealth.state).toBe('degraded');
+            expect(events.filter(e => e.action === 'recover-failed')).toHaveLength(1);
+
+            // Manual Open issues one fresh recovery; sub-frame fail does not abort main-frame success.
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(deferred).toHaveLength(2);
+            expect(events.at(-1)).toMatchObject({action: 'manual-recover', reason: 'open-cockpit'});
+
+            cockpit.webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'app://agentos.local/sub.html', false);
+            cockpit.webContents.emit('did-navigate', {}, appUrl, 200, 'OK');
+            cockpit.webContents.emit('did-finish-load');
+            expect(lifecycle.brainHealth.state).toBe('degraded');
+
+            deferred[1].resolve();
+            await Promise.resolve();
+
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'});
+
+            // Once restored, Open only shows/focuses without issuing another load.
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(deferred).toHaveLength(2)
+        });
+
+        test('keeps shell degraded on app:// 404 response and restores once on manual Open (RA-2)', async () => {
+            const
+                appUrl    = 'app://agentos.local/apps/agentos/index.html',
+                cockpit   = createFakeWindow({id: 14, webContentsId: 114}),
+                events    = [],
+                loads     = [],
+                lifecycle = createAppLifecycle({
+                    app               : createFakeApp(),
+                    isValidRecoveryUrl: url => url.startsWith('app://agentos.local/'),
+                    onRendererGone    : info => events.push(info),
+                    recoverCockpit    : win => {
+                        loads.push(win);
+                        return Promise.resolve()
+                    },
+                    teardownBrain: async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(loads).toHaveLength(1);
+
+            // Electron sequence for custom protocol 404: did-navigate(404) -> did-finish-load -> loadURL resolves.
+            cockpit.webContents.emit('did-navigate', {}, appUrl, 404, 'Not Found');
+            cockpit.webContents.emit('did-finish-load');
+            await Promise.resolve();
+
+            expect(lifecycle.brainHealth.state).toBe('degraded');
+            expect(lifecycle.brainHealth.cause).toMatchObject({source: 'render-process-gone'});
+            expect(events.at(-1)).toMatchObject({action: 'recover-failed', error: 'http 404 Not Found'});
+
+            // Restored asset: Open triggers one fresh manual recovery that lands HTTP 200.
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(loads).toHaveLength(2);
+            expect(events.at(-1)).toMatchObject({action: 'manual-recover', reason: 'open-cockpit'});
+
+            cockpit.webContents.emit('did-navigate', {}, appUrl, 200, 'OK');
+            cockpit.webContents.emit('did-finish-load');
+            await Promise.resolve();
+
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'});
+
+            // Subsequent Open performs no redundant reload.
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(loads).toHaveLength(2)
         });
 
         test('ignores clean-exit renderer exits without degrading or reloading', () => {
@@ -756,6 +927,7 @@ test.describe('harness app lifecycle', () => {
                 lifecycleEnd   = mainSource.indexOf('function registerBrainChild('),
                 lifecycleBody  = mainSource.slice(lifecycleStart, lifecycleEnd);
 
+            expect(lifecycleBody).toContain('isValidRecoveryUrl: isHarnessDocumentUrl');
             expect(lifecycleBody).toContain('onRendererGone(');
             expect(lifecycleBody).toContain('HARNESS_RENDERER_RECOVERY');
             expect(lifecycleBody).toContain('recoverCockpit(');

@@ -1177,6 +1177,7 @@ function startOperatorNotifier(cockpit) {
 
 const appLifecycle = createAppLifecycle({
     app,
+    isValidRecoveryUrl: isHarnessDocumentUrl,
     onRendererGone(info) {
         console.log(`HARNESS_RENDERER_RECOVERY ${JSON.stringify(info)}`)
     },
