@@ -289,7 +289,7 @@ test.describe('checkVisualBaselines — the render-free drift gate\'s sensitivit
     test('stamp header and drift recovery guidance name npm run test-goldens (#911)', () => {
         expect(stampHeader.join('\n')).toContain('npm run test-goldens');
         expect(formatMissingStampMessage()).toContain('npm run test-goldens');
-        expect(formatDriftRecoveryMessage(['resources/css/theme-neo-dark/apps/agentos/Viewport.css (changed)']))
+        expect(formatDriftRecoveryMessage(['resources/css/theme-neo/apps/agentos/Viewport.css (changed)']))
             .toContain('npm run test-goldens')
     });
 

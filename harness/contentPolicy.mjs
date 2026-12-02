@@ -23,8 +23,7 @@ export const CONTENT_SECURITY_POLICY = [
 
 export const REQUIRED_ASSET_PATHS = Object.freeze([
     '/dist/development/css/src/Global.css',
-    '/dist/development/css/theme-neo-dark/Global.css',
-    '/dist/development/css/theme-neo-light/Global.css',
+    '/dist/development/css/theme-neo/Global.css',
     '/node_modules/@fortawesome/fontawesome-free/css/all.min.css',
     '/resources/images/logo/neo_logo_primary.svg',
     '/resources/theme-map.json'
