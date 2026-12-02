@@ -1,5 +1,6 @@
 import {expect, test}       from '@playwright/test';
 import {EventEmitter}       from 'node:events';
+import {readFileSync}       from 'node:fs';
 import {createAppLifecycle} from '../../../../harness/appLifecycle.mjs';
 
 /**
@@ -464,5 +465,301 @@ test.describe('harness app lifecycle', () => {
         expect(calls.teardown).toBe(1);
         expect(app.exitCalls).toEqual([2]);
         expect(tray.created).toBe(0)
+    });
+
+    test.describe('renderer exit logging and bounded recovery (#1107)', () => {
+        test('non-smoke render-process-gone logs details, recovers cockpit, restores prior state, and preserves owned-child faults', () => {
+            const
+                app         = createFakeApp(),
+                cockpit     = createFakeWindow(),
+                events      = [],
+                recovered   = [],
+                lifecycle   = createAppLifecycle({
+                    app,
+                    onRendererGone: info => events.push(info),
+                    recoverCockpit: win => recovered.push(win),
+                    teardownBrain : async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+
+            expect(events).toEqual([{
+                action       : 'auto-recover',
+                attempt      : 1,
+                exitCode     : 133,
+                maxRecoveries: 3,
+                reason       : 'oom',
+                windowMs     : 5 * 60 * 1000
+            }]);
+            expect(recovered).toEqual([cockpit]);
+            expect(lifecycle.brainHealth.state).toBe('degraded');
+            expect(lifecycle.brainHealth.cause).toMatchObject({detail: 'oom (exit 133)', source: 'render-process-gone'});
+
+            cockpit.webContents.emit('did-finish-load');
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'});
+
+            // UI-only mode starts in 'stopped': recovery restores 'stopped' rather than falsely claiming 'running'.
+            const
+                uiCockpit   = createFakeWindow({id: 2, webContentsId: 12}),
+                uiRecovered = [],
+                uiLifecycle = createAppLifecycle({
+                    app           : createFakeApp(),
+                    recoverCockpit: win => uiRecovered.push(win),
+                    teardownBrain : async () => ({})
+                });
+
+            uiLifecycle.attachCockpitWindow(uiCockpit);
+            expect(uiLifecycle.brainState).toBe('stopped');
+
+            uiCockpit.webContents.emit('render-process-gone', {}, {exitCode: 1, reason: 'crashed'});
+            expect(uiRecovered).toEqual([uiCockpit]);
+            expect(uiLifecycle.brainHealth.state).toBe('degraded');
+            expect(uiLifecycle.brainHealth.cause).toMatchObject({detail: 'crashed (exit 1)', source: 'render-process-gone'});
+
+            uiCockpit.webContents.emit('did-finish-load');
+            expect(uiLifecycle.brainHealth).toEqual({cause: null, state: 'stopped'});
+
+            // An owned-child fault arriving during reload must never be cleared when did-finish-load settles.
+            const
+                child          = new EventEmitter(),
+                faultCockpit   = createFakeWindow({id: 3, webContentsId: 13}),
+                faultLifecycle = createAppLifecycle({
+                    app           : createFakeApp(),
+                    recoverCockpit: () => {},
+                    teardownBrain : async () => ({})
+                });
+
+            faultLifecycle.attachCockpitWindow(faultCockpit);
+            faultLifecycle.setBrainState('running');
+            faultLifecycle.watchBrainChild(child, 'orchestrator');
+
+            faultCockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            child.emit('exit', 1);
+            faultCockpit.webContents.emit('did-finish-load');
+
+            expect(faultLifecycle.brainHealth.state).toBe('degraded');
+            expect(faultLifecycle.brainHealth.cause.source).toBe('owned-child-termination')
+        });
+
+        test('rolling-window crash-loop breaker halts auto-recovery after maxRendererRecoveries and re-arms after windowMs', () => {
+            let nowMs = 1_000_000;
+
+            const
+                cockpit   = createFakeWindow(),
+                events    = [],
+                recovered = [],
+                lifecycle = createAppLifecycle({
+                    app                     : createFakeApp(),
+                    maxRendererRecoveries   : 3,
+                    now                     : () => nowMs,
+                    onRendererGone          : info => events.push(info),
+                    recoverCockpit          : win => recovered.push(win),
+                    rendererRecoveryWindowMs: 60_000,
+                    teardownBrain           : async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            for (let i = 0; i < 3; i++) {
+                nowMs += 10_000;
+                cockpit.webContents.emit('render-process-gone', {}, {exitCode: 139, reason: 'crashed'});
+                cockpit.webContents.emit('did-finish-load')
+            }
+
+            expect(recovered).toHaveLength(3);
+            expect(events.map(e => `${e.action}:${e.attempt}`)).toEqual([
+                'auto-recover:1',
+                'auto-recover:2',
+                'auto-recover:3'
+            ]);
+
+            nowMs += 5_000;
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 139, reason: 'crashed'});
+
+            expect(recovered).toHaveLength(3);
+            expect(events.at(-1)).toEqual({
+                action       : 'crash-loop-breaker',
+                attempt      : 3,
+                exitCode     : 139,
+                maxRecoveries: 3,
+                reason       : 'crashed',
+                windowMs     : 60_000
+            });
+            expect(lifecycle.brainState).toBe('degraded');
+
+            // Advance past the 60s window from all 3 prior recoveries so auto-recovery is permitted again.
+            nowMs += 60_001;
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(recovered).toHaveLength(4);
+            expect(events.at(-1)).toMatchObject({action: 'auto-recover', attempt: 1, reason: 'oom'});
+
+            cockpit.webContents.emit('did-finish-load');
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'})
+        });
+
+        test('explicit openCockpit after crash-loop breaker manually recovers, resets window, and restores healthy state on load', () => {
+            let nowMs = 2_000_000;
+
+            const
+                cockpit   = createFakeWindow(),
+                events    = [],
+                recovered = [],
+                lifecycle = createAppLifecycle({
+                    app                     : createFakeApp(),
+                    maxRendererRecoveries   : 2,
+                    now                     : () => nowMs,
+                    onRendererGone          : info => events.push(info),
+                    recoverCockpit          : win => recovered.push(win),
+                    rendererRecoveryWindowMs: 60_000,
+                    teardownBrain           : async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 139, reason: 'crashed'});
+            cockpit.webContents.emit('did-finish-load');
+            nowMs += 1_000;
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 139, reason: 'crashed'});
+            cockpit.webContents.emit('did-finish-load');
+            nowMs += 1_000;
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 139, reason: 'crashed'});
+
+            expect(recovered).toHaveLength(2);
+            expect(events.at(-1).action).toBe('crash-loop-breaker');
+            expect(lifecycle.brainState).toBe('degraded');
+
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(recovered).toHaveLength(3);
+            expect(events.at(-1)).toEqual({
+                action       : 'manual-recover',
+                attempt      : 1,
+                exitCode     : null,
+                maxRecoveries: 2,
+                reason       : 'open-cockpit',
+                windowMs     : 60_000
+            });
+
+            cockpit.webContents.emit('did-finish-load');
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'});
+
+            // Window was reset by manual recovery, so an immediate subsequent exit auto-recovers as attempt 1.
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(recovered).toHaveLength(4);
+            expect(events.at(-1)).toMatchObject({action: 'auto-recover', attempt: 1, reason: 'oom'})
+        });
+
+        test('openCockpit does not interrupt an in-flight recovery and retries cleanly after recover-failed', async () => {
+            let shouldReject = true;
+
+            const
+                cockpit   = createFakeWindow(),
+                events    = [],
+                recovered = [],
+                lifecycle = createAppLifecycle({
+                    app           : createFakeApp(),
+                    onRendererGone: info => events.push(info),
+                    recoverCockpit: win => {
+                        recovered.push(win);
+                        return shouldReject ? Promise.reject(new Error('ERR_ABORTED')) : Promise.resolve()
+                    },
+                    teardownBrain : async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 133, reason: 'oom'});
+            expect(recovered).toHaveLength(1);
+
+            // While auto-recovery is still settling, focusing the cockpit must not start a duplicate load.
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(recovered).toHaveLength(1);
+
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(events.at(-1)).toMatchObject({action: 'recover-failed', error: 'ERR_ABORTED'});
+
+            // Once recovery failed, a manual openCockpit() retries cleanly.
+            shouldReject = false;
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(recovered).toHaveLength(2);
+            expect(events.at(-1)).toMatchObject({action: 'manual-recover', reason: 'open-cockpit'});
+
+            // Repeated openCockpit() while manual recovery is in flight stays deduplicated.
+            expect(lifecycle.openCockpit()).toBe(true);
+            expect(recovered).toHaveLength(2);
+
+            cockpit.webContents.emit('did-finish-load');
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'})
+        });
+
+        test('ignores clean-exit renderer exits without degrading or reloading', () => {
+            const
+                cockpit   = createFakeWindow(),
+                events    = [],
+                recovered = [],
+                lifecycle = createAppLifecycle({
+                    app           : createFakeApp(),
+                    onRendererGone: info => events.push(info),
+                    recoverCockpit: win => recovered.push(win),
+                    teardownBrain : async () => ({})
+                });
+
+            lifecycle.attachCockpitWindow(cockpit);
+            lifecycle.setBrainState('running');
+
+            cockpit.webContents.emit('render-process-gone', {}, {exitCode: 0, reason: 'clean-exit'});
+
+            expect(recovered).toEqual([]);
+            expect(events).toEqual([{
+                action       : 'ignored-clean-exit',
+                attempt      : 0,
+                exitCode     : 0,
+                maxRecoveries: 3,
+                reason       : 'clean-exit',
+                windowMs     : 5 * 60 * 1000
+            }]);
+            expect(lifecycle.brainHealth).toEqual({cause: null, state: 'running'})
+        });
+
+        test('harness/main.mjs source contract logs renderer exits in all modes, paints dark canvas, and wires recovery', () => {
+            const
+                mainSource     = readFileSync(new URL('../../../../harness/main.mjs', import.meta.url), 'utf8'),
+                configStart    = mainSource.indexOf('function configureWebContents('),
+                configEnd      = mainSource.indexOf('const HARNESS_WINDOW_BACKGROUND'),
+                configBody     = mainSource.slice(configStart, configEnd),
+                goneIndex      = configBody.indexOf("contents.on('render-process-gone'"),
+                smokeGateIndex = configBody.indexOf('if (!smokeMode)');
+
+            expect(configStart).toBeGreaterThan(-1);
+            expect(goneIndex).toBeGreaterThan(-1);
+            expect(smokeGateIndex).toBeGreaterThan(goneIndex);
+            expect(configBody).toContain('HARNESS_RENDERER_GONE');
+            expect(configBody).toContain('reason');
+            expect(configBody).toContain('exitCode');
+
+            const
+                winStart = mainSource.indexOf('function createHarnessWindow('),
+                winEnd   = mainSource.indexOf('function createHarnessTray('),
+                winBody  = mainSource.slice(winStart, winEnd),
+                bgMatch  = mainSource.match(/const HARNESS_WINDOW_BACKGROUND\s*=\s*'([^']+)'/);
+
+            expect(bgMatch?.[1]).toBe('#0e0f13');
+            expect(winBody).toContain('backgroundColor: HARNESS_WINDOW_BACKGROUND');
+
+            const
+                lifecycleStart = mainSource.indexOf('const appLifecycle = createAppLifecycle({'),
+                lifecycleEnd   = mainSource.indexOf('function registerBrainChild('),
+                lifecycleBody  = mainSource.slice(lifecycleStart, lifecycleEnd);
+
+            expect(lifecycleBody).toContain('onRendererGone(');
+            expect(lifecycleBody).toContain('HARNESS_RENDERER_RECOVERY');
+            expect(lifecycleBody).toContain('recoverCockpit(');
+            expect(lifecycleBody).toContain('win.loadURL(APP_URL)')
+        })
     })
 });

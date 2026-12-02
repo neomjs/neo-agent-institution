@@ -26,30 +26,46 @@ const CAUSE_SEVERITY = Object.freeze({
  * @summary Creates the one shell owner for the retained cockpit, tray truth, and Brain teardown.
  * @param {Object} options
  * @param {Electron.App|import('node:events').EventEmitter} options.app Electron app or a test fake.
- * @param {Boolean} [options.smokeMode=false] Keeps smoke terminal: no tray and no retained window.
- * @param {Function} options.teardownBrain Settles teardown of only the Brain children we own.
+ * @param {Number} [options.maxRendererRecoveries=3] Max cockpit auto-reloads inside the rolling window.
+ * @param {Function} [options.now] Clock returning epoch milliseconds for crash-loop windowing.
+ * @param {Function} [options.onRendererGone] Receives structured renderer-exit and recovery telemetry.
  * @param {Function} [options.onTeardownError] Receives an unexpected teardown rejection.
  * @param {Function} [options.onTeardownSettled] Receives the single settled teardown report.
+ * @param {Function|null} [options.recoverCockpit=null] Optional `(win) => Promise|void` recovery hook; defaults to `win.webContents.reload()`.
+ * @param {Number} [options.rendererRecoveryWindowMs=300000] Rolling window in ms for crash-loop detection.
+ * @param {Boolean} [options.smokeMode=false] Keeps smoke terminal: no tray and no retained window.
+ * @param {Function} options.teardownBrain Settles teardown of only the Brain children we own.
  * @returns {Object}
  */
 export function createAppLifecycle({
     app,
-    onTeardownError = () => {},
-    onTeardownSettled = () => {},
-    smokeMode = false,
+    maxRendererRecoveries    = 3,
+    now                      = () => Date.now(),
+    onRendererGone           = () => {},
+    onTeardownError          = () => {},
+    onTeardownSettled        = () => {},
+    recoverCockpit           = null,
+    rendererRecoveryWindowMs = 5 * 60 * 1000,
+    smokeMode                = false,
     teardownBrain
 }) {
     let
-        allowFinalQuit = false,
-        brainCause     = null,
-        brainFaulted   = false,
-        brainState     = 'stopped',
-        cockpitWindow  = null,
-        explicitQuit   = false,
-        normalQuit     = null,
-        terminalExit   = null,
-        teardown       = null,
-        trayController = null;
+        allowFinalQuit             = false,
+        brainCause                 = null,
+        brainFaulted               = false,
+        brainState                 = 'stopped',
+        cockpitClosed              = false,
+        cockpitWindow              = null,
+        explicitQuit               = false,
+        normalQuit                 = null,
+        recoveryGeneration         = 0,
+        rendererGone               = false,
+        rendererRecovering         = false,
+        rendererRecoveryTimestamps = [],
+        stateBeforeRendererGone    = null,
+        terminalExit               = null,
+        teardown                   = null,
+        trayController             = null;
 
     /**
      * @summary Retains the ONE bounded degrade cause under severity-tiered first-cause-wins.
@@ -153,7 +169,42 @@ export function createAppLifecycle({
     }
 
     /**
-     * @summary Attaches hide-on-close semantics to the one durable cockpit window.
+     * @summary Resolves the cockpit renderer recovery handler when recovery is possible.
+     * @returns {Function|null}
+     */
+    function resolveCockpitRecovery() {
+        return recoverCockpit ?? (typeof cockpitWindow?.webContents?.reload === 'function' ? () => cockpitWindow.webContents.reload() : null)
+    }
+
+    /**
+     * @summary Invokes cockpit recovery with both synchronous and asynchronous failure reporting.
+     * @param {Function} recover
+     * @param {Object} context
+     */
+    function invokeCockpitRecovery(recover, context) {
+        const generation = ++recoveryGeneration;
+
+        rendererRecovering = true;
+
+        try {
+            Promise.resolve(recover(cockpitWindow)).catch(error => {
+                if (generation === recoveryGeneration) {
+                    rendererRecovering = false
+                }
+
+                onRendererGone({...context, action: 'recover-failed', error: String(error?.message ?? error)})
+            })
+        } catch (error) {
+            if (generation === recoveryGeneration) {
+                rendererRecovering = false
+            }
+
+            onRendererGone({...context, action: 'recover-failed', error: String(error?.message ?? error)})
+        }
+    }
+
+    /**
+     * @summary Attaches hide-on-close and bounded renderer-exit recovery to the one durable cockpit window.
      * @param {Electron.BrowserWindow|import('node:events').EventEmitter} win
      * @returns {Object}
      */
@@ -167,15 +218,105 @@ export function createAppLifecycle({
         if (!smokeMode) {
             cockpitWindow.on('close', onCockpitClose);
             cockpitWindow.once('closed', () => {
+                cockpitClosed = true;
+
                 if (!explicitQuit && !allowFinalQuit) {
                     recordBrainCause('cockpit-closed');
                     setBrainState('degraded')
                 }
             });
-            cockpitWindow.webContents?.once?.('render-process-gone', () => {
-                if (!explicitQuit && !allowFinalQuit) {
-                    recordBrainCause('render-process-gone');
-                    setBrainState('degraded')
+            cockpitWindow.webContents?.on?.('render-process-gone', (_event, details) => {
+                if (explicitQuit || allowFinalQuit || cockpitClosed || cockpitWindow.isDestroyed()) {
+                    return
+                }
+
+                const
+                    exitCode = details?.exitCode ?? null,
+                    reason   = details?.reason ?? 'unknown';
+
+                if (reason === 'clean-exit') {
+                    onRendererGone({
+                        action       : 'ignored-clean-exit',
+                        attempt      : 0,
+                        exitCode,
+                        maxRecoveries: maxRendererRecoveries,
+                        reason,
+                        windowMs     : rendererRecoveryWindowMs
+                    });
+                    return
+                }
+
+                const detail = details ? (exitCode === null ? String(reason) : `${reason} (exit ${exitCode})`).slice(0, 200) : null;
+
+                rendererGone       = true;
+                rendererRecovering = false;
+
+                if (!stateBeforeRendererGone && brainState !== 'degraded') {
+                    stateBeforeRendererGone = brainState
+                }
+
+                recordBrainCause('render-process-gone', detail);
+                setBrainState('degraded');
+
+                const recover = resolveCockpitRecovery();
+
+                if (!recover) {
+                    onRendererGone({
+                        action       : 'unrecoverable',
+                        attempt      : 0,
+                        exitCode,
+                        maxRecoveries: maxRendererRecoveries,
+                        reason,
+                        windowMs     : rendererRecoveryWindowMs
+                    });
+                    return
+                }
+
+                const currentNow = now();
+
+                rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(ts => currentNow - ts <= rendererRecoveryWindowMs);
+
+                if (rendererRecoveryTimestamps.length >= maxRendererRecoveries) {
+                    onRendererGone({
+                        action       : 'crash-loop-breaker',
+                        attempt      : rendererRecoveryTimestamps.length,
+                        exitCode,
+                        maxRecoveries: maxRendererRecoveries,
+                        reason,
+                        windowMs     : rendererRecoveryWindowMs
+                    });
+                    return
+                }
+
+                rendererRecoveryTimestamps.push(currentNow);
+
+                const context = {
+                    action       : 'auto-recover',
+                    attempt      : rendererRecoveryTimestamps.length,
+                    exitCode,
+                    maxRecoveries: maxRendererRecoveries,
+                    reason,
+                    windowMs     : rendererRecoveryWindowMs
+                };
+
+                onRendererGone(context);
+                invokeCockpitRecovery(recover, context)
+            });
+            cockpitWindow.webContents?.on?.('did-finish-load', () => {
+                if (!rendererGone || cockpitClosed || cockpitWindow.isDestroyed()) {
+                    return
+                }
+
+                rendererGone       = false;
+                rendererRecovering = false;
+
+                if (!explicitQuit && !allowFinalQuit && !brainFaulted && brainCause?.source === 'render-process-gone') {
+                    const nextState = stateBeforeRendererGone ?? 'stopped';
+
+                    stateBeforeRendererGone = null;
+                    setBrainState(nextState)
+                } else if (brainCause?.source !== 'render-process-gone') {
+                    stateBeforeRendererGone = null
                 }
             })
         }
@@ -185,6 +326,7 @@ export function createAppLifecycle({
 
     /**
      * @summary Shows and focuses the retained cockpit without creating a new renderer generation.
+     * Triggers a fresh recovery reload when a prior renderer crash exhausted the auto-recovery budget.
      * @returns {Boolean} False when no surviving cockpit exists.
      */
     function openCockpit() {
@@ -192,6 +334,26 @@ export function createAppLifecycle({
             recordBrainCause('cockpit-destroyed');
             setBrainState('degraded');
             return false
+        }
+
+        if (rendererGone && !rendererRecovering) {
+            const recover = resolveCockpitRecovery();
+
+            if (recover) {
+                rendererRecoveryTimestamps = [];
+
+                const context = {
+                    action       : 'manual-recover',
+                    attempt      : 1,
+                    exitCode     : null,
+                    maxRecoveries: maxRendererRecoveries,
+                    reason       : 'open-cockpit',
+                    windowMs     : rendererRecoveryWindowMs
+                };
+
+                onRendererGone(context);
+                invokeCockpitRecovery(recover, context)
+            }
         }
 
         cockpitWindow.isMinimized?.() && cockpitWindow.restore();
