@@ -398,7 +398,7 @@ async function serveHarnessContent(request) {
 }
 
 /**
- * @summary Applies popup, navigation, webview, and smoke-diagnostic policy to one WebContents.
+ * @summary Applies popup, navigation, webview, renderer-exit logging, and smoke-diagnostic policy to one WebContents.
  * @param {Electron.WebContents} contents
  */
 function configureWebContents(contents) {
@@ -426,11 +426,20 @@ function configureWebContents(contents) {
 
     contents.on('will-attach-webview', event => event.preventDefault());
 
+    contents.on('render-process-gone', (event, details) => {
+        console.log(`HARNESS_RENDERER_GONE ${JSON.stringify({
+            exitCode     : details?.exitCode ?? null,
+            primary      : contents.id === primaryWebContentsId,
+            reason       : details?.reason ?? 'unknown',
+            webContentsId: contents.id
+        })}`);
+        smokeMode && recordSmokeFailure('renderer-gone', JSON.stringify(details))
+    });
+
     if (!smokeMode) {
         return
     }
 
-    contents.on('render-process-gone', (event, details) => recordSmokeFailure('renderer-gone', JSON.stringify(details)));
     contents.on('did-fail-load', (event, code, description, url, isMainFrame) => {
         isMainFrame && recordSmokeFailure('load-failed', `${code} ${description} ${url}`)
     });
@@ -446,6 +455,15 @@ function configureWebContents(contents) {
         }
     })
 }
+
+/**
+ * Dark cockpit canvas hex (`--neo-color-background-canvas` -> `--neo-palette-neutral-950` in
+ * `node_modules/neo.mjs/resources/css/theme-neo/Global.css`), painting the native frame before
+ * first CSS paint and if the renderer process ever goes away.
+ * @summary Dark cockpit ground hex used as the BrowserWindow native backgroundColor.
+ * @type {String}
+ */
+const HARNESS_WINDOW_BACKGROUND = '#0e0f13';
 
 /**
  * @summary On macOS the cockpit's top bar is the window's title bar: the traffic lights sit inset in
@@ -471,10 +489,11 @@ const MACOS_TITLE_BAR = Object.freeze({
  */
 function createHarnessWindow(url) {
     const win = new BrowserWindow({
-        height: 900,
-        width : 1400,
+        backgroundColor: HARNESS_WINDOW_BACKGROUND,
+        height         : 900,
+        width          : 1400,
         ...(process.platform === 'darwin' ? MACOS_TITLE_BAR : {}),
-        webPreferences: getSecureWebPreferences()
+        webPreferences : getSecureWebPreferences()
     });
 
     win.loadURL(url);
@@ -1158,6 +1177,10 @@ function startOperatorNotifier(cockpit) {
 
 const appLifecycle = createAppLifecycle({
     app,
+    isValidRecoveryUrl: isHarnessDocumentUrl,
+    onRendererGone(info) {
+        console.log(`HARNESS_RENDERER_RECOVERY ${JSON.stringify(info)}`)
+    },
     onTeardownError(error) {
         console.log('HARNESS_BRAIN_STOP_FAILED ' + (error?.stack || error))
     },
@@ -1169,6 +1192,9 @@ const appLifecycle = createAppLifecycle({
 
             console.log('HARNESS_BRAIN_STOP ' + JSON.stringify({cleanStop, report}))
         }
+    },
+    recoverCockpit(win) {
+        return win.loadURL(APP_URL)
     },
     smokeMode,
     // Quit during boot waits for that bounded readiness contract before draining children. Without

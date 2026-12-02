@@ -26,33 +26,92 @@ const CAUSE_SEVERITY = Object.freeze({
  * @summary Creates the one shell owner for the retained cockpit, tray truth, and Brain teardown.
  * @param {Object} options
  * @param {Electron.App|import('node:events').EventEmitter} options.app Electron app or a test fake.
- * @param {Boolean} [options.smokeMode=false] Keeps smoke terminal: no tray and no retained window.
- * @param {Function} options.teardownBrain Settles teardown of only the Brain children we own.
+ * @param {Function} [options.isValidRecoveryUrl] Validates the main-frame URL landed by a cockpit recovery load.
+ * @param {Number} [options.maxRendererRecoveries=3] Max cockpit auto-reloads inside the rolling window.
+ * @param {Function} [options.now] Clock returning epoch milliseconds for crash-loop windowing.
+ * @param {Function} [options.onRendererGone] Receives structured renderer-exit and recovery telemetry.
  * @param {Function} [options.onTeardownError] Receives an unexpected teardown rejection.
  * @param {Function} [options.onTeardownSettled] Receives the single settled teardown report.
+ * @param {Function|null} [options.recoverCockpit=null] Optional `(win) => Promise|void` recovery hook; defaults to `win.webContents.reload()`.
+ * @param {Number} [options.rendererRecoveryWindowMs=300000] Rolling window in ms for crash-loop detection.
+ * @param {Boolean} [options.smokeMode=false] Keeps smoke terminal: no tray and no retained window.
+ * @param {Function} options.teardownBrain Settles teardown of only the Brain children we own.
  * @returns {Object}
  */
 export function createAppLifecycle({
     app,
-    onTeardownError = () => {},
-    onTeardownSettled = () => {},
-    smokeMode = false,
+    isValidRecoveryUrl       = url => typeof url !== 'string' || !url.startsWith('chrome-error://'),
+    maxRendererRecoveries    = 3,
+    now                      = () => Date.now(),
+    onRendererGone           = () => {},
+    onTeardownError          = () => {},
+    onTeardownSettled        = () => {},
+    recoverCockpit           = null,
+    rendererRecoveryWindowMs = 5 * 60 * 1000,
+    smokeMode                = false,
     teardownBrain
 }) {
     let
-        allowFinalQuit = false,
-        brainCause     = null,
-        brainFaulted   = false,
-        brainState     = 'stopped',
-        cockpitWindow  = null,
-        explicitQuit   = false,
-        normalQuit     = null,
-        terminalExit   = null,
-        teardown       = null,
-        trayController = null;
+        activeRecovery             = null,
+        allowFinalQuit             = false,
+        brainCause                 = null,
+        brainFaulted               = false,
+        brainState                 = 'stopped',
+        causeSeq                   = 0,
+        cockpitClosed              = false,
+        cockpitWindow              = null,
+        explicitQuit               = false,
+        normalQuit                 = null,
+        projectedCause             = null,
+        projectedState             = 'stopped',
+        rendererCause              = null,
+        rendererGone               = false,
+        rendererRecoveryTimestamps = [],
+        terminalExit               = null,
+        teardown                   = null,
+        trayController             = null;
 
     /**
-     * @summary Retains the ONE bounded degrade cause under severity-tiered first-cause-wins.
+     * @summary Selects the highest-severity, earliest-observed cause across Brain and cockpit renderer faults.
+     * @returns {Object|null}
+     */
+    function selectEffectiveCause() {
+        if (!rendererGone || !rendererCause) {
+            return brainCause
+        }
+
+        if (!brainCause) {
+            return rendererCause
+        }
+
+        if (brainCause.severity !== rendererCause.severity) {
+            return brainCause.severity > rendererCause.severity ? brainCause : rendererCause
+        }
+
+        return brainCause.seq <= rendererCause.seq ? brainCause : rendererCause
+    }
+
+    /**
+     * @summary Projects combined Brain readiness and cockpit availability onto the tray and health wire.
+     * @returns {'running'|'degraded'|'stopped'}
+     */
+    function reconcileHealth() {
+        const
+            nextState = rendererGone && !explicitQuit && !allowFinalQuit ? 'degraded' : brainState,
+            nextCause = nextState === 'degraded' ? selectEffectiveCause() : null;
+
+        projectedCause = nextCause;
+
+        if (projectedState !== nextState) {
+            projectedState = nextState;
+            trayController?.setState(nextState)
+        }
+
+        return projectedState
+    }
+
+    /**
+     * @summary Retains the ONE bounded Brain degrade cause under severity-tiered first-cause-wins.
      * Within a tier the first cause of an episode survives; a higher-severity cause supersedes a
      * lower one, never the reverse.
      * @param {String} source A key of CAUSE_SEVERITY.
@@ -67,16 +126,16 @@ export function createAppLifecycle({
         }
 
         if (!brainCause || severity > brainCause.severity) {
-            brainCause = {detail, observedAt: Date.now(), severity, source}
+            brainCause = {detail, observedAt: now(), seq: ++causeSeq, severity, source}
         }
 
         return brainCause
     }
 
     /**
-     * @summary Projects the lifecycle owner's current Brain truth into the existing tray handle.
-     * A retained cause never survives out of a degraded episode: `running` recovers, and an
-     * explicit quit/teardown (`stopped`) must never render as impairment.
+     * @summary Updates the Brain truth and projects combined health into the existing tray handle.
+     * A retained cause never survives out of a degraded episode: `running` recovers Brain state, and
+     * an explicit quit/teardown (`stopped`) must never render as impairment.
      * @param {'running'|'degraded'|'stopped'} state
      * @returns {String}
      */
@@ -89,12 +148,14 @@ export function createAppLifecycle({
             brainCause = null
         }
 
-        if (brainState !== state) {
-            brainState = state;
-            trayController?.setState(state)
+        if (state === 'stopped' && (explicitQuit || allowFinalQuit || teardown)) {
+            activeRecovery = null;
+            rendererGone   = false;
+            rendererCause  = null
         }
 
-        return brainState
+        brainState = state;
+        return reconcileHealth()
     }
 
     /**
@@ -121,6 +182,7 @@ export function createAppLifecycle({
         }
 
         brainCause = null;
+        reconcileHealth();
         return true
     }
 
@@ -153,7 +215,98 @@ export function createAppLifecycle({
     }
 
     /**
-     * @summary Attaches hide-on-close semantics to the one durable cockpit window.
+     * @summary Resolves the cockpit renderer recovery handler when recovery is possible.
+     * @returns {Function|null}
+     */
+    function resolveCockpitRecovery() {
+        return recoverCockpit ?? (typeof cockpitWindow?.webContents?.reload === 'function' ? () => cockpitWindow.webContents.reload() : null)
+    }
+
+    /**
+     * @summary Marks the current cockpit recovery attempt failed while keeping the shell degraded for manual retry.
+     * @param {Object} attempt
+     * @param {String} errorMessage
+     */
+    function failCockpitRecovery(attempt, errorMessage) {
+        if (activeRecovery === attempt) {
+            activeRecovery = null
+        }
+
+        if (!attempt.reported) {
+            attempt.reported = true;
+            onRendererGone({...attempt.context, action: 'recover-failed', error: errorMessage})
+        }
+    }
+
+    /**
+     * @summary Completes the active cockpit recovery only when load completion, navigation status, and recovery promise agree.
+     * @param {Object} attempt
+     */
+    function maybeCompleteCockpitRecovery(attempt) {
+        if (activeRecovery !== attempt || cockpitClosed || cockpitWindow?.isDestroyed?.()) {
+            return
+        }
+
+        if (attempt.failed) {
+            failCockpitRecovery(attempt, attempt.failureReason ?? 'navigation-failed');
+            return
+        }
+
+        if (!attempt.finishedLoad || !attempt.promiseSettled) {
+            return
+        }
+
+        activeRecovery = null;
+        rendererGone   = false;
+        rendererCause  = null;
+        reconcileHealth()
+    }
+
+    /**
+     * @summary Invokes cockpit recovery with both synchronous and asynchronous failure reporting.
+     * @param {Function} recover
+     * @param {Object} context
+     */
+    function invokeCockpitRecovery(recover, context) {
+        const attempt = {
+            context,
+            failed        : false,
+            failureReason : null,
+            finishedLoad  : false,
+            promiseSettled: false,
+            reported      : false
+        };
+
+        activeRecovery = attempt;
+
+        try {
+            const result = recover(cockpitWindow);
+
+            if (result && typeof result.then === 'function') {
+                result.then(
+                    () => {
+                        if (activeRecovery !== attempt) {
+                            return
+                        }
+
+                        attempt.promiseSettled = true;
+                        maybeCompleteCockpitRecovery(attempt)
+                    },
+                    error => {
+                        failCockpitRecovery(attempt, String(error?.message ?? error))
+                    }
+                )
+            } else {
+                attempt.promiseSettled = true;
+                maybeCompleteCockpitRecovery(attempt)
+            }
+        } catch (error) {
+            failCockpitRecovery(attempt, String(error?.message ?? error))
+        }
+    }
+
+    /**
+     * @summary Attaches hide-on-close and bounded renderer-exit recovery to the one durable cockpit window.
      * @param {Electron.BrowserWindow|import('node:events').EventEmitter} win
      * @returns {Object}
      */
@@ -167,16 +320,132 @@ export function createAppLifecycle({
         if (!smokeMode) {
             cockpitWindow.on('close', onCockpitClose);
             cockpitWindow.once('closed', () => {
+                cockpitClosed  = true;
+                activeRecovery = null;
+
                 if (!explicitQuit && !allowFinalQuit) {
                     recordBrainCause('cockpit-closed');
                     setBrainState('degraded')
                 }
             });
-            cockpitWindow.webContents?.once?.('render-process-gone', () => {
-                if (!explicitQuit && !allowFinalQuit) {
-                    recordBrainCause('render-process-gone');
-                    setBrainState('degraded')
+            cockpitWindow.webContents?.on?.('render-process-gone', (_event, details) => {
+                if (explicitQuit || allowFinalQuit || cockpitClosed || cockpitWindow.isDestroyed()) {
+                    return
                 }
+
+                const
+                    exitCode = details?.exitCode ?? null,
+                    reason   = details?.reason ?? 'unknown';
+
+                if (reason === 'clean-exit') {
+                    onRendererGone({
+                        action       : 'ignored-clean-exit',
+                        attempt      : 0,
+                        exitCode,
+                        maxRecoveries: maxRendererRecoveries,
+                        reason,
+                        windowMs     : rendererRecoveryWindowMs
+                    });
+                    return
+                }
+
+                const detail = details ? (exitCode === null ? String(reason) : `${reason} (exit ${exitCode})`).slice(0, 200) : null;
+
+                activeRecovery = null;
+                rendererGone   = true;
+
+                if (!rendererCause) {
+                    rendererCause = {
+                        detail,
+                        observedAt: now(),
+                        seq       : ++causeSeq,
+                        severity  : CAUSE_SEVERITY['render-process-gone'],
+                        source    : 'render-process-gone'
+                    }
+                }
+
+                reconcileHealth();
+
+                const recover = resolveCockpitRecovery();
+
+                if (!recover) {
+                    onRendererGone({
+                        action       : 'unrecoverable',
+                        attempt      : 0,
+                        exitCode,
+                        maxRecoveries: maxRendererRecoveries,
+                        reason,
+                        windowMs     : rendererRecoveryWindowMs
+                    });
+                    return
+                }
+
+                const currentNow = now();
+
+                rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(ts => currentNow - ts <= rendererRecoveryWindowMs);
+
+                if (rendererRecoveryTimestamps.length >= maxRendererRecoveries) {
+                    onRendererGone({
+                        action       : 'crash-loop-breaker',
+                        attempt      : rendererRecoveryTimestamps.length,
+                        exitCode,
+                        maxRecoveries: maxRendererRecoveries,
+                        reason,
+                        windowMs     : rendererRecoveryWindowMs
+                    });
+                    return
+                }
+
+                rendererRecoveryTimestamps.push(currentNow);
+
+                const context = {
+                    action       : 'auto-recover',
+                    attempt      : rendererRecoveryTimestamps.length,
+                    exitCode,
+                    maxRecoveries: maxRendererRecoveries,
+                    reason,
+                    windowMs     : rendererRecoveryWindowMs
+                };
+
+                onRendererGone(context);
+                invokeCockpitRecovery(recover, context)
+            });
+            cockpitWindow.webContents?.on?.('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+                if (!activeRecovery || isMainFrame === false) {
+                    return
+                }
+
+                if (!activeRecovery.failed) {
+                    activeRecovery.failed        = true;
+                    activeRecovery.failureReason = `did-fail-load ${errorCode}${errorDescription ? ` ${errorDescription}` : ''}`
+                }
+            });
+            cockpitWindow.webContents?.on?.('did-navigate', (_event, url, httpResponseCode, httpStatusText) => {
+                if (!activeRecovery) {
+                    return
+                }
+
+                if (typeof httpResponseCode === 'number' && httpResponseCode >= 400) {
+                    if (!activeRecovery.failed) {
+                        activeRecovery.failed        = true;
+                        activeRecovery.failureReason = `http ${httpResponseCode}${httpStatusText ? ` ${httpStatusText}` : ''}`
+                    }
+
+                    return
+                }
+
+                if (typeof url === 'string' && !isValidRecoveryUrl(url) && !activeRecovery.failed) {
+                    activeRecovery.failed        = true;
+                    activeRecovery.failureReason = `invalid-recovery-url ${url}`
+                }
+            });
+            cockpitWindow.webContents?.on?.('did-finish-load', () => {
+                if (!activeRecovery || !rendererGone || cockpitClosed || cockpitWindow.isDestroyed()) {
+                    return
+                }
+
+                activeRecovery.finishedLoad = true;
+                maybeCompleteCockpitRecovery(activeRecovery)
             })
         }
 
@@ -185,6 +454,7 @@ export function createAppLifecycle({
 
     /**
      * @summary Shows and focuses the retained cockpit without creating a new renderer generation.
+     * Triggers a fresh recovery reload when a prior renderer crash exhausted the auto-recovery budget.
      * @returns {Boolean} False when no surviving cockpit exists.
      */
     function openCockpit() {
@@ -192,6 +462,26 @@ export function createAppLifecycle({
             recordBrainCause('cockpit-destroyed');
             setBrainState('degraded');
             return false
+        }
+
+        if (rendererGone && !activeRecovery) {
+            const recover = resolveCockpitRecovery();
+
+            if (recover) {
+                rendererRecoveryTimestamps = [];
+
+                const context = {
+                    action       : 'manual-recover',
+                    attempt      : 1,
+                    exitCode     : null,
+                    maxRecoveries: maxRendererRecoveries,
+                    reason       : 'open-cockpit',
+                    windowMs     : rendererRecoveryWindowMs
+                };
+
+                onRendererGone(context);
+                invokeCockpitRecovery(recover, context)
+            }
         }
 
         cockpitWindow.isMinimized?.() && cockpitWindow.restore();
@@ -214,7 +504,7 @@ export function createAppLifecycle({
             trayController = createTray({
                 onOpen: openCockpit,
                 onQuit: requestQuit,
-                state : brainState
+                state : projectedState
             })
         }
 
@@ -344,11 +634,11 @@ export function createAppLifecycle({
          */
         get brainHealth() {
             return {
-                cause: brainCause ? {detail: brainCause.detail, observedAt: brainCause.observedAt, source: brainCause.source} : null,
-                state: brainState
+                cause: projectedCause ? {detail: projectedCause.detail, observedAt: projectedCause.observedAt, source: projectedCause.source} : null,
+                state: projectedState
             }
         },
-        get brainState() { return brainState },
+        get brainState() { return projectedState },
         installTray,
         invokeTrayAction,
         openCockpit,
