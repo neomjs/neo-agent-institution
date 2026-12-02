@@ -18,7 +18,8 @@ const SPINE_ACTIONS = Object.freeze({
  * right-aligned before the action group (Reconnect or Connect, the start summary, the recall
  * verbs, Start fleet).
  *
- * The bar is declared chrome. Its items bind the cockpit's state provider and resolve their string
+ * The bar is declared chrome and opts into `raised: true` so the chrome band stands one step
+ * above the cockpit ground. Its items bind the cockpit's state provider and resolve their string
  * handlers on the cockpit's controller, the closest ones up the tree, and register their references
  * there, so the cockpit reads `fleet-spine-banner` and its siblings as its own. The buttons keep their
  * width: a narrow bar takes its pixels from the state block, whose lead ellipsizes first, never from a
@@ -155,7 +156,12 @@ class ControlToolbar extends Toolbar {
             iconCls  : 'fa-solid fa-play',
             reference: 'fleet-button',
             text     : 'Start fleet'
-        }]
+        }],
+        /**
+         * @member {Boolean} raised=true
+         * @reactive
+         */
+        raised: true
     }
 }
 
