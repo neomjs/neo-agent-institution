@@ -51,7 +51,7 @@ apps/agentos/fleet/fleetSessionCustody.mjs
     56fc23556885558f5d62a3f93be16dcffe97b9f6
 
 apps/agentos/fleet/fleetWakeStreamConsumer.mjs
-    4f007e61504c82ea797c7c1af68570e6b2af1403
+    539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
     a2bb0396821930094e8105a172023627d97af2eb
@@ -273,7 +273,7 @@ apps/agentos/util/KindRegistry.mjs
     3dbea1568b0061dd900a2b354270e2509a730d1b
 
 apps/agentos/util/LivenessCadence.mjs
-    aa436cc12e0acb0639c3f3b3c6bb3b7711dd56ef
+    871890f95905c4cd25b1c80e7932282dbad8e21e
 
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
@@ -426,7 +426,7 @@ apps/agentos/view/fleet/cockpit/VesselContainer.mjs
     8e4c52545f569fc171ee7be59c9c9d5b4503b3be
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
-    764b2058591c87ab42bbc46d9422dd44d980f659
+    ddb62a7fedb21f014c62336a00e3f4947f3f1601
 
 apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
     a466bc4176e0c4cdeb0210bcf65685010da73d2f

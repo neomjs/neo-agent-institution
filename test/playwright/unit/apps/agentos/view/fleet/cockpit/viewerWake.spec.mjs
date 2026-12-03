@@ -557,19 +557,19 @@ test.describe('FleetCockpit — viewer wake stream wiring (#17130 leg 2)', () =>
 
         const {onTopic} = factory.created[0].opts;
 
-        // First questions revision launches read #1 (held open at cap = 1)
+        // First questions revision launches the initial read (held open at cap = 1)
         onTopic({topic: 'questions', revision: 1});
         await expect.poll(() => inboxReads).toEqual(['start-1']);
         expect(cockpit.operatorInboxReadInFlight).toBe(1);
 
-        // Second questions revision arrives and its debounce elapses while read #1 is still in flight
+        // Second questions revision arrives and its debounce elapses while the initial read is still in flight
         onTopic({topic: 'questions', revision: 2});
         await new Promise(resolve => setTimeout(resolve, 60));
 
-        expect(inboxCalls, 'cap prevents overlapping inbox read while read #1 is open').toBe(1);
+        expect(inboxCalls, 'cap prevents overlapping inbox read while initial read is open').toBe(1);
         expect(cockpit.pushDirtyReads.has('operatorInbox'), 'dirty key retained until a trailing read can start').toBe(true);
 
-        // Settling read #1 automatically launches the trailing read #2 and drains the dirty set
+        // Settling the initial read automatically launches the trailing read and drains the dirty set
         resolveFirstInbox();
         await expect.poll(() => inboxReads).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
         expect(cockpit.pushDirtyReads.has('operatorInbox')).toBe(false);
