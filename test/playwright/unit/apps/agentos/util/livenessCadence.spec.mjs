@@ -152,5 +152,36 @@ test.describe('AgentOS.util.LivenessCadence', () => {
 
         expect(first.launch).toContain('roster');
         expect(first.dueAt.roster).toBe(2 * pass)
+    });
+
+    test('push-live widens routine background cadence to safety sweep while keeping booting roster fast, and disconnect clamps schedule back immediately', () => {
+        const
+            pass    = LivenessCadence.DEFAULT_PASS,
+            booting = {state: 'booting', reason: 'verifying runtime'},
+            widened = LivenessCadence.intervalsFor(intervals, {pass, pushLive: true, startGate: null});
+
+        expect(widened.openWork).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.roster).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.brainHealth).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+
+        const bootingWidened = LivenessCadence.intervalsFor(intervals, {pass, pushLive: true, startGate: booting});
+
+        expect(bootingWidened.roster).toBe(pass);
+        expect(bootingWidened.openWork).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+
+        // connecting widens future non-due reads; disconnecting clamps them back to standard intervals immediately
+        const
+            initial     = LivenessCadence.create(0, intervals),
+            afterConnect = LivenessCadence.retargetSchedule(initial, {intervals: widened, now: 10000, widen: true}),
+            afterDrop    = LivenessCadence.retargetSchedule(afterConnect, {intervals, now: 20000, widen: false});
+
+        expect(afterConnect.openWork).toBe(10000 + LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(afterDrop.openWork).toBe(20000 + intervals.openWork);
+        expect(afterDrop.brainHealth).toBe(20000 + intervals.brainHealth);
+
+        expect(LivenessCadence.readsForTopic('open-work')).toEqual(['openWork']);
+        expect(LivenessCadence.readsForTopic('questions')).toEqual(['operatorInbox', 'openWork']);
+        expect(LivenessCadence.readsForTopic('roster')).toEqual(['roster']);
+        expect(LivenessCadence.readsForTopic('unknown-topic')).toEqual([])
     })
 });

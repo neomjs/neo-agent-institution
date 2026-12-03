@@ -414,6 +414,7 @@ test.describe('harness pack stage', () => {
             'credentialPrompt.mjs',
             'fixturePlane.mjs',
             'fleetCapability.mjs',
+            'fleetEventStream.mjs',
             'main.mjs',
             'mainLog.mjs',
             'operatorNotifications.mjs',

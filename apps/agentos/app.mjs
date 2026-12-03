@@ -42,9 +42,10 @@ export function resolveFleetTransportMode({href}) {
     return new URL(href).protocol === 'app:' ? 'shell' : 'browser'
 }
 
-let browserFleetHealPromise = null,
-    shellFleetBridge       = null,
-    shellBootWindowId      = null;
+let browserFleetHealPromise   = null,
+    shellFleetBridge          = null,
+    shellBootWindowId         = null,
+    shellFleetSubscriptionSeq = 0;
 
 /**
  * @summary Runs one bounded browser-handshake heal against the bridge that owned the disconnected
@@ -111,6 +112,40 @@ export const onStart = () => {
         // Joining windows share this custodian. Keep its bridge identity while it is current;
         // the send closure resolves live window membership on every call.
         if (!shellFleetBridge || globalThis.AgentOS?.fleet?.registryBridge !== shellFleetBridge) {
+            const subscribeEvents = listener => {
+                const
+                    windowId  = route(),
+                    appWorker = Neo.worker?.App,
+                    targetId  = appWorker?.id;
+
+                if (!windowId || !targetId || !Neo.main?.addon?.ShellPlane?.subscribeFleetEvents) {
+                    return () => {}
+                }
+
+                const
+                    subscriptionId = `shell-fleet-sub-${++shellFleetSubscriptionSeq}`,
+                    handler        = data => {
+                        data?.subscriptionId === subscriptionId && data.frame && listener(data.frame)
+                    };
+
+                appWorker.on('shellFleetEvent', handler);
+                Neo.main.addon.ShellPlane.subscribeFleetEvents({subscriptionId, targetId, windowId}).catch(() => {});
+
+                let active = true;
+
+                return () => {
+                    if (!active) return;
+
+                    active = false;
+                    appWorker.un('shellFleetEvent', handler);
+
+                    Neo.main?.addon?.ShellPlane?.unsubscribeFleetEvents?.({
+                        subscriptionId,
+                        windowId
+                    }).catch(() => {})
+                }
+            };
+
             shellFleetBridge = installFleetBridge({
                 credentialIngress: 'shell',
                 probePlane       : () => {
@@ -126,7 +161,8 @@ export const onStart = () => {
                     return windowId
                         ? Neo.Main.fleetRequest({request, windowId})
                         : Promise.reject(new Error(FLEET_LOCAL_TRANSPORT_ERRORS.noLiveWindow))
-                }
+                },
+                subscribeEvents
             })
         }
     } else {

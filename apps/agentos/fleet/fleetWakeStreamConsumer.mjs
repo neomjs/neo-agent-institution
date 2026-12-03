@@ -80,6 +80,10 @@ export function parseSseFrames(buffer) {
  *     composition root can feed a rendering surface without polling. Strictly an observer: a
  *     throwing callback is absorbed and logged, never allowed to kill the read loop, and it can
  *     neither redirect nor acknowledge delivery — poll remains the truth lane.
+ * @param {Function} [options.onTopic] Observational per-frame callback
+ *     `({topic, revision, observedAt, changed, receivedAt}) => void` fired on `fleet-topic` frames.
+ * @param {Function} [options.onStateChange] Observational liveness callback fired on `state`
+ *     handshakes and disconnect/stop transitions.
  * @param {Function} [options.fetchImpl] Injection seam; defaults to global `fetch`.
  * @param {Function} [options.now=Date.now]
  * @param {Object} [options.logger=console]
@@ -90,11 +94,13 @@ export function parseSseFrames(buffer) {
 export function createFleetWakeStreamConsumer({
     eventsUrl,
     authHeaders,
-    pollDigest = null,
-    onWake     = null,
-    fetchImpl  = null,
-    now        = Date.now,
-    logger     = console,
+    pollDigest    = null,
+    onWake        = null,
+    onTopic       = null,
+    onStateChange = null,
+    fetchImpl     = null,
+    now           = Date.now,
+    logger        = console,
     retryFloorMs: initialRetryFloorMs = DEFAULT_RETRY_FLOOR_MS
 }) {
     if (typeof eventsUrl !== 'string' || eventsUrl.trim().length === 0) {
@@ -107,6 +113,14 @@ export function createFleetWakeStreamConsumer({
 
     if (onWake !== null && typeof onWake !== 'function') {
         throw new Error('createFleetWakeStreamConsumer: onWake must be a function or null')
+    }
+
+    if (onTopic !== null && typeof onTopic !== 'function') {
+        throw new Error('createFleetWakeStreamConsumer: onTopic must be a function or null')
+    }
+
+    if (onStateChange !== null && typeof onStateChange !== 'function') {
+        throw new Error('createFleetWakeStreamConsumer: onStateChange must be a function or null')
     }
 
     const doFetch = fetchImpl ?? ((...args) => fetch(...args));
@@ -127,6 +141,60 @@ export function createFleetWakeStreamConsumer({
         lastCatchUp      = null,
         catchUpFired     = false,
         abortController  = null;
+
+    function resolveDeliveryLiveness() {
+        if (stopped) {
+            return {alive: 'unknown', reason: 'wake stream consumer not running'}
+        }
+
+        if (connected) {
+            // Transport-open is not handshake-live: an HTTP 200 with an open body and ZERO
+            // frames proves only that a socket exists. Positive liveness starts at the
+            // CURRENT epoch's `state` handshake — until it arrives, the honest answer is
+            // absence of signal, exactly like a disconnect.
+            if (lastState === null) {
+                return {alive: 'unknown', reason: 'stream open, state handshake pending — liveness unconfirmed'}
+            }
+
+            const
+                age   = lastFrameAt === null ? null : now() - lastFrameAt,
+                stale = age !== null && age > STALE_AFTER_MS;
+
+            if (stale) {
+                return {
+                    alive : 'unknown',
+                    reason: `wake stream silent for ${Math.round(age / 1000)}s — liveness unconfirmed`
+                }
+            }
+
+            const armedNote = lastState.armedForViewer
+                ? 'armed for this viewer'
+                : `not armed for this viewer (${lastState.reason ?? 'no reason carried'})`;
+
+            const pendingNote = pendingAtCatchUp ? ` · ${pendingAtCatchUp} pending caught up` : '';
+
+            return {alive: true, reason: `composed wake stream connected · ${armedNote}${pendingNote}`}
+        }
+
+        return {
+            alive : 'unknown',
+            reason: `wake stream disconnected (${lastDisconnect}) — poll remains the truth lane`
+        }
+    }
+
+    function notifyStateChange() {
+        if (!onStateChange) return;
+
+        try {
+            onStateChange({
+                ...resolveDeliveryLiveness(),
+                connected,
+                armedForViewer: lastState ? lastState.armedForViewer === true : null
+            })
+        } catch (error) {
+            logger.warn?.(`[FleetWakeStreamConsumer] onStateChange observer failed: ${error?.message ?? error}`)
+        }
+    }
 
     function observeFrame(frame) {
         lastFrameAt = now();
@@ -153,6 +221,22 @@ export function createFleetWakeStreamConsumer({
             // BEFORE any live wake arrives.
             if (payload.subscriptionId) {
                 subscriptionId = payload.subscriptionId
+            }
+
+            notifyStateChange()
+        } else if (frame.event === 'fleet-topic') {
+            if (typeof payload?.topic === 'string' && payload.topic && onTopic) {
+                try {
+                    onTopic({
+                        topic     : payload.topic,
+                        revision  : Number.isInteger(payload.revision) ? payload.revision : null,
+                        observedAt: typeof payload.observedAt === 'string' ? payload.observedAt : null,
+                        changed   : payload.changed !== false,
+                        receivedAt: lastFrameAt
+                    })
+                } catch (error) {
+                    logger.warn?.(`[FleetWakeStreamConsumer] onTopic observer failed: ${error?.message ?? error}`)
+                }
             }
         } else if (frame.event === 'wake') {
             lastWakeAt     = now();
@@ -265,6 +349,7 @@ export function createFleetWakeStreamConsumer({
             lastDisconnect = `stream error: ${error?.message ?? error}`
         } finally {
             connected = false;
+            notifyStateChange();
 
             try {
                 await reader.cancel()
@@ -315,6 +400,8 @@ export function createFleetWakeStreamConsumer({
          * @summary Closes the stream and stops reconnecting. Idempotent.
          */
         stop() {
+            const wasConnected = connected;
+
             stopped = true;
             connectionEpoch++;
             connected = false;
@@ -322,6 +409,8 @@ export function createFleetWakeStreamConsumer({
             try {
                 abortController?.abort()
             } catch {/* aborting an already-settled fetch is a no-op */}
+
+            wasConnected && notifyStateChange()
         },
 
         /**
@@ -330,45 +419,7 @@ export function createFleetWakeStreamConsumer({
          * renders `unknown` with its reason, never a fabricated verdict about delivery itself.
          * @returns {Object} `{alive: Boolean|'unknown', reason: String}`
          */
-        resolveDeliveryLiveness() {
-            if (stopped) {
-                return {alive: 'unknown', reason: 'wake stream consumer not running'}
-            }
-
-            if (connected) {
-                // Transport-open is not handshake-live: an HTTP 200 with an open body and ZERO
-                // frames proves only that a socket exists. Positive liveness starts at the
-                // CURRENT epoch's `state` handshake — until it arrives, the honest answer is
-                // absence of signal, exactly like a disconnect.
-                if (lastState === null) {
-                    return {alive: 'unknown', reason: 'stream open, state handshake pending — liveness unconfirmed'}
-                }
-
-                const
-                    age   = lastFrameAt === null ? null : now() - lastFrameAt,
-                    stale = age !== null && age > STALE_AFTER_MS;
-
-                if (stale) {
-                    return {
-                        alive : 'unknown',
-                        reason: `wake stream silent for ${Math.round(age / 1000)}s — liveness unconfirmed`
-                    }
-                }
-
-                const armedNote = lastState.armedForViewer
-                    ? 'armed for this viewer'
-                    : `not armed for this viewer (${lastState.reason ?? 'no reason carried'})`;
-
-                const pendingNote = pendingAtCatchUp ? ` · ${pendingAtCatchUp} pending caught up` : '';
-
-                return {alive: true, reason: `composed wake stream connected · ${armedNote}${pendingNote}`}
-            }
-
-            return {
-                alive : 'unknown',
-                reason: `wake stream disconnected (${lastDisconnect}) — poll remains the truth lane`
-            }
-        },
+        resolveDeliveryLiveness,
 
         /**
          * @summary Full observational snapshot for diagnostics and specs.
@@ -391,6 +442,186 @@ export function createFleetWakeStreamConsumer({
                 lastCatchUp,
                 consecutiveDrops,
                 retryFloorMs
+            }
+        }
+    }
+}
+
+/**
+ * @summary Wraps a credential-free packaged-shell push subscription (`subscribe(listener) => unsubscribe`)
+ * into the same `{start, stop, resolveDeliveryLiveness, describe}` consumer contract as direct-browser SSE.
+ * @param {Object} options
+ * @param {Function} options.subscribe `(listener) => unsubscribe`
+ * @param {Function|null} [options.onWake=null]
+ * @param {Function|null} [options.onTopic=null]
+ * @param {Function|null} [options.onStateChange=null]
+ * @param {Function} [options.now=Date.now]
+ * @param {Object} [options.logger=console]
+ * @returns {{start: Function, stop: Function, resolveDeliveryLiveness: Function, describe: Function}}
+ */
+export function createShellFleetEventConsumer({
+    subscribe,
+    onWake        = null,
+    onTopic       = null,
+    onStateChange = null,
+    now           = Date.now,
+    logger        = console
+} = {}) {
+    if (typeof subscribe !== 'function') {
+        throw new TypeError('createShellFleetEventConsumer requires a subscribe function')
+    }
+
+    if (onWake !== null && typeof onWake !== 'function') {
+        throw new TypeError('createShellFleetEventConsumer: onWake must be a function or null')
+    }
+
+    if (onTopic !== null && typeof onTopic !== 'function') {
+        throw new TypeError('createShellFleetEventConsumer: onTopic must be a function or null')
+    }
+
+    if (onStateChange !== null && typeof onStateChange !== 'function') {
+        throw new TypeError('createShellFleetEventConsumer: onStateChange must be a function or null')
+    }
+
+    let
+        stopped        = true,
+        connected      = false,
+        alive          = 'unknown',
+        lastFrameAt    = null,
+        lastWakeAt     = null,
+        lastState      = null,
+        lastDisconnect = 'not started',
+        subscriptionId = null,
+        unsubscribe    = null;
+
+    function resolveDeliveryLiveness() {
+        if (stopped) {
+            return {alive: 'unknown', reason: 'shell fleet push consumer not running'}
+        }
+
+        if (connected && alive === true) {
+            return {
+                alive : true,
+                reason: lastState?.reason || 'shell fleet push stream connected'
+            }
+        }
+
+        return {
+            alive : 'unknown',
+            reason: lastDisconnect || 'shell fleet push stream disconnected — poll remains the truth lane'
+        }
+    }
+
+    function notifyStateChange() {
+        if (!onStateChange) return;
+
+        try {
+            onStateChange({
+                ...resolveDeliveryLiveness(),
+                connected,
+                armedForViewer: lastState ? lastState.armedForViewer === true : null
+            })
+        } catch (error) {
+            logger.warn?.(`[ShellFleetEventConsumer] onStateChange observer failed: ${error?.message ?? error}`)
+        }
+    }
+
+    function onFrame(frame) {
+        if (stopped || !frame || typeof frame !== 'object') return;
+
+        lastFrameAt = now();
+
+        if (frame.kind === 'state') {
+            connected      = Boolean(frame.connected);
+            alive          = frame.alive === true ? true : 'unknown';
+            lastState      = {
+                armedForViewer: typeof frame.armedForViewer === 'boolean' ? frame.armedForViewer : null,
+                reason        : typeof frame.reason === 'string' ? frame.reason : null
+            };
+            lastDisconnect = connected && alive === true
+                ? null
+                : (lastState.reason || 'shell fleet push stream disconnected — poll remains the truth lane');
+            notifyStateChange()
+        } else if (frame.kind === 'topic') {
+            if (typeof frame.topic === 'string' && frame.topic && onTopic) {
+                try {
+                    onTopic({
+                        topic     : frame.topic,
+                        revision  : Number.isInteger(frame.revision) ? frame.revision : null,
+                        observedAt: typeof frame.observedAt === 'string' ? frame.observedAt : null,
+                        changed   : frame.changed !== false,
+                        receivedAt: Number.isFinite(frame.receivedAt) ? frame.receivedAt : lastFrameAt
+                    })
+                } catch (error) {
+                    logger.warn?.(`[ShellFleetEventConsumer] onTopic observer failed: ${error?.message ?? error}`)
+                }
+            }
+        } else if (frame.kind === 'wake') {
+            lastWakeAt     = Number.isFinite(frame.receivedAt) ? frame.receivedAt : lastFrameAt;
+            subscriptionId = typeof frame.subscriptionId === 'string' ? frame.subscriptionId : subscriptionId;
+
+            if (onWake) {
+                try {
+                    onWake({
+                        subscriptionId,
+                        envelope  : frame.envelope ?? null,
+                        receivedAt: lastWakeAt
+                    })
+                } catch (error) {
+                    logger.warn?.(`[ShellFleetEventConsumer] onWake observer failed: ${error?.message ?? error}`)
+                }
+            }
+        }
+    }
+
+    return {
+        /** @summary Opens the packaged-shell push subscription. Idempotent. */
+        start() {
+            if (!stopped) return;
+
+            stopped        = false;
+            lastDisconnect = 'shell fleet push connecting';
+            unsubscribe    = subscribe(onFrame)
+        },
+
+        /** @summary Releases the packaged-shell push subscription. Idempotent. */
+        stop() {
+            if (stopped) return;
+
+            const wasLive = connected && alive === true;
+
+            stopped        = true;
+            connected      = false;
+            alive          = 'unknown';
+            lastDisconnect = 'shell fleet push stopped';
+
+            const release = unsubscribe;
+
+            unsubscribe = null;
+
+            try {
+                release?.()
+            } catch {/* teardown is best-effort */}
+
+            wasLive && notifyStateChange()
+        },
+
+        resolveDeliveryLiveness,
+
+        /** @summary Full observational snapshot matching `createFleetWakeStreamConsumer#describe`. */
+        describe() {
+            return {
+                connected,
+                lastFrameAt,
+                lastWakeAt,
+                lastState,
+                lastDisconnect,
+                subscriptionId,
+                watermark       : 0,
+                pendingAtCatchUp: null,
+                lastCatchUp     : null,
+                consecutiveDrops: 0,
+                retryFloorMs    : null
             }
         }
     }

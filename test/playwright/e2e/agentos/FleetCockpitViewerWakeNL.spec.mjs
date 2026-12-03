@@ -51,6 +51,7 @@ async function startWakeFixture({bearerToken, port = 0}) {
     const
         fanout      = createFleetWakeFanout({heartbeatMs: 1000, logger: {error: () => {}, warn: () => {}}}),
         digestCalls = [],
+        fleetCalls  = [],
         headersSeen = [];
 
     const server = createServer((req, res) => {
@@ -118,6 +119,22 @@ async function startWakeFixture({bearerToken, port = 0}) {
             return
         }
 
+        if (req.method === 'POST' && req.url === '/fleet') {
+            let raw = '';
+
+            req.on('data', chunk => { raw += chunk });
+            req.on('end', () => {
+                try {
+                    const parsed = JSON.parse(raw);
+                    parsed?.method && fleetCalls.push(parsed.method)
+                } catch {/* keep recording best-effort */}
+
+                res.writeHead(404, {'content-type': 'application/json'});
+                res.end('{"state":"refused","error":"fleet: unknown operation"}')
+            });
+            return
+        }
+
         // every non-push surface refuses — roster/activity degrade honestly, by design
         res.writeHead(404, {'content-type': 'application/json'});
         res.end('{"state":"refused","error":"fleet: unknown operation"}')
@@ -130,6 +147,7 @@ async function startWakeFixture({bearerToken, port = 0}) {
     return {
         digestCalls,
         fanout,
+        fleetCalls,
         headersSeen,
         port    : boundPort,
         endpoint: `http://127.0.0.1:${boundPort}/fleet`,
@@ -284,6 +302,19 @@ test.describe('FleetCockpit — viewer wake push journey (#17130 leg 2)', () => 
         // the wake axis is independent of the spine: every non-push surface refuses here,
         // deliberately, while the viewer push lane stays live in Wake routes
         await expect(viewerWakeLine).toContainText('viewer push: live — composed wake stream connected · armed for this viewer');
+
+        // ── a fleet-topic push refreshes the targeted surface without waiting for minute-scale polling ─
+        await app.setProperties(cockpitId, {
+            livenessCadence     : {activity: 60000, roster: 60000, brainHealth: 120000, tasks: 120000, deploymentState: 120000, openWork: 60000, operatorInbox: 60000, recentTurns: 60000, goldenPath: 120000},
+            livenessPollInterval: 300
+        });
+        const openWorkCountBefore = fixture.fleetCalls.filter(method => method === 'fleetOpenWork').length;
+
+        fixture.fanout.publishTopic(VIEWER_IDENTITY, {topic: 'open-work'});
+
+        await expect.poll(() => fixture.fleetCalls.filter(method => method === 'fleetOpenWork').length, {
+            message: 'fleet-topic open-work push must trigger fleetOpenWork without waiting for a 60 s poll', timeout: 5000, intervals: [100]
+        }).toBeGreaterThan(openWorkCountBefore);
 
         // ── transport KILLED: the consumer's own observation reaches Wake routes verbatim ────────
         await fixture.close();

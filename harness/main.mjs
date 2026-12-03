@@ -31,6 +31,7 @@ import {loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, loadRunt
 import {retireRuntimeGenerations, runtimeMaintenanceReporter, startRuntimeMaintenance}                   from './runtimeMaintenance.mjs';
 import {createCredentialPrompt}                                                                          from './credentialPrompt.mjs';
 import {createAbsentFleetCapability, createFleetCapability}                                              from './fleetCapability.mjs';
+import {FLEET_EVENT_CHANNELS, createFleetEventHub, createFleetEventStream}                               from './fleetEventStream.mjs';
 import {createNoticePresenter, createOperatorNotifier}                                                   from './operatorNotifications.mjs';
 import {
     APP_HOST,
@@ -1147,6 +1148,11 @@ function recordSmokeRunState(isolationRoot) {
     })
 }
 
+let
+    activeOperatorNotifier = null,
+    fleetEventHub          = null,
+    fleetEventStream       = null;
+
 /**
  * @summary Starts the operator notifier. A merge or a question that waits for the operator raises one OS
  * notification; its click shows the retained cockpit on the Fleet view, home of the merge queue and the Mailbox.
@@ -1168,8 +1174,11 @@ function startOperatorNotifier(cockpit) {
             show     : notice => presenter.show(notice)
         });
 
+    activeOperatorNotifier = notifier;
     notifier.start();
+    fleetEventStream?.getState().alive === true && notifier.setPushConnected(true);
     app.on('will-quit', () => {
+        activeOperatorNotifier = null;
         notifier.stop();
         presenter.clear()
     })
@@ -1569,7 +1578,11 @@ function retryBoot({renewed = false} = {}) {
         });
 
     console.log(`HARNESS_BRAIN_RETRY ${retry.ok ? `after [${after}]${renewed ? ' with a renewed PAT' : ''}` : `refused: ${retry.reason}`}`);
-    retry.ok && (brainBootPromise = retry.boot);
+
+    if (retry.ok) {
+        brainBootPromise = retry.boot;
+        retry.boot.then(boot => boot?.up === true && fleetEventStream?.reconnect()).catch(() => {})
+    }
 
     return retry
 }
@@ -1655,7 +1668,8 @@ async function quiesceOwnedFleet(work) {
         return await work()
     } finally {
         if (typeof entry.respawn === 'function' && !fleetReadyAbort.signal.aborted) {
-            await entry.respawn()
+            await entry.respawn();
+            fleetEventStream?.reconnect()
         }
     }
 }
@@ -2083,6 +2097,38 @@ app.whenReady().then(async () => {
     ipcMain.handle('fleet-request', fleetCapability.request);
     ipcMain.handle('shell-plane-probe', fleetCapability.probe);
 
+    // Single class-1 SSE consumer + sanitized push hub (ADR 0034 §2.3 item 12).
+    fleetEventStream = createFleetEventStream({
+        getEndpoint: async () => {
+            const boot = await brainBootPromise?.catch(() => null);
+
+            if (boot?.up !== true || !Number.isInteger(boot.fleetPort) || !fleetBearerToken) {
+                return null
+            }
+
+            return {bearerToken: fleetBearerToken, fleetPort: boot.fleetPort}
+        },
+        onEvent(frame) {
+            fleetEventHub?.broadcast(frame);
+            frame.kind === 'topic' && activeOperatorNotifier?.notifyTopic(frame.topic)
+        },
+        onStateChange(state) {
+            activeOperatorNotifier?.setPushConnected(state.alive === true)
+        }
+    });
+    fleetEventHub = createFleetEventHub({
+        getProtectedValues: mainSecrets,
+        getState          : () => fleetEventStream.getState(),
+        isTrustedSender   : isTrustedIpcSender
+    });
+
+    ipcMain.handle(FLEET_EVENT_CHANNELS.subscribe, fleetEventHub.subscribe);
+    ipcMain.handle(FLEET_EVENT_CHANNELS.unsubscribe, fleetEventHub.unsubscribe);
+    app.on('will-quit', () => {
+        fleetEventStream?.stop();
+        fleetEventHub?.dispose()
+    });
+
     // Whole-Brain health crosses ONLY from the lifecycle owner — never composed from per-agent
     // fleet rows. Untrusted senders reject (transport truth, never daemon truth).
     ipcMain.handle('brain-health', event => {
@@ -2312,6 +2358,16 @@ app.whenReady().then(async () => {
         }
     }
 
+    if (!smokeMode && !diagnosticMode && hasConfiguredBrainRoot) {
+        brainBootPromise
+            .then(boot => {
+                if (boot?.up === true && !fleetReadyAbort.signal.aborted) {
+                    fleetEventStream?.start()
+                }
+            })
+            .catch(() => {})
+    }
+
     // The operator's waiting merges and questions reach them through the OS while the cockpit is hidden.
     if (!smokeMode && !diagnosticMode && hasConfiguredBrainRoot && Notification.isSupported()) {
         ensureLauncherRuntime()
@@ -2433,7 +2489,7 @@ app.whenReady().then(async () => {
                     'attachPlane', 'brainHealth', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
                     'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe',
-                    'shellVersion', 'verifyPlane'
+                    'shellVersion', 'subscribeFleetEvents', 'verifyPlane'
                 ],
                 probes            = [primary, popup, primaryAfterPopup, forgedSender],
                 surfaceExact      = probes.every(probe =>

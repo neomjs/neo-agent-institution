@@ -1,12 +1,34 @@
 import ComponentController from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import LivenessCadence     from '../../../util/LivenessCadence.mjs';
+
+/**
+ * Surfaces re-read once whenever the push stream connects or reconnects so missed transitions catch up.
+ * @type {Readonly<String[]>}
+ */
+const PUSH_RECONNECT_READS = Object.freeze([
+    'openWork',
+    'roster',
+    'activity',
+    'operatorInbox',
+    'brainHealth',
+    'deploymentState',
+    'recentTurns'
+]);
+
+/**
+ * Surfaces invalidated when a direct-browser `wake` frame arrives without a preceding `fleet-topic` frame.
+ * @type {Readonly<String[]>}
+ */
+const WAKE_SIGNAL_READS = Object.freeze(['operatorInbox', 'activity', 'roster']);
 
 /**
  * @class AgentOS.view.fleet.cockpit.ViewerWakeController
  * @extends Neo.controller.Component
- * @summary The cockpit's viewer-wake custody and observation layer. LivenessController extends
- * it, retaining one final controller instance and the same inherited caller seams. The final
- * cockpit Controller supplies the fresh authenticated bridge getter; this layer never retains
- * credentials or owns transport retry policy. Consumer observations land on the cockpit provider.
+ * @summary The cockpit's viewer-wake custody, observation, and push-driven invalidation layer.
+ * LivenessController extends it, retaining one final controller instance and the same inherited
+ * caller seams. Push events coalesce bursty topic frames, defer while the window is hidden and
+ * flush once on visibility return, catch up on reconnect, and restore standard polling immediately
+ * whenever the push stream disconnects or is unwired.
  */
 class ViewerWakeController extends ComponentController {
     static config = {
@@ -31,6 +53,36 @@ class ViewerWakeController extends ComponentController {
      */
     viewerWakeBridge = null
 
+    /**
+     * Whether the active push stream is currently live (`alive === true`), widening background polling
+     * in {@link AgentOS.util.LivenessCadence#intervalsFor} until disconnect.
+     * @member {Boolean} pushStreamLive=false
+     * @protected
+     */
+    pushStreamLive = false
+
+    /**
+     * Dirty {@link AgentOS.util.LivenessCadence.READS} keys accumulated during the debounce window
+     * or while the cockpit window is hidden.
+     * @member {Set<String>} pushDirtyReads=new Set()
+     * @protected
+     */
+    pushDirtyReads = new Set()
+
+    /**
+     * Pending coalescing timer handle for push-triggered surface refreshes.
+     * @member {Number|Object|null} pushFlushTimer=null
+     * @protected
+     */
+    pushFlushTimer = null
+
+    /**
+     * Burst coalescing delay (ms) before launching queued push reads.
+     * @member {Number} pushDebounceMs=150
+     * @protected
+     */
+    pushDebounceMs = 150
+
 
     /**
      * @summary The provider-owned bounded viewer-wake feed; absent composition yields no feed.
@@ -50,7 +102,7 @@ class ViewerWakeController extends ComponentController {
      * @summary Keep exactly one wake-stream consumer bound to the CURRENT bridge identity: a
      * custody heal swaps the bridge, and a consumer kept across that swap would hold a
      * credentialed connection on dead authority. An unwired bridge stamps the honest not-wired
-     * truth instead.
+     * truth instead and restores standard polling.
      * @protected
      */
     ensureViewerWakeStream() {
@@ -65,6 +117,7 @@ class ViewerWakeController extends ComponentController {
                 me.viewerWakeBridge   = null
             }
 
+            me.onFleetPushStateChange({alive: 'unknown'}, {stamp: false});
             me.stampViewerWake({
                 alive     : 'unknown',
                 reason    : 'wake push not wired — this composition carries no direct-browser wake capability',
@@ -74,14 +127,17 @@ class ViewerWakeController extends ComponentController {
         }
 
         if (me.viewerWakeConsumer && me.viewerWakeBridge === bridge) {
-            me.stampViewerWake();
+            me.onFleetPushStateChange(me.viewerWakeConsumer.resolveDeliveryLiveness());
             return
         }
 
         me.viewerWakeConsumer?.stop();
+        me.onFleetPushStateChange({alive: 'unknown'}, {stamp: false});
 
         me.viewerWakeConsumer = bridge.openWakeStream({
-            onWake: signal => me.onViewerWakeSignal(signal),
+            onStateChange: liveness => me.onFleetPushStateChange(liveness),
+            onTopic      : frame => me.onFleetPushTopic(frame),
+            onWake       : signal => me.onViewerWakeSignal(signal),
             ...(me.component.wakePollDigest ? {pollDigest: me.component.wakePollDigest} : {})
         });
         me.viewerWakeBridge = bridge;
@@ -92,8 +148,189 @@ class ViewerWakeController extends ComponentController {
 
 
     /**
-     * @summary One observed wake frame → the bounded feed + an immediate stamp. A frame carrying
-     * no envelope is still a receipt (the stream moved) but yields no feed row to fabricate.
+     * @summary Clears any pending push coalescing timer without discarding queued dirty topics.
+     * @protected
+     */
+    clearPushFlushTimer() {
+        if (this.pushFlushTimer != null) {
+            clearTimeout(this.pushFlushTimer);
+            this.pushFlushTimer = null
+        }
+    }
+
+
+    /**
+     * @summary Queues one or more cockpit read keys for coalesced refresh; while hidden, keys stay
+     * buffered with zero HTTP reads until {@link #onPushVisibilityChange} flushes them on unhide.
+     * @param {Iterable<String>} keys
+     * @protected
+     */
+    queuePushReads(keys) {
+        const me = this;
+
+        if (me.isDestroyed || !keys) return;
+
+        me.pushDirtyReads ||= new Set();
+
+        let added = false;
+
+        for (const key of keys) {
+            if (Object.hasOwn(LivenessCadence.READS, key)) {
+                me.pushDirtyReads.add(key);
+                added = true
+            }
+        }
+
+        if (!added || me.livenessHidden || me.pushFlushTimer != null || me.livenessSchedule == null) return;
+
+        me.pushFlushTimer = setTimeout(() => {
+            me.pushFlushTimer = null;
+            me.flushDirtyPushReads()
+        }, me.pushDebounceMs ?? 150);
+        me.pushFlushTimer.unref?.()
+    }
+
+
+    /**
+     * @summary Handles one `fleet-topic` push invalidation frame by mapping its topic to cockpit reads.
+     * @param {Object} frame `{topic, revision, observedAt, changed, receivedAt}`
+     * @protected
+     */
+    onFleetPushTopic({topic, changed = true} = {}) {
+        if (this.isDestroyed || changed === false || typeof topic !== 'string') return;
+
+        this.queuePushReads(LivenessCadence.readsForTopic(topic))
+    }
+
+
+    /**
+     * @summary Reacts to push-stream liveness transitions: live widens cadence and queues one
+     * reconnect catch-up pass; disconnect immediately clamps the schedule back to default polling.
+     * @param {Object} liveness `{alive: Boolean|'unknown', reason?: String}`
+     * @param {Object} [options]
+     * @param {Boolean} [options.stamp=true] Whether to stamp updated consumer observations onto the provider.
+     * @protected
+     */
+    onFleetPushStateChange(liveness, {stamp = true} = {}) {
+        const
+            me       = this,
+            nextLive = liveness?.alive === true,
+            wasLive  = me.pushStreamLive === true,
+            cockpit  = me.component;
+
+        if (me.isDestroyed) return;
+
+        me.pushStreamLive = nextLive;
+        stamp && me.stampViewerWake();
+
+        if (wasLive === nextLive) return;
+
+        const now = Date.now();
+
+        if (nextLive) {
+            if (me.livenessSchedule && cockpit?.livenessCadence) {
+                const liveIntervals = LivenessCadence.intervalsFor(cockpit.livenessCadence, {
+                    pass     : cockpit.livenessPollInterval ?? LivenessCadence.DEFAULT_PASS,
+                    pushLive : true,
+                    startGate: me.fleetStartGate
+                });
+
+                me.livenessSchedule = LivenessCadence.retargetSchedule(me.livenessSchedule, {
+                    intervals: liveIntervals,
+                    now,
+                    widen    : true
+                })
+            }
+
+            me.queuePushReads(PUSH_RECONNECT_READS)
+        } else if (me.livenessSchedule && cockpit?.livenessCadence) {
+            const fallbackIntervals = LivenessCadence.intervalsFor(cockpit.livenessCadence, {
+                pass     : cockpit.livenessPollInterval ?? LivenessCadence.DEFAULT_PASS,
+                pushLive : false,
+                startGate: me.fleetStartGate
+            });
+
+            me.livenessSchedule = LivenessCadence.retargetSchedule(me.livenessSchedule, {
+                intervals: fallbackIntervals,
+                now,
+                widen    : false
+            })
+        }
+    }
+
+
+    /**
+     * @summary Suspends push flush timers while hidden and drains buffered dirty topics once on unhide.
+     * @param {Boolean} hidden
+     * @protected
+     */
+    onPushVisibilityChange(hidden) {
+        if (hidden) {
+            this.clearPushFlushTimer();
+            return
+        }
+
+        this.flushDirtyPushReads()
+    }
+
+
+    /**
+     * @summary Launches each buffered dirty push read within its in-flight cap and advances its
+     * background schedule due time so the next cadence pass does not immediately double-read.
+     * @param {Number} [now=Date.now()]
+     * @returns {String[]} The read keys actually launched.
+     * @protected
+     */
+    flushDirtyPushReads(now = Date.now()) {
+        const
+            me      = this,
+            cockpit = me.component;
+
+        if (me.isDestroyed || me.livenessHidden || !me.pushDirtyReads?.size) return [];
+
+        me.clearPushFlushTimer();
+
+        const
+            keys      = [...me.pushDirtyReads],
+            launched  = [],
+            cap       = cockpit?.maxReadsInFlight ?? 2,
+            intervals = cockpit?.livenessCadence
+                ? LivenessCadence.intervalsFor(cockpit.livenessCadence, {
+                    pass     : cockpit.livenessPollInterval ?? LivenessCadence.DEFAULT_PASS,
+                    pushLive : me.pushStreamLive === true,
+                    startGate: me.fleetStartGate
+                })
+                : null;
+
+        me.pushDirtyReads.clear();
+
+        for (const key of keys) {
+            const readSpec = LivenessCadence.READS[key];
+
+            if (!readSpec || typeof me[readSpec.load] !== 'function') continue;
+
+            const
+                inFlight = Number(me[readSpec.inFlight] ?? 0),
+                limit    = readSpec.cap ?? cap;
+
+            if (inFlight >= limit) continue;
+
+            Promise.resolve(me[readSpec.load]()).catch(() => {});
+            key === 'roster' && Promise.resolve(me.loadPlaneAdmission?.()).catch(() => {});
+            launched.push(key);
+
+            if (me.livenessSchedule && intervals?.[key]) {
+                me.livenessSchedule = LivenessCadence.reschedule(me.livenessSchedule, key, now + intervals[key])
+            }
+        }
+
+        return launched
+    }
+
+
+    /**
+     * @summary One observed wake frame → the bounded feed, an immediate stamp, and a coalesced
+     * refresh of wake-affected cockpit surfaces.
      * @param {Object} signal `{subscriptionId, envelope, receivedAt}` from the consumer's onWake.
      * @protected
      */
@@ -113,7 +350,8 @@ class ViewerWakeController extends ComponentController {
             })
         }
 
-        me.stampViewerWake()
+        me.stampViewerWake();
+        me.queuePushReads(WAKE_SIGNAL_READS)
     }
 
 
@@ -154,13 +392,15 @@ class ViewerWakeController extends ComponentController {
 
 
     /**
-     * @summary Release the credentialed consumer when the final controller leaves. A liveness
-     * timer stop is a separate operation and does not retire this stream's custody.
+     * @summary Release the credentialed consumer and pending push flush state when the final controller leaves.
      * @param {...*} args
      */
     destroy(...args) {
         const me = this;
 
+        me.clearPushFlushTimer();
+        me.pushDirtyReads?.clear();
+        me.pushStreamLive = false;
         me.viewerWakeConsumer?.stop();
         me.viewerWakeConsumer = null;
         me.viewerWakeBridge   = null;

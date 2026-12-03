@@ -816,7 +816,7 @@ class LivenessController extends ViewerWakeController {
         const {launch, dueAt} = LivenessCadence.plan(me.livenessSchedule, {
             cap      : cockpit.maxReadsInFlight,
             inFlight : key => me[LivenessCadence.READS[key].inFlight],
-            intervals: LivenessCadence.intervalsFor(cockpit.livenessCadence, {pass: cockpit.livenessPollInterval, startGate: me.fleetStartGate}),
+            intervals: LivenessCadence.intervalsFor(cockpit.livenessCadence, {pass: cockpit.livenessPollInterval, pushLive: me.pushStreamLive, startGate: me.fleetStartGate}),
             now
         });
 
@@ -846,6 +846,7 @@ class LivenessController extends ViewerWakeController {
         if (windowId !== me.component.windowId) return;
 
         me.livenessHidden = hidden;
+        me.onPushVisibilityChange(hidden);
         hidden || me.livenessTimerId === null || me.onLivenessTick()
     }
 

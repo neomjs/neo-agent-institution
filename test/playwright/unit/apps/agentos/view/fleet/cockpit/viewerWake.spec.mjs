@@ -424,5 +424,83 @@ test.describe('FleetCockpit — viewer wake stream wiring (#17130 leg 2)', () =>
         });
 
         cockpit.feed.destroy()
+    });
+
+    test('push topics coalesce bursts into targeted surface reads, defer while hidden and flush on unhide, and restore polling on disconnect', async () => {
+        const
+            factory = makeConsumerFactory(),
+            called  = [];
+
+        setBridge(factory);
+
+        const cockpit = Object.assign(makeCockpit(), {
+            component: {
+                getStateProvider    : () => makeCockpit().provider,
+                livenessCadence     : LivenessCadence.DEFAULT_INTERVALS,
+                livenessPollInterval: LivenessCadence.DEFAULT_PASS,
+                maxReadsInFlight    : 2,
+                wakePollDigest      : null
+            },
+            livenessHidden      : false,
+            livenessSchedule    : LivenessCadence.create(Date.now(), LivenessCadence.DEFAULT_INTERVALS),
+            pushDebounceMs      : 20,
+            pushDirtyReads      : new Set(),
+            pushFlushTimer      : null,
+            pushStreamLive      : false,
+            loadOpenWork        : () => called.push('openWork'),
+            loadRoster          : () => called.push('roster'),
+            loadPlaneAdmission  : () => called.push('planeAdmission'),
+            loadActivity        : () => called.push('activity'),
+            refreshOperatorInbox: () => called.push('operatorInbox'),
+            loadBrainHealth     : () => called.push('brainHealth'),
+            loadDeploymentState : () => called.push('deploymentState'),
+            loadRecentTurns     : () => called.push('recentTurns')
+        });
+
+        cockpit.ensureViewerWakeStream();
+
+        const {onStateChange, onTopic} = factory.created[0].opts;
+
+        // 1. connecting widens schedule and performs one catch-up pass
+        onStateChange({alive: true, connected: true, reason: 'live'});
+        expect(cockpit.pushStreamLive).toBe(true);
+        expect(cockpit.livenessSchedule.openWork).toBeGreaterThanOrEqual(Date.now() + LivenessCadence.PUSH_LIVE_SWEEP_MS - 1000);
+
+        await expect.poll(() => called.length).toBeGreaterThan(0);
+        called.length = 0;
+
+        // 2. burst of topics coalesces into targeted surface refreshes
+        onTopic({topic: 'open-work', revision: 1});
+        onTopic({topic: 'open-work', revision: 2});
+        onTopic({topic: 'roster', revision: 3});
+
+        await expect.poll(() => called.length).toBe(3);
+        expect(called).toEqual(['openWork', 'roster', 'planeAdmission']);
+        called.length = 0;
+
+        // 3. hidden window suppresses all push HTTP reads and flushes buffered dirty topics once on unhide
+        cockpit.livenessHidden = true;
+        cockpit.onPushVisibilityChange(true);
+        onTopic({topic: 'questions', revision: 4});
+        onTopic({topic: 'activity', revision: 5});
+
+        await new Promise(resolve => setTimeout(resolve, 60));
+        expect(called, 'zero reads while window is hidden').toEqual([]);
+        expect([...cockpit.pushDirtyReads].sort()).toEqual(['activity', 'openWork', 'operatorInbox']);
+
+        cockpit.livenessHidden = false;
+        cockpit.onPushVisibilityChange(false);
+        expect(called).toEqual(['operatorInbox', 'openWork', 'activity']);
+        expect(cockpit.pushDirtyReads.size).toBe(0);
+
+        // 4. stream disconnect restores default polling schedule immediately
+        const beforeDisconnect = Date.now();
+
+        onStateChange({alive: 'unknown', connected: false, reason: 'disconnected'});
+        expect(cockpit.pushStreamLive).toBe(false);
+        expect(cockpit.livenessSchedule.openWork).toBeLessThanOrEqual(beforeDisconnect + LivenessCadence.DEFAULT_INTERVALS.openWork + 500);
+
+        cockpit.clearPushFlushTimer();
+        cockpit.feed.destroy()
     })
 });

@@ -1,5 +1,5 @@
-import {FLEET_BEARER_PATTERN}          from './connectionProfiles.mjs';
-import {createFleetWakeStreamConsumer} from './fleetWakeStreamConsumer.mjs';
+import {FLEET_BEARER_PATTERN}                                         from './connectionProfiles.mjs';
+import {createFleetWakeStreamConsumer, createShellFleetEventConsumer} from './fleetWakeStreamConsumer.mjs';
 import {
     createFleetWireOffer,
     createFleetWireRequest,
@@ -70,6 +70,9 @@ export const FLEET_LOCAL_TRANSPORT_ERRORS = Object.freeze({
  *     `mcAuthorization`.
  * @param {Function} [opts.probePlane=null]                Packaged-shell `/fleet/probe` transport;
  *     mutually exclusive with `url` / `bearerToken` / `mcAuthorization`.
+ * @param {Function} [opts.subscribeEvents=null]           Packaged-shell read-only push subscription
+ *     `(listener) => unsubscribe` bridged from `neoShell.subscribeFleetEvents`; mutually exclusive
+ *     with `url` / `bearerToken` / `mcAuthorization`.
  * @param {'worker'|'shell'} [opts.credentialIngress='worker'] Public credential-custody fact.
  * @param {String}   [opts.profileId=null]                 The connection-profile identity this bridge
  *     serves (`./connectionProfiles.mjs` derivation) — a renderable capability fact like
@@ -89,6 +92,7 @@ export function installFleetBridge({
     mcAuthorization = null,
     probePlane = null,
     send = null,
+    subscribeEvents = null,
     credentialIngress = 'worker',
     profileId = null,
     selected = false,
@@ -122,6 +126,10 @@ export function installFleetBridge({
         throw new TypeError('installFleetBridge: probePlane must be a function')
     }
 
+    if (subscribeEvents !== null && typeof subscribeEvents !== 'function') {
+        throw new TypeError('installFleetBridge: subscribeEvents must be a function')
+    }
+
     if (send !== null) {
         if (typeof send !== 'function') {
             throw new TypeError('installFleetBridge: send must be a function')
@@ -135,6 +143,10 @@ export function installFleetBridge({
         transportSend  = send
     } else {
         shellTransport = false;
+
+        if (subscribeEvents !== null) {
+            throw new TypeError('installFleetBridge: subscribeEvents is mutually exclusive with direct-browser transport')
+        }
 
         if (credentialIngress === 'shell') {
             throw new TypeError('installFleetBridge: shell credential ingress requires an injected send')
@@ -323,68 +335,96 @@ export function installFleetBridge({
     // rides the SAME injected fetch as the wire (one transport injection point, at install), and
     // only observational options project through. An override attempt is a misconfiguration or
     // an exfiltration attempt; both fail loud.
-    shellTransport || Object.defineProperty(registryBridge, 'openWakeStream', {
-        configurable: true,
-        value       : (opts = {}) => {
-            const offered = Object.keys(opts).filter(key => !['logger', 'now', 'onWake', 'pollDigest', 'retryFloorMs'].includes(key));
+    const OPEN_WAKE_STREAM_OPTIONS = ['logger', 'now', 'onStateChange', 'onTopic', 'onWake', 'pollDigest', 'retryFloorMs'];
 
-            if (offered.length) {
-                throw new TypeError(`openWakeStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (pollDigest, onWake, logger, retryFloorMs, now) project through`)
+    if (shellTransport && typeof subscribeEvents === 'function') {
+        Object.defineProperty(registryBridge, 'openWakeStream', {
+            configurable: true,
+            value       : (opts = {}) => {
+                const offered = Object.keys(opts).filter(key => !OPEN_WAKE_STREAM_OPTIONS.includes(key));
+
+                if (offered.length) {
+                    throw new TypeError(`openWakeStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${OPEN_WAKE_STREAM_OPTIONS.join(', ')}) project through`)
+                }
+
+                const {onWake, onTopic, onStateChange, logger, now} = opts;
+
+                return createShellFleetEventConsumer({
+                    subscribe: subscribeEvents,
+                    ...(onWake        !== undefined ? {onWake} : {}),
+                    ...(onTopic       !== undefined ? {onTopic} : {}),
+                    ...(onStateChange !== undefined ? {onStateChange} : {}),
+                    ...(logger        !== undefined ? {logger} : {}),
+                    ...(now           !== undefined ? {now} : {})
+                })
             }
+        })
+    } else if (!shellTransport) {
+        Object.defineProperty(registryBridge, 'openWakeStream', {
+            configurable: true,
+            value       : (opts = {}) => {
+                const offered = Object.keys(opts).filter(key => !OPEN_WAKE_STREAM_OPTIONS.includes(key));
 
-            const {pollDigest, onWake, logger, retryFloorMs, now} = opts;
+                if (offered.length) {
+                    throw new TypeError(`openWakeStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${OPEN_WAKE_STREAM_OPTIONS.join(', ')}) project through`)
+                }
 
-            const authHeaders = () => ({
-                ...(bearerToken     ? {authorization: `Bearer ${bearerToken}`} : {}),
-                ...(mcAuthorization ? {'x-neo-mc-authorization': `Bearer ${mcAuthorization}`} : {})
-            });
+                const {pollDigest, onWake, onTopic, onStateChange, logger, retryFloorMs, now} = opts;
 
-            // The catch-up truth lane's DEFAULT: the composed server's brokered digest poll on
-            // the events origin, riding the SAME pinned fetch + header closure as the stream —
-            // no mint crosses into the consumer or the pane. An explicit observational
-            // `pollDigest` option (tests, alternate compositions) still overrides. A server
-            // without the endpoint (or a refused poll) throws here and the consumer records the
-            // honest `failed` catch-up observation with this reason — once per connection,
-            // bounded, never a retry storm.
-            const brokeredPollDigest = async ({subscriptionId, sinceLogId}) => {
-                const response = await fetchImpl(new URL('/fleet/events/digest', fleetUrl.origin).href, {
-                    method : 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        ...authHeaders()
-                    },
-                    body: JSON.stringify({subscriptionId, sinceLogId})
+                const authHeaders = () => ({
+                    ...(bearerToken     ? {authorization: `Bearer ${bearerToken}`} : {}),
+                    ...(mcAuthorization ? {'x-neo-mc-authorization': `Bearer ${mcAuthorization}`} : {})
                 });
 
-                let envelope = null;
+                // The catch-up truth lane's DEFAULT: the composed server's brokered digest poll on
+                // the events origin, riding the SAME pinned fetch + header closure as the stream —
+                // no mint crosses into the consumer or the pane. An explicit observational
+                // `pollDigest` option (tests, alternate compositions) still overrides. A server
+                // without the endpoint (or a refused poll) throws here and the consumer records the
+                // honest `failed` catch-up observation with this reason — once per connection,
+                // bounded, never a retry storm.
+                const brokeredPollDigest = async ({subscriptionId, sinceLogId}) => {
+                    const response = await fetchImpl(new URL('/fleet/events/digest', fleetUrl.origin).href, {
+                        method : 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...authHeaders()
+                        },
+                        body: JSON.stringify({subscriptionId, sinceLogId})
+                    });
 
-                try {
-                    envelope = await response.json()
-                } catch {/* a body-less refusal (older server's 404 page) falls through to the status throw */}
+                    let envelope = null;
 
-                if (!response.ok) {
-                    throw new Error(envelope?.error || `digest poll unavailable: HTTP ${response.status}`)
-                }
+                    try {
+                        envelope = await response.json()
+                    } catch {/* a body-less refusal (older server's 404 page) falls through to the status throw */}
 
-                if (envelope?.state !== FLEET_WIRE_RESPONSE_STATES.ok) {
-                    throw new Error(envelope?.error || 'digest poll failed')
-                }
+                    if (!response.ok) {
+                        throw new Error(envelope?.error || `digest poll unavailable: HTTP ${response.status}`)
+                    }
 
-                return envelope.result
-            };
+                    if (envelope?.state !== FLEET_WIRE_RESPONSE_STATES.ok) {
+                        throw new Error(envelope?.error || 'digest poll failed')
+                    }
 
-            return createFleetWakeStreamConsumer({
-                eventsUrl : new URL('/fleet/events', fleetUrl.origin).href,
-                fetchImpl,
-                authHeaders,
-                pollDigest: pollDigest !== undefined ? pollDigest : brokeredPollDigest,
-                ...(onWake       !== undefined ? {onWake} : {}),
-                ...(logger       !== undefined ? {logger} : {}),
-                ...(retryFloorMs !== undefined ? {retryFloorMs} : {}),
-                ...(now          !== undefined ? {now} : {})
-            })
-        }
-    });
+                    return envelope.result
+                };
+
+                return createFleetWakeStreamConsumer({
+                    eventsUrl : new URL('/fleet/events', fleetUrl.origin).href,
+                    fetchImpl,
+                    authHeaders,
+                    pollDigest: pollDigest !== undefined ? pollDigest : brokeredPollDigest,
+                    ...(onWake        !== undefined ? {onWake} : {}),
+                    ...(onTopic       !== undefined ? {onTopic} : {}),
+                    ...(onStateChange !== undefined ? {onStateChange} : {}),
+                    ...(logger        !== undefined ? {logger} : {}),
+                    ...(retryFloorMs  !== undefined ? {retryFloorMs} : {}),
+                    ...(now           !== undefined ? {now} : {})
+                })
+            }
+        })
+    }
 
     // An explicitly wired bridge (the ViewportController injector — Neural Link, tests, dev
     // tooling) marks `selected: true`: an empty registry from a deliberately chosen source renders

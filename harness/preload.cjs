@@ -1,5 +1,82 @@
 const {contextBridge, ipcRenderer} = require('electron');
 
+const fleetEventListeners = new Set();
+let lastFleetEventState = null;
+
+/**
+ * @summary Dispatches one sanitized main-process Fleet push frame to all local renderer listeners.
+ * @param {*} _event
+ * @param {Object} frame
+ */
+function onShellFleetEvent(_event, frame) {
+    if (frame?.kind === 'state') {
+        lastFleetEventState = frame
+    }
+
+    fleetEventListeners.forEach(listener => {
+        try {
+            listener(frame)
+        } catch {/* a consumer fault never tears down the shell push subscription */}
+    })
+}
+
+/**
+ * @summary Subscribes to main-owned sanitized Fleet push events (ADR 0034 §2.3 item 12).
+ * @param {Function} listener Receives `{kind: 'topic'|'state'|'wake', ...}` envelopes.
+ * @returns {Function} Idempotent unsubscribe closure.
+ */
+function subscribeFleetEvents(listener) {
+    if (typeof listener !== 'function') {
+        throw new TypeError('subscribeFleetEvents requires a listener function')
+    }
+
+    const wasEmpty = fleetEventListeners.size === 0;
+
+    fleetEventListeners.add(listener);
+
+    if (wasEmpty) {
+        ipcRenderer.on('shell-fleet-event', onShellFleetEvent);
+        ipcRenderer.invoke('shell-fleet-events-subscribe')
+            .then(reply => {
+                if (reply?.ok && reply.state) {
+                    lastFleetEventState = reply.state;
+
+                    if (fleetEventListeners.has(listener)) {
+                        try {
+                            listener(reply.state)
+                        } catch {/* consumer fault stays local */}
+                    }
+                }
+            })
+            .catch(() => {})
+    } else if (lastFleetEventState) {
+        const snapshot = lastFleetEventState;
+
+        Promise.resolve().then(() => {
+            if (fleetEventListeners.has(listener)) {
+                try {
+                    listener(snapshot)
+                } catch {/* consumer fault stays local */}
+            }
+        })
+    }
+
+    let active = true;
+
+    return () => {
+        if (!active) return;
+
+        active = false;
+        fleetEventListeners.delete(listener);
+
+        if (fleetEventListeners.size === 0) {
+            lastFleetEventState = null;
+            ipcRenderer.removeListener('shell-fleet-event', onShellFleetEvent);
+            ipcRenderer.invoke('shell-fleet-events-unsubscribe').catch(() => {})
+        }
+    }
+}
+
 // The ONE capability surface every shell window gets (the Electron-shell ADR §2.3.4 —
 // ticket-ref-ok: this preload IS that contract's implementation): named, allowlisted affordances
 // only — never ipcRenderer raw, never Node. Deliberately minimal in the shell skeleton:
@@ -28,14 +105,15 @@ contextBridge.exposeInMainWorld('neoShell', {
     // The first-run setup broker (the setup card's Create door): every reply is the recipe's own
     // JSON, main runs the host effects through the Brain's host-effect module, and a credential is
     // asked for in main's window — the reply names the kept file's path only, never a value.
-    setupAnswer    : request => ipcRenderer.invoke('shell-setup-answer', request),
-    setupCredential: request => ipcRenderer.invoke('shell-setup-credential', request),
-    setupEffect    : request => ipcRenderer.invoke('shell-setup-effect', request),
-    setupEvaluate  : request => ipcRenderer.invoke('shell-setup-evaluate', request),
-    setupPresets   : () => ipcRenderer.invoke('shell-setup-presets'),
-    setupProbe     : () => ipcRenderer.invoke('shell-setup-probe'),
-    shellVersion   : process.versions.electron,
-    verifyPlane    : () => ipcRenderer.invoke('shell-plane-verify')
+    setupAnswer         : request => ipcRenderer.invoke('shell-setup-answer', request),
+    setupCredential     : request => ipcRenderer.invoke('shell-setup-credential', request),
+    setupEffect         : request => ipcRenderer.invoke('shell-setup-effect', request),
+    setupEvaluate       : request => ipcRenderer.invoke('shell-setup-evaluate', request),
+    setupPresets        : () => ipcRenderer.invoke('shell-setup-presets'),
+    setupProbe          : () => ipcRenderer.invoke('shell-setup-probe'),
+    shellVersion        : process.versions.electron,
+    subscribeFleetEvents,
+    verifyPlane         : () => ipcRenderer.invoke('shell-plane-verify')
 });
 
 /**

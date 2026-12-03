@@ -20,6 +20,7 @@ files:
     - credentialPrompt.preload.cjs
     - fixturePlane.mjs
     - fleetCapability.mjs
+    - fleetEventStream.mjs
     - mainLog.mjs
     - operatorNotifications.mjs
     - packageSlots.mjs

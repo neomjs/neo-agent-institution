@@ -429,5 +429,47 @@ test.describe('fleetWakeStreamConsumer — leg-2 observational surface (#17130)'
         expect(failed.state).toBe('failed');
         expect(failed.pending).toBe(null);
         failing.stop()
+    });
+
+    test('forwards fleet-topic frames to onTopic and emits onStateChange on handshake and disconnect', async () => {
+        const
+            topics = [],
+            states = [];
+
+        let response = null;
+
+        const consumer = createFleetWakeStreamConsumer({
+            eventsUrl    : 'http://127.0.0.1:8083/fleet/events',
+            retryFloorMs : 10,
+            logger       : QUIET,
+            authHeaders  : () => ({}),
+            onTopic      : topic => topics.push(topic),
+            onStateChange: state => states.push(state),
+            fetchImpl    : async () => {
+                response = sseResponse();
+                setTimeout(() => {
+                    response.push('event: state\ndata: {"armed":true,"armedForViewer":true,"subscriptionId":"sub-t"}\n\n');
+                    response.push('event: fleet-topic\ndata: {"topic":"open-work","revision":5,"observedAt":"2026-12-03T01:00:00Z","changed":true}\n\n')
+                }, 5);
+                return response
+            }
+        });
+
+        consumer.start();
+        await wait(35);
+
+        expect(states[0]).toMatchObject({alive: true, connected: true, armedForViewer: true});
+        expect(topics).toEqual([{
+            topic     : 'open-work',
+            revision  : 5,
+            observedAt: '2026-12-03T01:00:00Z',
+            changed   : true,
+            receivedAt: expect.any(Number)
+        }]);
+
+        response.close();
+        await wait(25);
+        expect(states.some(state => state.connected === false && state.alive === 'unknown')).toBe(true);
+        consumer.stop()
     })
 });
