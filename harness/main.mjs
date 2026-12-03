@@ -2097,7 +2097,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('fleet-request', fleetCapability.request);
     ipcMain.handle('shell-plane-probe', fleetCapability.probe);
 
-    // Single class-1 SSE consumer + sanitized push hub (ADR 0034 §2.3 item 12).
+    // Single class-1 SSE consumer + sanitized push hub.
     fleetEventStream = createFleetEventStream({
         getEndpoint: async () => {
             const boot = await brainBootPromise?.catch(() => null);

@@ -5,7 +5,7 @@ import {containsSensitiveValue} from './fleetCapability.mjs';
  * @summary Main-process single SSE consumer and sanitized renderer broadcast hub for `GET /fleet/events`.
  *
  * Electron main owns the single class-1 authenticated SSE connection to the local Fleet bridge so
- * renderer windows never hold the bearer token or SSE URL (ADR 0034 §2.3 item 12, ADR 0038 §2.5.1).
+ * renderer windows never hold the bearer token or SSE URL.
  * Incoming SSE frames (`state`, `fleet-topic`, `wake`) are projected onto an allowlisted secret-free
  * schema, censused through {@link containsSensitiveValue}, and broadcast only to sender-validated
  * harness `WebContents` whose listeners are automatically detached on destroy, crash, or reload.
@@ -512,7 +512,7 @@ export function createFleetEventStream({
  * Fleet push frames fail-closed over {@link FLEET_EVENT_CHANNELS.event}.
  *
  * Every subscriber is automatically detached on `destroyed`, `render-process-gone`, and top-frame
- * navigation so listeners never leak across renderer reloads or crashes (ADR 0034 §2.3 item 12).
+ * navigation so listeners never leak across renderer reloads or crashes.
  * @param {Object} options
  * @param {Function} options.isTrustedSender Validates an Electron IPC event's `senderFrame`.
  * @param {Function} [options.getProtectedValues] Returns main's active protected secrets for census checks.
