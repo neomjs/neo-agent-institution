@@ -3,23 +3,16 @@ import LivenessCadence     from '../../../util/LivenessCadence.mjs';
 
 /**
  * Surfaces re-read once whenever the push stream connects or reconnects so missed transitions catch up.
+ * Derived directly from {@link AgentOS.util.LivenessCadence.PUSH_INVALIDATED_READS}.
  * @type {Readonly<String[]>}
  */
-const PUSH_RECONNECT_READS = Object.freeze([
-    'openWork',
-    'roster',
-    'activity',
-    'operatorInbox',
-    'brainHealth',
-    'deploymentState',
-    'recentTurns'
-]);
+const PUSH_RECONNECT_READS = Object.freeze([...LivenessCadence.PUSH_INVALIDATED_READS]);
 
 /**
  * Surfaces invalidated when a direct-browser `wake` frame arrives without a preceding `fleet-topic` frame.
  * @type {Readonly<String[]>}
  */
-const WAKE_SIGNAL_READS = Object.freeze(['operatorInbox', 'activity', 'roster']);
+const WAKE_SIGNAL_READS = Object.freeze(['operatorInbox', 'activity', 'roster', 'recentTurns']);
 
 /**
  * @class AgentOS.view.fleet.cockpit.ViewerWakeController
@@ -128,6 +121,7 @@ class ViewerWakeController extends ComponentController {
 
         if (me.viewerWakeConsumer && me.viewerWakeBridge === bridge) {
             me.onFleetPushStateChange(me.viewerWakeConsumer.resolveDeliveryLiveness());
+            me.pushDirtyReads?.size && me.pushFlushTimer == null && me.flushDirtyPushReads();
             return
         }
 
@@ -277,6 +271,8 @@ class ViewerWakeController extends ComponentController {
     /**
      * @summary Launches each buffered dirty push read within its in-flight cap and advances its
      * background schedule due time so the next cadence pass does not immediately double-read.
+     * Any key currently at its in-flight cap stays in {@link #pushDirtyReads} until the active
+     * read settles and triggers a trailing refresh via {@link #onPushReadSettled}.
      * @param {Number} [now=Date.now()]
      * @returns {String[]} The read keys actually launched.
      * @protected
@@ -302,12 +298,13 @@ class ViewerWakeController extends ComponentController {
                 })
                 : null;
 
-        me.pushDirtyReads.clear();
-
         for (const key of keys) {
             const readSpec = LivenessCadence.READS[key];
 
-            if (!readSpec || typeof me[readSpec.load] !== 'function') continue;
+            if (!readSpec || typeof me[readSpec.load] !== 'function') {
+                me.pushDirtyReads.delete(key);
+                continue
+            }
 
             const
                 inFlight = Number(me[readSpec.inFlight] ?? 0),
@@ -315,7 +312,17 @@ class ViewerWakeController extends ComponentController {
 
             if (inFlight >= limit) continue;
 
-            Promise.resolve(me[readSpec.load]()).catch(() => {});
+            me.pushDirtyReads.delete(key);
+
+            let readPromise;
+
+            try {
+                readPromise = Promise.resolve(me[readSpec.load]())
+            } catch {
+                readPromise = Promise.resolve()
+            }
+
+            readPromise.catch(() => {}).finally(() => me.onPushReadSettled(key));
             key === 'roster' && Promise.resolve(me.loadPlaneAdmission?.()).catch(() => {});
             launched.push(key);
 
@@ -325,6 +332,32 @@ class ViewerWakeController extends ComponentController {
         }
 
         return launched
+    }
+
+
+    /**
+     * @summary Runs when a push-launched read settles: if a newer invalidation arrived while the read
+     * was at its in-flight cap and no debounce window is still pending, immediately launches the
+     * retained trailing refresh so newer revisions are never dropped.
+     * @param {String} key
+     * @protected
+     */
+    onPushReadSettled(key) {
+        const me = this;
+
+        if (me.isDestroyed || me.livenessHidden || !me.pushDirtyReads?.has(key) || me.pushFlushTimer != null) return;
+
+        const readSpec = LivenessCadence.READS[key];
+
+        if (!readSpec) return;
+
+        const
+            inFlight = Number(me[readSpec.inFlight] ?? 0),
+            limit    = readSpec.cap ?? me.component?.maxReadsInFlight ?? 2;
+
+        if (inFlight >= limit) return;
+
+        me.flushDirtyPushReads()
     }
 
 

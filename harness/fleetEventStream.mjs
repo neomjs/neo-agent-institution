@@ -22,19 +22,23 @@ export const FLEET_EVENT_CHANNELS = Object.freeze({
 });
 
 /**
- * @summary Canonical invalidation topic names forwarded from `GET /fleet/events`.
+ * @summary Canonical invalidation topic names emitted by Brain `GET /fleet/events`.
  * @type {Readonly<String[]>}
  */
 export const FLEET_EVENT_TOPICS = Object.freeze([
     'open-work',
     'roster',
     'questions',
-    'operator-inbox',
     'activity',
-    'recent-turns',
-    'health',
-    'deployment'
+    'health'
 ]);
+
+/**
+ * @summary Maximum silence window (ms) without bytes or keep-alive comments before an open stream
+ * is treated as stalled, fallback polling is restored, and reconnect begins (> 3× Brain's 25 s heartbeat).
+ * @type {Number}
+ */
+export const FLEET_EVENT_STALE_AFTER_MS = 90_000;
 
 const
     DEFAULT_RETRY_FLOOR_MS = 2_000,
@@ -153,6 +157,12 @@ export function sanitizeFleetEventFrame(frame, sensitiveValues = []) {
                 : null,
             receivedAt: Number.isFinite(frame.receivedAt) ? frame.receivedAt : null
         }
+    } else if (frame.kind === 'heartbeat') {
+        sanitized = {
+            kind      : 'heartbeat',
+            observedAt: typeof frame.observedAt === 'string' && frame.observedAt ? frame.observedAt : null,
+            receivedAt: Number.isFinite(frame.receivedAt) ? frame.receivedAt : null
+        }
     } else {
         return null
     }
@@ -182,9 +192,12 @@ export function sanitizeFleetEventFrame(frame, sensitiveValues = []) {
  * @param {Function} [options.fetchImpl=globalThis.fetch] Injectable fetch transport for tests.
  * @param {Number} [options.retryFloorMs=2000] Initial reconnect backoff floor (ms).
  * @param {Number} [options.maxBackoffMs=30000] Upper bound for reconnect backoff (ms).
+ * @param {Number} [options.staleAfterMs=90000] Silence timeout (ms) without bytes or keep-alive comments before fallback + reconnect.
  * @param {Function} [options.now=Date.now] Clock function.
+ * @param {Function} [options.setTimeoutImpl=setTimeout] Injectable timer scheduler for tests.
+ * @param {Function} [options.clearTimeoutImpl=clearTimeout] Injectable timer clearer for tests.
  * @param {Object} [options.logger=console] Logger.
- * @param {Function|null} [options.onEvent=null] Receives every normalized `{kind: 'topic'|'state'|'wake', ...}` frame.
+ * @param {Function|null} [options.onEvent=null] Receives every normalized `{kind: 'topic'|'state'|'wake'|'heartbeat', ...}` frame.
  * @param {Function|null} [options.onStateChange=null] Receives normalized `{kind: 'state', ...}` frames on liveness changes.
  * @returns {{start: Function, stop: Function, reconnect: Function, getState: Function}}
  */
@@ -193,7 +206,10 @@ export function createFleetEventStream({
     fetchImpl                   = globalThis.fetch,
     retryFloorMs: initialFloor  = DEFAULT_RETRY_FLOOR_MS,
     maxBackoffMs                = MAX_BACKOFF_MS,
+    staleAfterMs                = FLEET_EVENT_STALE_AFTER_MS,
     now                         = Date.now,
+    setTimeoutImpl              = setTimeout,
+    clearTimeoutImpl            = clearTimeout,
     logger                      = console,
     onEvent                     = null,
     onStateChange               = null
@@ -210,13 +226,31 @@ export function createFleetEventStream({
         armedForViewer   = null,
         reason           = 'shell fleet push stream not started',
         observedAt       = null,
+        lastActivityAt   = null,
         retryFloorMs     = initialFloor,
         consecutiveDrops = 0,
         abortController  = null,
+        activeReader     = null,
+        silenceTimer     = null,
         sleepTimer       = null,
         sleepResolve     = null;
 
     function snapshotState() {
+        if (!stopped && connected && alive === true && lastActivityAt !== null && Number.isFinite(staleAfterMs) && staleAfterMs > 0) {
+            const age = now() - lastActivityAt;
+
+            if (age > staleAfterMs) {
+                return {
+                    kind          : 'state',
+                    alive         : 'unknown',
+                    connected     : false,
+                    armedForViewer: null,
+                    reason        : `shell fleet push silent for ${Math.round(age / 1000)}s — liveness unconfirmed; poll remains the truth lane`,
+                    observedAt    : new Date(now()).toISOString()
+                }
+            }
+        }
+
         return {
             kind: 'state',
             alive,
@@ -225,6 +259,44 @@ export function createFleetEventStream({
             reason,
             observedAt
         }
+    }
+
+    function clearSilenceTimer() {
+        if (silenceTimer !== null) {
+            clearTimeoutImpl(silenceTimer);
+            silenceTimer = null
+        }
+    }
+
+    function armSilenceTimer(myEpoch) {
+        clearSilenceTimer();
+
+        if (stopped || myEpoch !== epoch || !Number.isFinite(staleAfterMs) || staleAfterMs <= 0) return;
+
+        silenceTimer = setTimeoutImpl(() => {
+            silenceTimer = null;
+
+            if (stopped || myEpoch !== epoch || !connected) return;
+
+            const ageMs = lastActivityAt === null ? staleAfterMs : Math.max(staleAfterMs, now() - lastActivityAt);
+
+            publishState({
+                alive         : 'unknown',
+                connected     : false,
+                armedForViewer: null,
+                reason        : `shell fleet push silent for ${Math.max(1, Math.round(ageMs / 1000))}s — reconnecting; poll remains the truth lane`,
+                observedAt    : new Date(now()).toISOString()
+            });
+
+            try {
+                abortController?.abort()
+            } catch {/* aborting a stalled stream is best-effort */}
+
+            try {
+                activeReader?.cancel()?.catch?.(() => {})
+            } catch {/* cancelling a stalled reader is best-effort */}
+        }, staleAfterMs);
+        silenceTimer?.unref?.()
     }
 
     function emitEvent(frame) {
@@ -272,7 +344,16 @@ export function createFleetEventStream({
             retryFloorMs = Math.max(frame.retry, initialFloor)
         }
 
-        if (frame.data === null) return;
+        if (frame.data === null) {
+            if (alive === true && connected) {
+                emitEvent({
+                    kind      : 'heartbeat',
+                    observedAt: new Date(stamp).toISOString(),
+                    receivedAt: stamp
+                })
+            }
+            return
+        }
 
         let payload;
 
@@ -284,6 +365,8 @@ export function createFleetEventStream({
 
         if (frame.event === 'state') {
             const armed = typeof payload?.armedForViewer === 'boolean' ? payload.armedForViewer : null;
+
+            consecutiveDrops = 0;
 
             publishState({
                 alive         : true,
@@ -364,7 +447,7 @@ export function createFleetEventStream({
             return
         }
 
-        consecutiveDrops = 0;
+        lastActivityAt = now();
 
         publishState({
             alive         : 'unknown',
@@ -372,10 +455,13 @@ export function createFleetEventStream({
             armedForViewer: null,
             reason        : 'shell fleet push open, state handshake pending'
         });
+        armSilenceTimer(myEpoch);
 
         const
             decoder = new TextDecoder(),
             reader  = response.body.getReader();
+
+        activeReader = reader;
 
         let buffer = '';
 
@@ -385,6 +471,11 @@ export function createFleetEventStream({
 
                 if (done || stopped || myEpoch !== epoch) break;
 
+                if (value && value.byteLength > 0) {
+                    lastActivityAt = now();
+                    armSilenceTimer(myEpoch)
+                }
+
                 buffer += decoder.decode(value, {stream: true});
 
                 const {frames, rest} = parseSseFrames(buffer);
@@ -393,7 +484,7 @@ export function createFleetEventStream({
                 frames.forEach(observeFrame)
             }
 
-            if (!stopped && myEpoch === epoch) {
+            if (!stopped && myEpoch === epoch && connected) {
                 publishState({
                     alive         : 'unknown',
                     connected     : false,
@@ -402,7 +493,7 @@ export function createFleetEventStream({
                 })
             }
         } catch (error) {
-            if (!stopped && myEpoch === epoch) {
+            if (!stopped && myEpoch === epoch && connected) {
                 publishState({
                     alive         : 'unknown',
                     connected     : false,
@@ -411,6 +502,8 @@ export function createFleetEventStream({
                 })
             }
         } finally {
+            clearSilenceTimer();
+            if (activeReader === reader) activeReader = null;
             try {
                 await reader.cancel()
             } catch {/* teardown of an already-closed reader is best-effort */}
@@ -468,6 +561,7 @@ export function createFleetEventStream({
 
             stopped = true;
             epoch++;
+            clearSilenceTimer();
             wakeSleep();
 
             try {
@@ -491,6 +585,7 @@ export function createFleetEventStream({
 
             epoch++;
             consecutiveDrops = 0;
+            clearSilenceTimer();
             wakeSleep();
 
             try {

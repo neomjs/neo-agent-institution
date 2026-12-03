@@ -193,10 +193,10 @@ function rowsOf(envelope, states, pick) {
 export const OPERATOR_NOTICE_DEBOUNCE_MS = 200;
 
 /**
- * @summary Push topics that can change waiting merges, peer questions, or operator presence mode.
+ * @summary Push topics emitted by Brain that can change waiting merges, peer questions, or operator presence mode.
  * @type {ReadonlySet<String>}
  */
-export const OPERATOR_NOTICE_TOPICS = Object.freeze(new Set(['open-work', 'questions', 'operator-inbox', 'roster']));
+export const OPERATOR_NOTICE_TOPICS = Object.freeze(new Set(['open-work', 'questions', 'roster']));
 
 /**
  * @summary Runs {@link planOperatorNotices} against main's Fleet transport, driven by push topics

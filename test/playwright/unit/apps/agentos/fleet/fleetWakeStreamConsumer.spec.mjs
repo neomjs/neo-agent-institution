@@ -1,7 +1,7 @@
 import {expect, test}      from '@playwright/test';
 import {loadAgentOsModule} from '../../../../fixtures.mjs';
 
-import {createFleetWakeStreamConsumer, parseSseFrames} from '../../../../../../apps/agentos/fleet/fleetWakeStreamConsumer.mjs';
+import {createFleetWakeStreamConsumer, createShellFleetEventConsumer, parseSseFrames} from '../../../../../../apps/agentos/fleet/fleetWakeStreamConsumer.mjs';
 
 const {parseSseFrames: relayParseSseFrames} = await loadAgentOsModule('ai/services/fleet/fleetWakeSseConsumer.mjs');
 
@@ -470,6 +470,55 @@ test.describe('fleetWakeStreamConsumer — leg-2 observational surface (#17130)'
         response.close();
         await wait(25);
         expect(states.some(state => state.connected === false && state.alive === 'unknown')).toBe(true);
+        consumer.stop()
+    });
+
+    test('createShellFleetEventConsumer stays live on heartbeats and degrades to unknown when silent', async () => {
+        let
+            clock    = 5_000_000,
+            listener = null;
+
+        const states = [];
+
+        const consumer = createShellFleetEventConsumer({
+            now          : () => clock,
+            onStateChange: state => states.push(state),
+            staleAfterMs : 60,
+            subscribe    : fn => {
+                listener = fn;
+                return () => { listener = null }
+            }
+        });
+
+        consumer.start();
+        listener({kind: 'state', alive: true, connected: true, armedForViewer: true, reason: 'live'});
+        expect(consumer.resolveDeliveryLiveness().alive).toBe(true);
+
+        // Healthy idle heartbeats keep packaged shell consumer live
+        for (let step = 0; step < 3; step++) {
+            await wait(25);
+            clock += 25;
+            listener({kind: 'heartbeat', observedAt: new Date(clock).toISOString(), receivedAt: clock})
+        }
+
+        expect(consumer.resolveDeliveryLiveness().alive).toBe(true);
+        expect(states.filter(state => state.alive !== true)).toHaveLength(0);
+
+        // Advancing clock 10 minutes with zero frames immediately reports unknown liveness
+        clock += 600_000;
+        expect(consumer.resolveDeliveryLiveness()).toMatchObject({
+            alive : 'unknown',
+            reason: expect.stringContaining('silent')
+        });
+
+        // Silence watchdog proactively notifies state listeners so cockpit polling resumes
+        await expect.poll(() => states.some(state => state.alive === 'unknown' && /silent/.test(state.reason)), {timeout: 2000}).toBe(true);
+
+        // Fresh heartbeat restores live status
+        clock += 10;
+        listener({kind: 'heartbeat', observedAt: new Date(clock).toISOString(), receivedAt: clock});
+        expect(consumer.resolveDeliveryLiveness().alive).toBe(true);
+
         consumer.stop()
     })
 });

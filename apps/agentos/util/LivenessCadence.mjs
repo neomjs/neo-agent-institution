@@ -50,19 +50,29 @@ class LivenessCadence extends Base {
     static PUSH_LIVE_SWEEP_MS = 300000
 
     /**
-     * Canonical mapping from `GET /fleet/events` `fleet-topic` names to {@link #READS} keys.
+     * Canonical mapping from `GET /fleet/events` production-emitted `fleet-topic` names
+     * (`devFleetServer.mjs`: `open-work`, `roster`, `activity`, `questions`, `health`) to
+     * {@link #READS} keys. Reads absent from this map (`tasks`, `goldenPath`) stay on their
+     * configured polling cadence even while the push stream is live.
      * @type {Object<String, Readonly<String[]>>}
      */
     static PUSH_TOPIC_READS = Object.freeze({
-        'open-work'     : Object.freeze(['openWork']),
-        roster          : Object.freeze(['roster']),
-        activity        : Object.freeze(['activity']),
-        questions       : Object.freeze(['operatorInbox', 'openWork']),
-        'operator-inbox': Object.freeze(['operatorInbox', 'openWork']),
-        'recent-turns'  : Object.freeze(['recentTurns']),
-        health          : Object.freeze(['brainHealth']),
-        deployment      : Object.freeze(['deploymentState'])
+        'open-work': Object.freeze(['openWork']),
+        roster     : Object.freeze(['roster']),
+        activity   : Object.freeze(['activity', 'recentTurns']),
+        questions  : Object.freeze(['operatorInbox', 'openWork']),
+        health     : Object.freeze(['brainHealth', 'deploymentState'])
     })
+
+    /**
+     * Exact set of {@link #READS} keys backed by a production-emitted push invalidation topic.
+     * Derived from {@link #PUSH_TOPIC_READS} so widened reconciliation intervals never drift ahead
+     * of what the Brain producer actually emits.
+     * @type {ReadonlySet<String>}
+     */
+    static PUSH_INVALIDATED_READS = Object.freeze(new Set(
+        Object.values(LivenessCadence.PUSH_TOPIC_READS).flat()
+    ))
 
     /**
      * The cadence owner's pass interval (ms): how often it checks which reads are due. A due read
@@ -211,8 +221,10 @@ class LivenessCadence extends Base {
     /**
      * @summary The intervals for one pass. While the Fleet's start gate is booting, the roster comes due
      * on every pass, so the gate's line clears and Start opens within one pass of the Fleet finishing.
-     * While the push event stream is live, routine background reads widen to {@link #PUSH_LIVE_SWEEP_MS}
-     * as a reconciliation safety sweep; disconnecting restores `intervals` automatically.
+     * While the push event stream is live, only reads backed by a production-emitted topic
+     * ({@link #PUSH_INVALIDATED_READS}) widen to {@link #PUSH_LIVE_SWEEP_MS} as a reconciliation safety
+     * sweep; pull-only reads (`tasks`, `goldenPath`) keep their configured polling intervals, and
+     * disconnecting restores `intervals` automatically for every read.
      * @param {Object<String, Number>} intervals Per-read intervals, keyed like {@link #READS}.
      * @param {Object} options
      * @param {Number} options.pass The cadence owner's pass interval (ms).
@@ -230,7 +242,9 @@ class LivenessCadence extends Base {
         const base = pushLive
             ? Object.fromEntries(Object.keys(LivenessCadence.READS).map(key => [
                 key,
-                Math.max(Number.isFinite(intervals[key]) ? intervals[key] : 0, LivenessCadence.PUSH_LIVE_SWEEP_MS)
+                LivenessCadence.PUSH_INVALIDATED_READS.has(key)
+                    ? Math.max(Number.isFinite(intervals[key]) ? intervals[key] : 0, LivenessCadence.PUSH_LIVE_SWEEP_MS)
+                    : intervals[key]
             ]))
             : intervals;
 

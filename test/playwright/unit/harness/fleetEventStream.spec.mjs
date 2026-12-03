@@ -6,6 +6,7 @@ import {
     parseSseFrames,
     sanitizeFleetEventFrame
 } from '../../../../harness/fleetEventStream.mjs';
+import {createOperatorNotifier} from '../../../../harness/operatorNotifications.mjs';
 
 test.describe('harness Fleet event push stream and sanitized broadcast hub', () => {
     test('parseSseFrames splits chunked state, fleet-topic, wake, and retry frames', () => {
@@ -60,6 +61,22 @@ test.describe('harness Fleet event push stream and sanitized broadcast hub', () 
         expect(sanitizeFleetEventFrame({
             kind    : 'wake',
             envelope: {eventId: `ev-${secret}`, eventType: 'wake/digest'}
+        }, [secret])).toBeNull();
+
+        expect(sanitizeFleetEventFrame({
+            kind      : 'heartbeat',
+            observedAt: '2026-12-03T01:00:00Z',
+            receivedAt: 1000,
+            extra     : 'stripped'
+        }, [secret])).toEqual({
+            kind      : 'heartbeat',
+            observedAt: '2026-12-03T01:00:00Z',
+            receivedAt: 1000
+        });
+
+        expect(sanitizeFleetEventFrame({
+            kind      : 'heartbeat',
+            observedAt: `leaked-${secret}`
         }, [secret])).toBeNull();
 
         expect(sanitizeFleetEventFrame({kind: 'unknown'}, [])).toBeNull()
@@ -133,6 +150,94 @@ test.describe('harness Fleet event push stream and sanitized broadcast hub', () 
 
         stream.stop();
         expect(stream.getState()).toMatchObject({alive: 'unknown', connected: false})
+    });
+
+    test('createFleetEventStream keeps healthy keep-alive connections live and restores fallback + reconnects when silent', async () => {
+        const
+            encoder     = new TextEncoder(),
+            events      = [],
+            stateEvents = [],
+            controllers = [];
+
+        let
+            clock = 1_000_000,
+            reads = 0;
+
+        const notifier = createOperatorNotifier({
+            debounceMs: 15,
+            intervalMs: 40,
+            isFocused : () => false,
+            read      : async method => {
+                if (method === 'fleetRoster') {
+                    reads++;
+                    return {state: 'ok', result: {rows: [], operatorPresence: {mode: 'present'}}}
+                }
+                return {state: 'ok', result: {state: 'ok', awaitingMerge: [], rows: []}}
+            },
+            show: () => {}
+        });
+
+        const fetchImpl = async () => ({
+            ok    : true,
+            status: 200,
+            body  : new ReadableStream({
+                start(controller) {
+                    controllers.push(controller)
+                }
+            })
+        });
+
+        const stream = createFleetEventStream({
+            fetchImpl,
+            getEndpoint  : async () => ({fleetPort: 8899, bearerToken: 'class1-token'}),
+            now          : () => clock,
+            onEvent      : frame => events.push(frame),
+            onStateChange: state => {
+                stateEvents.push(state);
+                notifier.setPushConnected(state.alive === true)
+            },
+            retryFloorMs : 20,
+            staleAfterMs : 80
+        });
+
+        notifier.start();
+        stream.start();
+        await expect.poll(() => controllers.length).toBe(1);
+
+        controllers[0].enqueue(encoder.encode('event: state\ndata: {"armedForViewer":true}\n\n'));
+        await expect.poll(() => stream.getState().alive).toBe(true);
+        expect(notifier.pushConnected).toBe(true);
+
+        // Healthy idle stream receiving SSE keep-alive comments stays alive across multiple windows
+        for (let step = 0; step < 3; step++) {
+            await new Promise(resolve => setTimeout(resolve, 35));
+            clock += 35;
+            controllers[0].enqueue(encoder.encode(': keep-alive\n\n'))
+        }
+
+        await expect.poll(() => events.filter(frame => frame.kind === 'heartbeat').length).toBeGreaterThanOrEqual(3);
+        expect(stream.getState().alive, 'keep-alive comments keep healthy idle stream live').toBe(true);
+        expect(notifier.pushConnected, 'notifier stays push-driven on healthy keep-alive stream').toBe(true);
+        expect(controllers.length, 'healthy idle stream does not spuriously reconnect').toBe(1);
+
+        const readsWhileHealthy = reads;
+
+        // Jumping an injected clock 10 minutes ahead without bytes immediately reports unknown liveness
+        clock += 600_000;
+        expect(stream.getState()).toMatchObject({
+            alive    : 'unknown',
+            connected: false,
+            reason   : expect.stringContaining('silent')
+        });
+
+        // Waiting past staleAfterMs without bytes triggers silence state transition, restores notifier fallback polling, and reconnects
+        await expect.poll(() => controllers.length, {timeout: 3000}).toBeGreaterThanOrEqual(2);
+        expect(stateEvents.some(state => state.alive === 'unknown' && state.connected === false && /silent/.test(state.reason))).toBe(true);
+        expect(notifier.pushConnected, 'silence restores notifier fallback mode').toBe(false);
+        await expect.poll(() => reads, {timeout: 2000}).toBeGreaterThan(readsWhileHealthy);
+
+        notifier.stop();
+        stream.stop()
     });
 
     test('createFleetEventHub enforces sender validation, drops sensitive payloads, and detaches crashed or reloaded windows', () => {

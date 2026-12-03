@@ -455,17 +455,23 @@ export function createFleetWakeStreamConsumer({
  * @param {Function|null} [options.onWake=null]
  * @param {Function|null} [options.onTopic=null]
  * @param {Function|null} [options.onStateChange=null]
+ * @param {Number} [options.staleAfterMs=90000] Silence window (ms) before liveness degrades to `unknown` and fallback resumes.
  * @param {Function} [options.now=Date.now]
+ * @param {Function} [options.setTimeoutImpl=setTimeout]
+ * @param {Function} [options.clearTimeoutImpl=clearTimeout]
  * @param {Object} [options.logger=console]
  * @returns {{start: Function, stop: Function, resolveDeliveryLiveness: Function, describe: Function}}
  */
 export function createShellFleetEventConsumer({
     subscribe,
-    onWake        = null,
-    onTopic       = null,
-    onStateChange = null,
-    now           = Date.now,
-    logger        = console
+    onWake           = null,
+    onTopic          = null,
+    onStateChange    = null,
+    staleAfterMs     = STALE_AFTER_MS,
+    now              = Date.now,
+    setTimeoutImpl   = setTimeout,
+    clearTimeoutImpl = clearTimeout,
+    logger           = console
 } = {}) {
     if (typeof subscribe !== 'function') {
         throw new TypeError('createShellFleetEventConsumer requires a subscribe function')
@@ -487,6 +493,8 @@ export function createShellFleetEventConsumer({
         stopped        = true,
         connected      = false,
         alive          = 'unknown',
+        silentTimedOut = false,
+        silenceTimer   = null,
         lastFrameAt    = null,
         lastWakeAt     = null,
         lastState      = null,
@@ -494,12 +502,52 @@ export function createShellFleetEventConsumer({
         subscriptionId = null,
         unsubscribe    = null;
 
+    function clearSilenceTimer() {
+        if (silenceTimer !== null) {
+            clearTimeoutImpl(silenceTimer);
+            silenceTimer = null
+        }
+    }
+
+    function isSilent() {
+        if (silentTimedOut) return true;
+
+        if (!Number.isFinite(staleAfterMs) || staleAfterMs <= 0 || lastFrameAt === null) return false;
+
+        return (now() - lastFrameAt) > staleAfterMs
+    }
+
+    function armSilenceTimer() {
+        clearSilenceTimer();
+
+        if (stopped || !connected || alive !== true || !Number.isFinite(staleAfterMs) || staleAfterMs <= 0) return;
+
+        silenceTimer = setTimeoutImpl(() => {
+            silenceTimer = null;
+
+            if (stopped || !connected || alive !== true) return;
+
+            silentTimedOut = true;
+            notifyStateChange()
+        }, staleAfterMs);
+        silenceTimer?.unref?.()
+    }
+
     function resolveDeliveryLiveness() {
         if (stopped) {
             return {alive: 'unknown', reason: 'shell fleet push consumer not running'}
         }
 
         if (connected && alive === true) {
+            if (isSilent()) {
+                const age = lastFrameAt === null ? staleAfterMs : Math.max(staleAfterMs, now() - lastFrameAt);
+
+                return {
+                    alive : 'unknown',
+                    reason: `shell fleet push silent for ${Math.max(1, Math.round(age / 1000))}s — liveness unconfirmed`
+                }
+            }
+
             return {
                 alive : true,
                 reason: lastState?.reason || 'shell fleet push stream connected'
@@ -529,7 +577,10 @@ export function createShellFleetEventConsumer({
     function onFrame(frame) {
         if (stopped || !frame || typeof frame !== 'object') return;
 
-        lastFrameAt = now();
+        const wasStale = connected && alive === true && isSilent();
+
+        silentTimedOut = false;
+        lastFrameAt    = now();
 
         if (frame.kind === 'state') {
             connected      = Boolean(frame.connected);
@@ -541,8 +592,18 @@ export function createShellFleetEventConsumer({
             lastDisconnect = connected && alive === true
                 ? null
                 : (lastState.reason || 'shell fleet push stream disconnected — poll remains the truth lane');
+            connected && alive === true ? armSilenceTimer() : clearSilenceTimer();
             notifyStateChange()
+        } else if (frame.kind === 'heartbeat') {
+            if (connected && alive === true) {
+                armSilenceTimer();
+                wasStale && notifyStateChange()
+            }
         } else if (frame.kind === 'topic') {
+            if (connected && alive === true) {
+                armSilenceTimer();
+                wasStale && notifyStateChange()
+            }
             if (typeof frame.topic === 'string' && frame.topic && onTopic) {
                 try {
                     onTopic({
@@ -557,6 +618,10 @@ export function createShellFleetEventConsumer({
                 }
             }
         } else if (frame.kind === 'wake') {
+            if (connected && alive === true) {
+                armSilenceTimer();
+                wasStale && notifyStateChange()
+            }
             lastWakeAt     = Number.isFinite(frame.receivedAt) ? frame.receivedAt : lastFrameAt;
             subscriptionId = typeof frame.subscriptionId === 'string' ? frame.subscriptionId : subscriptionId;
 
@@ -580,6 +645,7 @@ export function createShellFleetEventConsumer({
             if (!stopped) return;
 
             stopped        = false;
+            silentTimedOut = false;
             lastDisconnect = 'shell fleet push connecting';
             unsubscribe    = subscribe(onFrame)
         },
@@ -590,9 +656,11 @@ export function createShellFleetEventConsumer({
 
             const wasLive = connected && alive === true;
 
+            clearSilenceTimer();
             stopped        = true;
             connected      = false;
             alive          = 'unknown';
+            silentTimedOut = false;
             lastDisconnect = 'shell fleet push stopped';
 
             const release = unsubscribe;

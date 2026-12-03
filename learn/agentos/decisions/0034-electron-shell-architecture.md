@@ -422,15 +422,18 @@ adoption.
       generations.
     - **Payload allowlist and secret census:** only allowlisted scalar fields cross
       (`{kind: 'topic', topic, revision, observedAt, changed}`,
-      `{kind: 'state', alive, connected, armedForViewer, reason, observedAt}`, and
+      `{kind: 'state', alive, connected, armedForViewer, reason, observedAt}`,
+      `{kind: 'heartbeat', observedAt, receivedAt}`, and
       `{kind: 'wake', subscriptionId, envelope: {eventId, eventType, logId, emittedAt}, receivedAt}`).
       Every outbound frame is scanned via `containsSensitiveValue` against main's protected secrets
       and dropped fail-closed on any match.
     - **Fail-closed liveness preserved (§2.3.7):** *"push for latency, poll for truth."*
       `brainHealth()` remains pull-shaped; while the push stream is live, `LivenessCadence` widens
-      routine background reconciliation to a safety sweep and `operatorNotifications` suspends
-      blind minute-scale polling, and both restore their standard polling intervals automatically
-      the moment the push stream disconnects or is unavailable — silence never reads as health.
+      only push-invalidated background reads to a safety sweep (retaining configured cadence for
+      pull-only reads) and `operatorNotifications` suspends blind minute-scale polling. Both main
+      and the renderer consumer track transport activity (including SSE keep-alive heartbeats) and
+      restore standard polling automatically whenever the stream disconnects, goes silent past its
+      liveness window, or is unavailable — silence never reads as health.
 
 **Falsifier:** any leaf needing a renderer capability the preload cannot express through a named,
 allowlisted intent amends THIS section first (ADR-0005 lifecycle) — it never flips a window to
