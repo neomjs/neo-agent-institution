@@ -152,5 +152,54 @@ test.describe('AgentOS.util.LivenessCadence', () => {
 
         expect(first.launch).toContain('roster');
         expect(first.dueAt.roster).toBe(2 * pass)
+    });
+
+    test('push-live widens only production push-invalidated reads while retaining configured cadence for pull-only reads, and disconnect clamps back immediately', () => {
+        const
+            pass    = LivenessCadence.DEFAULT_PASS,
+            booting = {state: 'booting', reason: 'verifying runtime'},
+            widened = LivenessCadence.intervalsFor(intervals, {pass, pushLive: true, startGate: null});
+
+        // Push-invalidated AC-3 surfaces widen to the 5-minute reconciliation sweep
+        expect(widened.openWork).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.roster).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.activity).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.recentTurns).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.operatorInbox).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.brainHealth).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(widened.deploymentState).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+
+        // Pull-only reads without a production Brain topic keep their configured polling intervals
+        expect(widened.tasks).toBe(intervals.tasks);
+        expect(widened.goldenPath).toBe(intervals.goldenPath);
+
+        const bootingWidened = LivenessCadence.intervalsFor(intervals, {pass, pushLive: true, startGate: booting});
+
+        expect(bootingWidened.roster).toBe(pass);
+        expect(bootingWidened.openWork).toBe(LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(bootingWidened.tasks).toBe(intervals.tasks);
+
+        // connecting widens future non-due push reads only; pull-only reads stay on configured cadence;
+        // disconnecting clamps widened reads back to standard intervals immediately
+        const
+            initial      = LivenessCadence.create(0, intervals),
+            afterConnect = LivenessCadence.retargetSchedule(initial, {intervals: widened, now: 10000, widen: true}),
+            afterDrop    = LivenessCadence.retargetSchedule(afterConnect, {intervals, now: 20000, widen: false});
+
+        expect(afterConnect.openWork).toBe(10000 + LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(afterConnect.tasks).toBe(10000 + intervals.tasks);
+        expect(afterConnect.goldenPath).toBe(10000 + intervals.goldenPath);
+        expect(afterDrop.openWork).toBe(20000 + intervals.openWork);
+        expect(afterDrop.brainHealth).toBe(20000 + intervals.brainHealth);
+
+        // Topic mapping matches Brain's 5 production-emitted topics exactly
+        expect(LivenessCadence.readsForTopic('open-work')).toEqual(['openWork']);
+        expect(LivenessCadence.readsForTopic('questions')).toEqual(['operatorInbox', 'openWork']);
+        expect(LivenessCadence.readsForTopic('roster')).toEqual(['roster']);
+        expect(LivenessCadence.readsForTopic('activity')).toEqual(['activity', 'recentTurns']);
+        expect(LivenessCadence.readsForTopic('health')).toEqual(['brainHealth', 'deploymentState']);
+        expect(LivenessCadence.readsForTopic('recent-turns')).toEqual([]);
+        expect(LivenessCadence.readsForTopic('deployment')).toEqual([]);
+        expect(LivenessCadence.readsForTopic('unknown-topic')).toEqual([])
     })
 });

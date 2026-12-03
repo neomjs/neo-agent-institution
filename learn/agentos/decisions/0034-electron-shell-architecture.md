@@ -405,6 +405,35 @@ adoption.
     involved. The renderer holds no root, row or fingerprint it did not receive from main and no
     state of its own. It shows main's latest answer; an invoke that rejects or a read that fails
     shows `unknown`, and the view offers no consent on an unknown status.
+12. **Fleet event push is a read-only invalidation subscription** *(amended 2026-12-03, for
+    neomjs/neo-agent-institution#1024)*: main opens **one** class-1 authenticated SSE connection to
+    `HARNESS_BRAIN` `GET /fleet/events` (`neomjs/neo-agent-brain#1865`) and bridges secret-free
+    invalidation envelopes to trusted cockpit windows so approvals, questions, roster transitions,
+    and activity updates land within a second instead of waiting for minute-scale polling.
+    - `subscribeFleetEvents(listener)` → returns `unsubscribe()`. Under the hood, the preload
+      invokes `ipcRenderer.invoke('shell-fleet-events-subscribe')` on first listener registration,
+      listens on `'shell-fleet-event'`, and invokes `'shell-fleet-events-unsubscribe'` when the
+      last listener unsubscribes. Neither raw `ipcRenderer`, the SSE URL, nor the class-1 bearer
+      ever crosses into renderer state (ADR 0038 §2.5.1 rows 1 & 2).
+    - **Sender validation and lifecycle cleanup:** main validates `event.senderFrame` per §2.3.4 on
+      subscribe/unsubscribe (untrusted senders receive a fail-closed refusal and are never
+      registered) and detaches each subscribed `webContents` automatically on `destroyed`,
+      `render-process-gone`, and top-frame navigation so listeners never leak across renderer
+      generations.
+    - **Payload allowlist and secret census:** only allowlisted scalar fields cross
+      (`{kind: 'topic', topic, revision, observedAt, changed}`,
+      `{kind: 'state', alive, connected, armedForViewer, reason, observedAt}`,
+      `{kind: 'heartbeat', observedAt, receivedAt}`, and
+      `{kind: 'wake', subscriptionId, envelope: {eventId, eventType, logId, emittedAt}, receivedAt}`).
+      Every outbound frame is scanned via `containsSensitiveValue` against main's protected secrets
+      and dropped fail-closed on any match.
+    - **Fail-closed liveness preserved (§2.3.7):** *"push for latency, poll for truth."*
+      `brainHealth()` remains pull-shaped; while the push stream is live, `LivenessCadence` widens
+      only push-invalidated background reads to a safety sweep (retaining configured cadence for
+      pull-only reads) and `operatorNotifications` suspends blind minute-scale polling. Both main
+      and the renderer consumer track transport activity (including SSE keep-alive heartbeats) and
+      restore standard polling automatically whenever the stream disconnects, goes silent past its
+      liveness window, or is unavailable — silence never reads as health.
 
 **Falsifier:** any leaf needing a renderer capability the preload cannot express through a named,
 allowlisted intent amends THIS section first (ADR-0005 lifecycle) — it never flips a window to

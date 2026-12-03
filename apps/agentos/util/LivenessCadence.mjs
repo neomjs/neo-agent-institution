@@ -43,6 +43,38 @@ class LivenessCadence extends Base {
     })
 
     /**
+     * Widened reconciliation sweep interval (ms) while the push event stream is live: push delivers
+     * sub-second invalidations, and this safety sweep preserves "push for latency, poll for truth".
+     * @type {Number}
+     */
+    static PUSH_LIVE_SWEEP_MS = 300000
+
+    /**
+     * Canonical mapping from `GET /fleet/events` production-emitted `fleet-topic` names
+     * (`devFleetServer.mjs`: `open-work`, `roster`, `activity`, `questions`, `health`) to
+     * {@link #READS} keys. Reads absent from this map (`tasks`, `goldenPath`) stay on their
+     * configured polling cadence even while the push stream is live.
+     * @type {Object<String, Readonly<String[]>>}
+     */
+    static PUSH_TOPIC_READS = Object.freeze({
+        'open-work': Object.freeze(['openWork']),
+        roster     : Object.freeze(['roster']),
+        activity   : Object.freeze(['activity', 'recentTurns']),
+        questions  : Object.freeze(['operatorInbox', 'openWork']),
+        health     : Object.freeze(['brainHealth', 'deploymentState'])
+    })
+
+    /**
+     * Exact set of {@link #READS} keys backed by a production-emitted push invalidation topic.
+     * Derived from {@link #PUSH_TOPIC_READS} so widened reconciliation intervals never drift ahead
+     * of what the Brain producer actually emits.
+     * @type {ReadonlySet<String>}
+     */
+    static PUSH_INVALIDATED_READS = Object.freeze(new Set(
+        Object.values(LivenessCadence.PUSH_TOPIC_READS).flat()
+    ))
+
+    /**
      * The cadence owner's pass interval (ms): how often it checks which reads are due. A due read
      * launches on the first pass at or after its due time, so it can wait up to one pass past its
      * interval; a pass that launches nothing costs the fleet bridge nothing.
@@ -147,17 +179,76 @@ class LivenessCadence extends Base {
     }
 
     /**
+     * @summary Returns the cockpit read keys invalidated by a canonical `fleet-topic` push frame.
+     * @param {String} topic
+     * @returns {Readonly<String[]>}
+     */
+    static readsForTopic(topic) {
+        return LivenessCadence.PUSH_TOPIC_READS[topic] ?? []
+    }
+
+    /**
+     * @summary Re-targets an active schedule when push liveness transitions: disconnecting clamps
+     * widened safety-sweep due times back within standard polling intervals immediately; connecting
+     * widens future non-due reads out to the safety-sweep cadence without deferring already-due reads.
+     * @param {Object<String, Number>} dueAt
+     * @param {Object} options
+     * @param {Object<String, Number>} options.intervals Target per-read intervals.
+     * @param {Number} options.now Epoch ms.
+     * @param {Boolean} [options.widen=false] `true` on push connect, `false` on push disconnect.
+     * @returns {Object<String, Number>}
+     */
+    static retargetSchedule(dueAt, {intervals, now, widen = false}) {
+        const next = {...dueAt};
+
+        Object.keys(LivenessCadence.READS).forEach(key => {
+            const
+                current  = next[key],
+                interval = intervals[key];
+
+            if (!Number.isFinite(current) || !Number.isFinite(interval)) return;
+
+            const target = now + interval;
+
+            next[key] = widen
+                ? (current > now ? Math.max(current, target) : current)
+                : Math.min(current, target)
+        });
+
+        return next
+    }
+
+    /**
      * @summary The intervals for one pass. While the Fleet's start gate is booting, the roster comes due
-     * on every pass, so the gate's line clears and Start opens within one pass of the Fleet finishing;
-     * an open or refused gate keeps the ordinary cadence.
+     * on every pass, so the gate's line clears and Start opens within one pass of the Fleet finishing.
+     * While the push event stream is live, only reads backed by a production-emitted topic
+     * ({@link #PUSH_INVALIDATED_READS}) widen to {@link #PUSH_LIVE_SWEEP_MS} as a reconciliation safety
+     * sweep; pull-only reads (`tasks`, `goldenPath`) keep their configured polling intervals, and
+     * disconnecting restores `intervals` automatically for every read.
      * @param {Object<String, Number>} intervals Per-read intervals, keyed like {@link #READS}.
      * @param {Object} options
      * @param {Number} options.pass The cadence owner's pass interval (ms).
+     * @param {Boolean} [options.pushLive=false] Whether the push event stream is live.
      * @param {Object|null} options.startGate The last admitted roster's `{state, reason}`, or null.
      * @returns {Object<String, Number>}
      */
-    static intervalsFor(intervals, {pass, startGate}) {
-        return startGate?.state === 'booting' ? {...intervals, roster: Math.min(intervals.roster, pass)} : intervals
+    static intervalsFor(intervals, {pass, pushLive = false, startGate}) {
+        const booting = startGate?.state === 'booting';
+
+        if (!pushLive && !booting) {
+            return intervals
+        }
+
+        const base = pushLive
+            ? Object.fromEntries(Object.keys(LivenessCadence.READS).map(key => [
+                key,
+                LivenessCadence.PUSH_INVALIDATED_READS.has(key)
+                    ? Math.max(Number.isFinite(intervals[key]) ? intervals[key] : 0, LivenessCadence.PUSH_LIVE_SWEEP_MS)
+                    : intervals[key]
+            ]))
+            : intervals;
+
+        return booting ? {...base, roster: Math.min(Number.isFinite(intervals.roster) ? intervals.roster : pass, pass)} : base
     }
 }
 

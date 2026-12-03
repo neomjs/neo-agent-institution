@@ -685,4 +685,69 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
         expect(install('file:///tmp/fleet')).toThrow('installFleetBridge requires an absolute loopback HTTP(S) fleet URL');
         expect(install('https://example.com/fleet')).toThrow('installFleetBridge requires an absolute loopback HTTP(S) fleet URL')
     });
+
+    test('shell transport with subscribeEvents exposes credential-free openWakeStream relaying state, topic, and wake frames', () => {
+        const
+            stateUpdates = [],
+            topics       = [],
+            wakes        = [];
+
+        let
+            listener    = null,
+            unsubCalled = 0;
+
+        const bridge = installFleetBridge({
+            credentialIngress: 'shell',
+            send             : async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result: null}),
+            subscribeEvents  : fn => {
+                listener = fn;
+                return () => { unsubCalled++ }
+            },
+            target: {}
+        });
+
+        expect(Object.getOwnPropertyDescriptor(bridge, 'openWakeStream')).toMatchObject({enumerable: false});
+        expect(() => bridge.openWakeStream({eventsUrl: 'http://evil.invalid'})).toThrow(/refuses option/);
+
+        const consumer = bridge.openWakeStream({
+            onStateChange: state => stateUpdates.push(state),
+            onTopic      : topic => topics.push(topic),
+            onWake       : wake => wakes.push(wake)
+        });
+
+        consumer.start();
+        listener({kind: 'state', alive: true, connected: true, armedForViewer: true, reason: 'shell fleet push stream connected'});
+        listener({kind: 'topic', topic: 'open-work', revision: 9, observedAt: '2026-12-03T01:00:00Z', changed: true});
+        listener({kind: 'wake', subscriptionId: 'sub-shell', envelope: {eventId: 'ev-s1', eventType: 'wake/digest'}, receivedAt: 555});
+
+        expect(consumer.resolveDeliveryLiveness()).toEqual({
+            alive : true,
+            reason: 'shell fleet push stream connected'
+        });
+        expect(stateUpdates).toHaveLength(1);
+        expect(topics).toEqual([{
+            topic     : 'open-work',
+            revision  : 9,
+            observedAt: '2026-12-03T01:00:00Z',
+            changed   : true,
+            receivedAt: expect.any(Number)
+        }]);
+        expect(wakes).toEqual([{
+            subscriptionId: 'sub-shell',
+            envelope      : {eventId: 'ev-s1', eventType: 'wake/digest'},
+            receivedAt    : 555
+        }]);
+
+        consumer.stop();
+        expect(unsubCalled).toBe(1);
+        expect(stateUpdates.at(-1).alive).toBe('unknown');
+
+        // subscribeEvents is rejected on direct-browser bridges
+        expect(() => installFleetBridge({
+            fetchImpl      : okFetch(),
+            subscribeEvents: () => () => {},
+            target         : {},
+            url            : fleetUrl
+        })).toThrow(/mutually exclusive/)
+    });
 });
