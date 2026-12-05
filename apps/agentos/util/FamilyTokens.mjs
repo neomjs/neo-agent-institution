@@ -1,4 +1,5 @@
-import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import Base                   from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import {resolveHarnessFamily} from '../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 /**
  * Maps a model-family key to its rail token (the `--fm-family-*` values live in the theme skin,
@@ -18,7 +19,8 @@ const FAMILY_TOKEN = {
 };
 
 /**
- * Static model-family presentation utilities for the AgentOS Fleet surfaces.
+ * @summary Static model-family presentation utilities for the AgentOS Fleet surfaces.
+ *
  * @class AgentOS.util.FamilyTokens
  * @extends Neo.core.Base
  */
@@ -61,6 +63,24 @@ class FamilyTokens extends Base {
      */
     static isKnownFamily(family) {
         return Object.hasOwn(FAMILY_TOKEN, family)
+    }
+
+    /**
+     * @summary Resolves the display-only rail/monogram family key for a Fleet seat.
+     * Plane-admitted `family` wins when recognized; otherwise falls back to single-vendor
+     * `harnessType` for display only (`opencode`, `native-neo`, and unknown stay `null`).
+     * @param {String|null} [family=null]      Plane-admitted family key from the roster DTO.
+     * @param {String|null} [harnessType=null] Seat harness type from Fleet's seat registry.
+     * @returns {String|null} Recognized display family key, or `null` when unclassified.
+     */
+    static resolveDisplayFamily(family=null, harnessType=null) {
+        if (FamilyTokens.isKnownFamily(family)) {
+            return family
+        }
+
+        const harnessFamily = resolveHarnessFamily(harnessType);
+
+        return FamilyTokens.isKnownFamily(harnessFamily) ? harnessFamily : null
     }
 }
 

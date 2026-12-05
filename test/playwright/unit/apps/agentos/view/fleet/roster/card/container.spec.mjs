@@ -2058,6 +2058,31 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(status().hidden).toBe(true);
 
         card.destroy()
+    });
+
+    test('single-vendor harnessType colors FamilyRail and monogram when plane family is unknown, while plane family wins and multi-provider stays unclassified', () => {
+        const card     = createCard({agentId: 'outside-seat', displayName: 'Outside Seat', family: 'unknown', harnessType: 'antigravity', state: 'ok'}),
+              rail     = () => card.down({ntype: 'fm-family-rail'}),
+              monogram = () => card.getReference('card-monogram');
+
+        expect(rail().family).toBe('gemini');
+        expect(rail().cls).toContain('fm-family-gemini');
+        expect(monogram().cls).toContain('fm-family-gemini');
+        expect(card.record.family, 'plane DTO family stays unknown').toBe('unknown');
+
+        // Plane-admitted family always wins over harnessType (era-swap / anti-lock-in)
+        applySet(card, {family: 'claude'});
+        expect(rail().family).toBe('claude');
+        expect(rail().cls).toContain('fm-family-claude');
+        expect(monogram().cls).toContain('fm-family-claude');
+
+        // Multi-provider harness with unclassified plane family stays neutral
+        applySet(card, {family: 'unknown', harnessType: 'opencode'});
+        expect(rail().family).toBeNull();
+        expect(rail().cls).toContain('fm-family-unclassified');
+        expect(monogram().cls).toContain('fm-family-unclassified');
+
+        card.destroy()
     })
 });
 

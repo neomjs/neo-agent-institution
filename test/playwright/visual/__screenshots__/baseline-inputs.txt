@@ -9,7 +9,7 @@ engine
     ccfddc80d4957a64b8be08c9a440c7d12ec4278a
 
 apps/agentos/CARD-CONTRACT.md
-    4e061c3dabbf424a7698929cae52b1d6e7af709d
+    24be4ebc815b4bc81ab63fd3fce8eb9669aa923f
 
 apps/agentos/TOKENS.md
     95d39255c00dfc817a69ac7fb943a12e4117fede
@@ -249,7 +249,7 @@ apps/agentos/util/DeploymentStateRead.mjs
     94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
 
 apps/agentos/util/FamilyTokens.mjs
-    0a3570dc13ccaf8f61012a51db22ccb494556b71
+    9e5a1527095f73872311066053db21cf3fc6bcbd
 
 apps/agentos/util/FleetAdmission.mjs
     644b8d9c81d8917e1185c80554ed621e5d623af2
@@ -444,7 +444,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     ce7ebf7a5e861f453d5da6ec558bcfb147aac314
 
 apps/agentos/view/fleet/detail/Container.mjs
-    0126c5f8739756f7eccc6b07af8e2b7e4b37a2f5
+    ffd8ee8a7c07eb7324cfcd9ed0327f5a3c0f79d7
 
 apps/agentos/view/fleet/detail/Controller.mjs
     a433025e5b8e3681c524ac7856d62d49bf743585
@@ -630,7 +630,7 @@ apps/agentos/view/fleet/roster/SelectionModel.mjs
     0f9fcc21fa8136e8bf79c7bfd0722aef1b4f0973
 
 apps/agentos/view/fleet/roster/card/Container.mjs
-    616eee9624359118a8b0acd44bffa7a39a8f3fe5
+    64887fea0ed1f1e1903115ef10e3367bd4df9368
 
 apps/agentos/view/fleet/roster/card/Controller.mjs
     6be0a97126831188336d056730b994353b18fc3a

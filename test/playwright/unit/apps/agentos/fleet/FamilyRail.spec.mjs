@@ -29,4 +29,35 @@ test.describe('FamilyRail family token mapping (#15621)', () => {
             expect(FamilyTokens.familyClass(family)).toBe(cls);
         }
     });
+
+    test('resolveDisplayFamily prefers plane-admitted family over harnessType (era-swap / anti-lock-in)', () => {
+        expect(FamilyTokens.resolveDisplayFamily('gpt', 'claude-desktop')).toBe('gpt');
+        expect(FamilyTokens.resolveDisplayFamily('claude', 'codex-desktop')).toBe('claude');
+        expect(FamilyTokens.resolveDisplayFamily('human', 'antigravity')).toBe('human');
+        expect(FamilyTokens.resolveDisplayFamily('kimi', 'opencode')).toBe('kimi');
+    });
+
+    test('resolveDisplayFamily falls back to single-vendor harnessType when plane family is unclassified', () => {
+        const cases = [
+            ['claude-code',    'claude'],
+            ['claude-desktop', 'claude'],
+            ['codex',          'gpt'],
+            ['codex-desktop',  'gpt'],
+            ['antigravity',    'gemini'],
+            ['kimi-code',      'kimi']
+        ];
+
+        for (const [harnessType, expected] of cases) {
+            expect(FamilyTokens.resolveDisplayFamily('unknown', harnessType), `unknown + ${harnessType}`).toBe(expected);
+            expect(FamilyTokens.resolveDisplayFamily(null, harnessType), `null + ${harnessType}`).toBe(expected);
+            expect(FamilyTokens.resolveDisplayFamily(undefined, harnessType), `undefined + ${harnessType}`).toBe(expected);
+        }
+    });
+
+    test('resolveDisplayFamily leaves multi-provider, unknown, and prototype-shaped harnesses unclassified', () => {
+        for (const harnessType of ['opencode', 'native-neo', 'custom-harness', null, undefined, 'toString', '__proto__']) {
+            expect(FamilyTokens.resolveDisplayFamily('unknown', harnessType), `unknown + ${String(harnessType)}`).toBeNull();
+            expect(FamilyTokens.resolveDisplayFamily(null, harnessType), `null + ${String(harnessType)}`).toBeNull();
+        }
+    });
 });
