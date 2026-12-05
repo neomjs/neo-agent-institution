@@ -183,8 +183,8 @@ test('older pages preserve the visible reading anchor, thread facts and selected
 
     try {
         await expect(page.locator('.fm-mail-subject').first()).toHaveText('Reading message 0');
-        const [grid] = await app.queryComponent({ntype: 'fm-mailbox-grid'}, ['store', 'view', 'body']);
-        const {store, view, body} = grid.properties;
+        const [grid] = await app.queryComponent({ntype: 'fm-mailbox-grid'}, ['store', 'view']);
+        const {store, view} = grid.properties;
         const scroller = page.locator(`[id="${view.id}"]`);
         const paneState = () => app.getComponent(created.id, ['selectedMessageId', 'pendingOffset']);
 
@@ -201,7 +201,7 @@ test('older pages preserve the visible reading anchor, thread facts and selected
         for (const offset of [50, 100]) {
             await scroller.evaluate(element => { element.scrollTop = element.scrollHeight });
             await expect.poll(async () => (await paneState()).pendingOffset).toBe(offset);
-            await expect.poll(async () => (await app.getComponent(body.id, ['startIndex'])).startIndex).toBeGreaterThan(35);
+            await expect.poll(async () => (await app.getComponent(view.id, ['startIndex'])).startIndex).toBeGreaterThan(35);
 
             const anchor = await scroller.evaluate(element => {
                 const top = element.getBoundingClientRect().top;
