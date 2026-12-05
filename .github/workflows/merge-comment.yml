@@ -14,4 +14,4 @@ on:
 
 jobs:
   comment:
-    uses: neomjs/neo/.github/workflows/merge-comment.yml@378ce95674c33cf26e1fe91861806de2f1df9061
+    uses: neomjs/neo/.github/workflows/merge-comment.yml@ccfddc80d4957a64b8be08c9a440c7d12ec4278a
