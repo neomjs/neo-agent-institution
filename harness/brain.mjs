@@ -1735,15 +1735,17 @@ export async function bootOwnModeLocalPlane({
             env     : buildOwnModeMcpEnv({baseEnv, kind: 'mc', planeId, port: mcPort, registryPath}),
             onLog,
             repoRoot: runtimeRoot
-        }),
-        kb               = startChild({
-            entry   : KNOWLEDGE_BASE_SERVER_ENTRY,
-            env     : buildOwnModeMcpEnv({baseEnv, kind: 'kb', planeId, port: kbPort, registryPath}),
-            onLog,
-            repoRoot: runtimeRoot
         });
 
     registerChild({child: mc, ...(mc.neoHarnessIdentity ?? {}), label: 'mc'});
+
+    const kb = startChild({
+        entry   : KNOWLEDGE_BASE_SERVER_ENTRY,
+        env     : buildOwnModeMcpEnv({baseEnv, kind: 'kb', planeId, port: kbPort, registryPath}),
+        onLog,
+        repoRoot: runtimeRoot
+    });
+
     registerChild({child: kb, ...(kb.neoHarnessIdentity ?? {}), label: 'kb'});
 
     await Promise.all([
@@ -1777,10 +1779,72 @@ export async function bootOwnModeLocalPlane({
     }
 }
 
+const ATTACH_MCP_ENDPOINTS = [
+    {path: '/mc/mcp', serverName: 'neo-memory-core'},
+    {path: '/kb/mcp', serverName: 'neo-knowledge-base'}
+];
+
+/** @summary Parses a JSON or Streamable-HTTP SSE `data:` envelope without throwing on non-JSON text. */
+function parseAttachMcpEnvelope(text) {
+    if (typeof text !== 'string' || !text.trim()) {
+        return null
+    }
+
+    try {
+        return JSON.parse(text)
+    } catch {}
+
+    for (const line of text.split(/\r?\n/)) {
+        if (!line.startsWith('data:')) continue;
+
+        try {
+            return JSON.parse(line.slice(5).trim())
+        } catch {}
+    }
+
+    return null
+}
+
+/**
+ * @summary Runs one Brain boot attempt and drains any partially spawned children or listeners on
+ * failure while preserving the original failure cause and message.
+ * @param {Object} options
+ * @param {Function} options.boot Async boot function (`bootProductBrain` or `bootSmokeBrain`).
+ * @param {Function} options.drain Async teardown function (`teardownBrain`) called when `boot` rejects.
+ * @param {Function|null} [options.onBootFailed=null] Diagnostic sink receiving `(error, cause)`.
+ * @param {Function|null} [options.onDrainFailed=null] Diagnostic sink receiving `(drainError)`.
+ * @returns {Promise<Object>} Boot result, or `{cause, error, up: false}` after draining owned resources.
+ */
+export async function settleBrainBootAttempt({
+    boot,
+    drain,
+    onBootFailed = null,
+    onDrainFailed = null
+}) {
+    try {
+        return await boot()
+    } catch (error) {
+        const cause = bootFailureCause(error);
+
+        onBootFailed?.(error, cause);
+
+        try {
+            await drain()
+        } catch (drainError) {
+            onDrainFailed?.(drainError)
+        }
+
+        return {cause, error: error.message, up: false}
+    }
+}
+
 /**
  * @summary Validates and probes an explicit `NEO_FLEET_LOCAL_PLANE_BASE` for `attach`-mode launches,
- * returning `null` when unset or failing closed if either `/mc/mcp` or `/kb/mcp` is not proved.
+ * returning `null` when unset or failing closed unless both `/mc/mcp` (`neo-memory-core`) and `/kb/mcp`
+ * (`neo-knowledge-base`) produce authentic MCP protocol evidence (JSON-RPC 2.0 `initialize` server
+ * identity or path-routed RFC 6750 MCP bearer challenge with `404` on non-MCP paths).
  * @param {Object} options
+ * @param {String|null} [options.bearerToken=null] Optional bearer token for authenticated `initialize` proof.
  * @param {Object} [options.env=process.env] Environment containing optional `NEO_FLEET_LOCAL_PLANE_BASE`.
  * @param {Function} [options.fetchFn=fetch] HTTP probe seam.
  * @param {Function} [options.loadContracts=loadOwnModeContracts] Contract loader seam.
@@ -1789,6 +1853,7 @@ export async function bootOwnModeLocalPlane({
  * @returns {Promise<{localPlaneBase: String, planeEnv: Object}|null>}
  */
 export async function resolveAttachLocalPlaneBase({
+    bearerToken = null,
     env = process.env,
     fetchFn = fetch,
     loadContracts = loadOwnModeContracts,
@@ -1803,16 +1868,30 @@ export async function resolveAttachLocalPlaneBase({
 
     const
         {assertLoopbackPlaneBase} = await loadContracts({runtimeRoot}),
-        base                      = assertLoopbackPlaneBase(raw);
+        base                      = assertLoopbackPlaneBase(raw),
+        token                     = typeof bearerToken === 'string' && bearerToken.trim() ? bearerToken.trim() : null,
+        initBody                  = JSON.stringify({
+            id     : 1,
+            jsonrpc: '2.0',
+            method : 'initialize',
+            params : {
+                capabilities   : {},
+                clientInfo     : {name: 'neo-harness-attach-probe', version: '1.0.0'},
+                protocolVersion: '2025-03-26'
+            }
+        });
 
-    for (const endpoint of ['/mc/mcp', '/kb/mcp']) {
+    let sawAuthChallenge = false;
+
+    for (const {path: endpoint, serverName} of ATTACH_MCP_ENDPOINTS) {
         let response;
 
         try {
             response = await fetchFn(`${base}${endpoint}`, {
-                body   : '{}',
+                body   : initBody,
                 headers: {
                     accept        : 'application/json, text/event-stream',
+                    ...(token ? {authorization: `Bearer ${token}`} : {}),
                     'content-type': 'application/json'
                 },
                 method : 'POST',
@@ -1824,16 +1903,72 @@ export async function resolveAttachLocalPlaneBase({
 
         const
             status      = response?.status,
-            wwwAuth     = (response?.headers?.get?.('www-authenticate') || '').toLowerCase(),
+            wwwAuth     = response?.headers?.get?.('www-authenticate') || '',
             contentType = (response?.headers?.get?.('content-type') || '').toLowerCase(),
-            isMcpBody   = contentType.includes('json') || contentType.includes('text/event-stream'),
-            proved      = (status === 401 && (wwwAuth.includes('bearer') || contentType.includes('json')))
-                || ((status === 200 || status === 400 || status === 405 || status === 406) && isMcpBody);
+            bodyText    = typeof response?.text === 'function' ? await response.text().catch(() => '') : '';
 
-        await response?.body?.cancel?.().catch(() => {});
+        let proved = false;
+
+        if (status === 200 && (contentType.includes('json') || contentType.includes('text/event-stream'))) {
+            const envelope = parseAttachMcpEnvelope(bodyText);
+
+            proved = envelope?.jsonrpc === '2.0'
+                && envelope.id === 1
+                && typeof envelope.result?.protocolVersion === 'string'
+                && envelope.result.protocolVersion.length > 0
+                && envelope.result?.serverInfo?.name === serverName;
+
+            const sessionId = response?.headers?.get?.('mcp-session-id');
+
+            if (proved && sessionId) {
+                await fetchFn(`${base}${endpoint}`, {
+                    headers: {
+                        ...(token ? {authorization: `Bearer ${token}`} : {}),
+                        'mcp-session-id': sessionId
+                    },
+                    method : 'DELETE',
+                    signal : AbortSignal.timeout(timeoutMs)
+                }).then(res => res?.body?.cancel?.().catch(() => {})).catch(() => {})
+            }
+        } else if (status === 401 && !token && /\bbearer\b/i.test(wwwAuth) && /\berror="invalid_token"/i.test(wwwAuth) && contentType.includes('json')) {
+            const payload = parseAttachMcpEnvelope(bodyText);
+
+            proved = payload?.error === 'invalid_token'
+                && typeof payload.error_description === 'string'
+                && payload.error_description.length > 0;
+            if (proved) {
+                sawAuthChallenge = true
+            }
+        }
 
         if (!proved) {
-            throw new Error(`attach-mode local plane endpoint ${endpoint} on ${base} did not prove Streamable HTTP MCP (status=${status ?? 'unknown'})`)
+            throw new Error(`attach-mode local plane endpoint ${endpoint} on ${base} did not prove ${serverName} Streamable HTTP MCP (status=${status ?? 'unknown'})`)
+        }
+    }
+
+    if (sawAuthChallenge) {
+        let nonMcpResponse;
+
+        try {
+            nonMcpResponse = await fetchFn(`${base}/__neo-attach-probe-non-mcp__`, {
+                body   : initBody,
+                headers: {
+                    accept        : 'application/json, text/event-stream',
+                    'content-type': 'application/json'
+                },
+                method : 'POST',
+                signal : AbortSignal.timeout(timeoutMs)
+            })
+        } catch (error) {
+            throw new Error(`attach-mode local plane ingress probe on ${base} failed: ${error?.message ?? error}`)
+        }
+
+        const nonMcpStatus = nonMcpResponse?.status;
+
+        await nonMcpResponse?.body?.cancel?.().catch(() => {});
+
+        if (nonMcpStatus !== 404) {
+            throw new Error(`attach-mode local plane ingress on ${base} did not prove path-routed MCP endpoints (non-MCP probe status=${nonMcpStatus ?? 'unknown'})`)
         }
     }
 

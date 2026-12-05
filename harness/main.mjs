@@ -78,6 +78,7 @@ import {
     retryBrainBoot,
     runBrainScript,
     runtimePlaneCause,
+    settleBrainBootAttempt,
     startBrainChild,
     startTransportFact,
     stopBrainChild,
@@ -1128,8 +1129,11 @@ async function teardownBrain() {
             restChildren  = children.filter(entry => entry.label !== 'fleet'),
             fleetReport   = fleetChildren.length ? await stopBrainTree(fleetChildren) : {};
 
-        await brainState.localIngress.close();
-        brainState.localIngress = null;
+        try {
+            await brainState.localIngress.close()
+        } finally {
+            brainState.localIngress = null
+        }
 
         const restReport = restChildren.length ? await stopBrainTree(restChildren) : {};
 
@@ -1599,15 +1603,18 @@ function armStartingTransport({since = Date.now()} = {}) {
 function bootBrainSettled() {
     settledBoot = null;
 
-    return (diagnosticMode ? bootSmokeBrain() : bootProductBrain())
-        .catch(error => {
-            const cause = bootFailureCause(error);
-
+    return settleBrainBootAttempt({
+        boot         : () => diagnosticMode ? bootSmokeBrain() : bootProductBrain(),
+        drain        : teardownBrain,
+        onBootFailed : (error, cause) => {
             // A typed refusal keeps the Fleet child's first line as its message, so only the cause
             // says which answer ended the boot.
-            console.log(`HARNESS_BRAIN_BOOT_FAILED [${cause?.source ?? 'untyped'}] ${error.message}`);
-            return {cause, error: error.message, up: false}
-        })
+            console.log(`HARNESS_BRAIN_BOOT_FAILED [${cause?.source ?? 'untyped'}] ${error.message}`)
+        },
+        onDrainFailed: drainError => {
+            console.log(`HARNESS_BRAIN_BOOT_DRAIN_FAILED ${drainError?.message ?? drainError}`)
+        }
+    })
         .then(boot => {
             clearTimeout(slowBootTimer);
             slowBootTimer = null;
