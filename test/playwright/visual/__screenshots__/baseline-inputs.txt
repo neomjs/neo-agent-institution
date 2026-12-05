@@ -663,7 +663,7 @@ apps/agentos/view/home/Container.mjs
     171779faa814c63e04f3b9a1761dabb4c86fee9d
 
 apps/agentos/view/setup/ConnectContainer.mjs
-    1ac25df8aff1d8370f95b60ef3e3fae0b546cfbc
+    10fe2eec8921628340f540bab727186317602280
 
 apps/agentos/view/setup/CreateContainer.mjs
     7b112d53a178564c42090055226fd27b5a32b63c

@@ -180,7 +180,7 @@ card/recovery witness; source fixtures are not installed acceptance.
 | live | `Connected. The new PAT is in use, and the Fleet Manager keeps running.` (a running Fleet adopted it, or a refused boot ran again with it; the cockpit re-drives) · `Connected. The shell restarts to attach.` (no plane yet, or one from the environment) |
 | stale | `cannot enter`. |
 | degraded | `cannot enter` — the card reports one attempt's verdict. |
-| unreachable | `No plane answered at that address.` — **no next step** (the banner's version adds `Bring that plane back, or connect to another.`). |
+| unreachable | `No plane answered at that address. Bring the plane back or enter another address, then select Connect again.` The address stays in the field and **Connect** is available for another attempt. |
 | refusals | `The plane refused that PAT. Nothing was stored.` · `That address is not a Neo plane. Nothing was stored.` · `The plane accepted that PAT but named no identity for it. Nothing was stored.` · `The plane names that PAT as <identity>, not <expected identity>. Nothing was stored.` · `The running Fleet could not adopt that PAT and keeps its current one. Nothing was stored.` · `The running Fleet can no longer take a new PAT and keeps its current one. Nothing was stored. To use this PAT, reopen the Fleet Manager and connect it again.` (next step named) · `This Mac cannot store the PAT encrypted, so nothing was stored.` · `Use an https address, or http on this machine (127.0.0.1 or localhost).` (next step named) · `Connecting a plane needs the installed Fleet Manager; in a browser, add the plane through the instance switcher.` (next step named) · `Canceled. Nothing was stored.` · fallback `The plane could not be attached.` |
 
 ### Agent Detail status panes — `apps/agentos/view/fleet/detail/Container.mjs` (the ledger rows)
@@ -232,7 +232,7 @@ installed candidate.
 4. **Roster · stale — reason.** `stale — reconnecting` names the state and implies the step; the retained cause stays on the banner. Whether a surface may defer its reason to the spine is the #15 question the walkthrough should answer by reading both at once.
 5. **Activity · stale, partial — next step.** The head and the sources line give state and reason; nothing names an action.
 6. **Mailbox · denied — next step.** `Access denied: <viewer> holds no read grant for <subject>'s inbox` names the reason and not the action (request access).
-7. **Connect card · unreachable — next step.** `No plane answered at that address.` is shorter than the banner's `Bring that plane back, or connect to another.`
+7. **Connect card · unreachable — next step.** The source now names when to use **Connect** again. Read the updated status on the installed walkthrough candidate.
 8. **Query-time panes (memories, tasks, Observatory, wake) · degraded / unavailable — next step.** Each names its reason; the only action is the `Refresh` / `Read routes` button, which is a retry, not guidance.
 9. **Accounts · rejected — next step.** Every rejection ends `Nothing was changed.`; only `Set the plane credential from the installed Fleet Manager` names an action. The dev-server refusal, the invalid-response and the catch-all leave the operator with the fact and no step.
 10. **Roster · scoped-empty** — `Add your first agent` for an answer of `0 agents shared with you` on a live plane is the one gap already filed by source: neomjs/neo#16824.
