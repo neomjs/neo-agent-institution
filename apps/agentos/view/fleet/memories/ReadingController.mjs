@@ -312,15 +312,16 @@ class ReadingController extends ComponentController {
             me            = this,
             {grid, idKey} = me,
             {store}       = grid,
+            record        = store.get(recordId),
             from          = Math.max(store.indexOf(store.get(me[idKey])), 0),
-            to            = store.indexOf(store.get(recordId));
+            to            = store.indexOf(record);
 
         if (to < 0 || me[idKey] === recordId) {
             return
         }
 
         me[idKey] = recordId;
-        grid.view.selectionModel.selectRow(recordId);
+        grid.view.selectionModel.selectRow(grid.view.getRecordId(record));
         grid.view.scrollByRows(from, to - from)
     }
 }
