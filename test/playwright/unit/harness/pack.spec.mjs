@@ -409,6 +409,7 @@ test.describe('harness pack stage', () => {
             'adapterWitness.mjs',
             'appLifecycle.mjs',
             'brain.mjs',
+            'codexHookLauncher.mjs',
             'codexWakeArtifact.mjs',
             'contentPolicy.mjs',
             'credentialPrompt.mjs',

@@ -101,7 +101,7 @@ export const CUSTODY_AGENTS_DIR  = 'agents';
  */
 export function inspectManagedCustody(userDataDir, {fileSystem = fs} = {}) {
     if (typeof userDataDir !== 'string' || !path.isAbsolute(userDataDir)) throw new TypeError('an absolute userData root is required');
-    const locations = [...CUSTODY_PLANE_FILES, CUSTODY_FLEET_DIR, path.join('brain', 'runtime')].map(relative => {
+    const locations = [...CUSTODY_PLANE_FILES, CUSTODY_FLEET_DIR, path.join('brain', 'runtime'), path.join('brain', 'hooks')].map(relative => {
         const target  = path.resolve(userDataDir, relative), parsed = path.parse(target);
         const parts   = path.relative(parsed.root, target).split(path.sep);
         let   current = parsed.root;
