@@ -600,8 +600,8 @@ The bundle-use guard correctly refused replacement while seat processes used its
    them. For compatible generation-bound seats meeting the clean-handoff contract, a routine package
    update requires no peer checkpoint or session reopening. The cockpit distinguishes each seat's
    running generation from the installed one; moving a live seat to the new generation remains an
-   explicit restart choice. Vendor harness bundles follow the same discipline in generations of
-   their own (§2.8): a vendor update never ends a running Start.
+   explicit restart choice. The vendor harness bundles of an opted-in family follow the same
+   discipline in generations of their own (§2.8): a vendor update never ends their running Start.
 
 **Delivery and retirement of the transitional guidance:** neomjs/neo-agent-institution#674 owns generation
 materialisation, retention, installer integration and its display; neomjs/neo-agent-brain#980 owns the seat
@@ -718,9 +718,12 @@ subs shipped.
    family vendor's TeamIdentifier (Anthropic `Q6L2SF6YDW`, OpenAI `2DC432GLL2`, Google `EQHXZ8M8AV`),
    a Gatekeeper assessment, and the family's capability probe run against the copy. A refusal is
    recorded with its named reason and selects nothing; the previous admitted generation stays selected.
-3. **One pin per managed Start.** A seat Start launches its family's selected generation and records
-   the pin. An update never rewrites or restarts a running seat; the next Start adopts it. The Fleet
-   retires only a generation that no pin or rollback target holds (Brain #1543, #1665).
+3. **One pin per managed Start.** A seat Start launches its family's selected generation. When
+   Antigravity refuses the binding, the same Start retries once on the newest proven build, and the
+   generation that runs is the one pinned; the refusal counts against the refused build only when the
+   retry binds, and a refused retry ends the Start with its error. An update never rewrites or
+   restarts a running seat; the next Start adopts it. The Fleet retires only a generation that no pin
+   or rollback target holds (Brain #1543, #1665).
 4. **The Fleet acquires.** Per-family readers fetch new builds at boot and on an interval: Codex from
    its Sparkle appcast, checked against the bundle's EdDSA key; Antigravity from the electron-updater
    manifest its bundle names; Claude Desktop from the zip a Homebrew cask record points at, accepted
@@ -734,9 +737,12 @@ subs shipped.
    reasons, and each seat's running generation against the selected one; a restart stays the
    explicit adoption choice (Brain #2103, #1124).
 
-With this, §2.5's surviving-seat promise covers vendor updates: no vendor update ends a running
-Start. A hand-configured `codex-app-server` wake route stays outside it; Brain #1662's census found
-none.
+With this, §2.5's surviving-seat promise covers the vendor updates of every opted-in family: no
+vendor update ends their running Start. A family runs generations only when its
+`fleet.harnessGenerations` leaf is on and its host gate is ready. Claude Desktop without the updater
+policy is not opted in: its seats start from the installed bundle, and the vendor's updater keeps
+owning it. A hand-configured `codex-app-server` wake route stays outside the promise; Brain #1662's
+census found none.
 
 **Falsifier:** a seat process running a vendor bundle from `/Applications` while its family is opted
 in, a vendor updater installing into a seat's bundle, or a selection that changes without a recorded
