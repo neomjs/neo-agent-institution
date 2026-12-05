@@ -96,14 +96,14 @@ test.describe('AgentOS operator mailbox — the inbox gets the strip, compose is
                 form        = page.locator('.fm-operator-compose-form'),
                 chip        = page.locator('.fm-compose-affordance').first(),
                 ROW         = 84,
-                // the engine's own reading: the grid measures its body and derives the row count as
+                // the engine's own reading: the grid measures its view and derives the row count as
                 // ceil(availableHeight / rowHeight) - 1 (the body ELEMENT is the scroll content, 4284
                 // px for 51 pooled rows, so its box proves nothing)
                 engine      = async () => {
                     const [grid] = await app.queryComponent({className: 'AgentOS.view.fleet.mailbox.Grid'}, ['id']),
-                          state  = await app.getComponent(grid.properties.id, ['body']),
-                          bodyId = state?.body?.id ?? state?.body;
-                    return bodyId ? await app.getComponent(bodyId, ['availableRows', 'availableHeight']) : {availableRows: 0, availableHeight: 0}
+                          state  = await app.getComponent(grid.properties.id, ['view']),
+                          viewId = state?.view?.id ?? state?.view;
+                    return viewId ? await app.getComponent(viewId, ['availableRows', 'availableHeight']) : {availableRows: 0, availableHeight: 0}
                 },
                 gridHeight  = async () => (await gridDom.boundingBox())?.height ?? 0;
 

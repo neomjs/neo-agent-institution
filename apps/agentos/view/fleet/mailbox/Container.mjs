@@ -612,7 +612,7 @@ class MailboxPane extends Container {
      */
     canRefreshFirstPage() {
         return this.pendingOffset === null && !(this.listSource?.page?.offset > 0) &&
-            !(this.getReference('mailbox-rows').body?.scrollTop > 0)
+            !(this.getReference('mailbox-rows').view?.scrollTop > 0)
     }
 
     /**

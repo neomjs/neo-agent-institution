@@ -60,12 +60,12 @@ function createPane(config = {}) {
 /**
  * @summary Drive the engine's own edge math on a register with no layout measured: ten visible
  * rows from the top, so every fixture corpus here is at its edge — the engine announces it once
- * per store count ({@link Neo.grid.Body#updateMountedAndVisibleRows}) and the grid relays it.
+ * per store count ({@link Neo.grid.View#updateMountedAndVisibleRows}) and the grid relays it.
  * @param {Neo.grid.Container} grid
  */
 function edge(grid) {
-    grid.body.availableRows = 10;
-    grid.body.updateMountedAndVisibleRows()
+    grid.view.availableRows = 10;
+    grid.view.updateMountedAndVisibleRows()
 }
 
 test.describe('MemoriesPane — target-state coherence (selected target is part of the snapshot key)', () => {
@@ -409,7 +409,7 @@ test.describe('MemoriesPane — session drill-in (open session is part of the dr
         pane.onDrillBackClick();
         edge(summaryGrid);
         expect(requests).toEqual([]);
-        summaryGrid.body.mounted = true;
+        summaryGrid.view.mounted = true;
         edge(summaryGrid);
         expect(requests).toEqual([{agentIdentity: '@neo-opus-ada', offset: 1}]);
 
@@ -440,13 +440,13 @@ test.describe('MemoriesPane — session drill-in (open session is part of the dr
         expect(requests).toHaveLength(2);
 
         // back: a layout at the latched count stays quiet and the pane replays nothing; the register
-        // mounting again clears the engine's latch (grid.Body re-arms on mount), so the next layout
+        // mounting again clears the engine's latch (grid.View re-arms on mount), so the next layout
         // announces the edge the drill hid and the pane asks exactly once — the engine is the
         // source: without the mount write the request never comes
         pane.onDrillBackClick();
         edge(summaryGrid);
         expect(requests).toHaveLength(2);
-        summaryGrid.body.mounted = true;
+        summaryGrid.view.mounted = true;
         edge(summaryGrid);
         expect(requests.at(-1)).toEqual({agentIdentity: '@neo-opus-ada', offset: 3});
         expect(requests).toHaveLength(3);

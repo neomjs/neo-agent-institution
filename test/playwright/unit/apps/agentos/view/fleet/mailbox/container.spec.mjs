@@ -538,10 +538,10 @@ test.describe('AgentOS.view.fleet.mailbox.Container — the read-only S1 mailbox
                 listeners: {pageRequest: data => fired.push(data.offset)}
             }),
             grid   = pane.getReference('mailbox-rows'),
-            body   = grid.body,
-            at     = startIndex => { body.startIndex = startIndex; body.updateMountedAndVisibleRows() };
+            view   = grid.view,
+            at     = startIndex => { view.startIndex = startIndex; view.updateMountedAndVisibleRows() };
 
-        body.availableRows = 10;
+        view.availableRows = 10;
 
         expect(pane.store.getCount(), 'one visible head over 49 collapsed replies').toBe(1);
 
@@ -588,14 +588,14 @@ test.describe('AgentOS.view.fleet.mailbox.Container — the read-only S1 mailbox
                 {limit: 50, offset: 0, count: 50, hasMore: true}
             )}),
             grid  = pane.getReference('mailbox-rows'),
-            body  = grid.body,
-            at    = startIndex => { body.startIndex = startIndex; body.updateMountedAndVisibleRows() };
+            view  = grid.view,
+            at    = startIndex => { view.startIndex = startIndex; view.updateMountedAndVisibleRows() };
 
         // the engine stamps the firing component as `source`; the contract is the three numbers
         grid.on('scrollEdge', ({count, endIndex, startIndex}) => edges.push({count, endIndex, startIndex}));
 
         // the engine's own math, with no layout measured in a unit test: 10 visible rows, buffer 3
-        body.availableRows = 10;
+        view.availableRows = 10;
 
         at(0);
         expect(edges).toEqual([]);                      // the top of 50 rows is not the edge
@@ -632,9 +632,9 @@ test.describe('AgentOS.view.fleet.mailbox.Container — the read-only S1 mailbox
             shortGrid  = shortPane.getReference('mailbox-rows');
 
         shortGrid.on('scrollEdge', ({count, endIndex, startIndex}) => shortEdges.push({count, endIndex, startIndex}));
-        shortGrid.body.availableRows = 10;
-        shortGrid.body.updateMountedAndVisibleRows();
-        shortGrid.body.updateMountedAndVisibleRows();
+        shortGrid.view.availableRows = 10;
+        shortGrid.view.updateMountedAndVisibleRows();
+        shortGrid.view.updateMountedAndVisibleRows();
         expect(shortEdges).toEqual([{count: 5, endIndex: 5, startIndex: 0}]);
 
         shortPane.destroy()
@@ -1022,7 +1022,7 @@ test.describe('operator mailbox — cadence, held wire and the real projection',
         pane.snapshot = wiredSnapshot([row()], {limit: 50, offset: 50, count: 1});
         await controller.refreshOperatorInbox();
         pane.snapshot = prior;
-        grid.body.scrollTop = 100;
+        grid.view.scrollTop = 100;
         await controller.refreshOperatorInbox();
         expect(calls).toBe(0);
         await controller.loadOperatorInbox({offset: 0});
@@ -1034,7 +1034,7 @@ test.describe('operator mailbox — cadence, held wire and the real projection',
         const {controller, pane} = fixture({fleetMailboxMirror: () => new Promise(resolve => {release = resolve})}),
               prior = pane.snapshot, priorOwner = controller.operatorSnapshot, read = controller.refreshOperatorInbox();
         await Promise.resolve();
-        pane.getReference('mailbox-rows').body.scrollTop = 100;
+        pane.getReference('mailbox-rows').view.scrollTop = 100;
         release(wiredSnapshot([row({messageId: 'MESSAGE:new'})]));
         await read;
         expect(pane.snapshot).toBe(prior);
@@ -1064,7 +1064,7 @@ test.describe('operator mailbox — cadence, held wire and the real projection',
         const {controller, pane} = fixture({fleetMailboxMirror: () => new Promise(resolve => {release = resolve})}),
               read = controller.refreshOperatorInbox();
         await Promise.resolve();
-        pane.getReference('mailbox-rows').body.scrollTop = 100;
+        pane.getReference('mailbox-rows').view.scrollTop = 100;
         release({capability: {state: 'degraded'}, admission: {state: 'denied', subjectAgentId: '@neo-opus-vega'}, rows: [], page: {offset: 0}});
         await read;
         expect(pane.getPaneState()).toBe('denied');

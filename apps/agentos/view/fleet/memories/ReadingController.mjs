@@ -321,7 +321,7 @@ class ReadingController extends ComponentController {
 
         me[idKey] = recordId;
         grid.view.selectionModel.selectRow(recordId);
-        grid.body.scrollByRows(from, to - from)
+        grid.view.scrollByRows(from, to - from)
     }
 }
 
