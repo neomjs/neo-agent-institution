@@ -187,27 +187,85 @@ function rowsOf(envelope, states, pick) {
 }
 
 /**
- * @summary Runs {@link planOperatorNotices} on a cadence against main's Fleet transport.
+ * @summary Coalescing debounce window (ms) for bursty Fleet push topics driving {@link createOperatorNotifier}.
+ * @type {Number}
+ */
+export const OPERATOR_NOTICE_DEBOUNCE_MS = 200;
+
+/**
+ * @summary Push topics emitted by Brain that can change waiting merges, peer questions, or operator presence mode.
+ * @type {ReadonlySet<String>}
+ */
+export const OPERATOR_NOTICE_TOPICS = Object.freeze(new Set(['open-work', 'questions', 'roster']));
+
+/**
+ * @summary Runs {@link planOperatorNotices} against main's Fleet transport, driven by push topics
+ * when connected and automatically falling back to the polling interval whenever push is disconnected.
  * @param {Object} options
  * @param {Function} options.read `(method, params) => Promise<envelope>`: main's own Fleet read.
  * @param {Function} options.show `(notice) => void`: raises one OS notification; its click opens {@link OPERATOR_NOTICE_ROUTE}.
  * @param {Function} options.isFocused `() => Boolean`: whether an FM window has focus.
- * @param {Number} [options.intervalMs=OPERATOR_NOTICE_INTERVAL_MS]
+ * @param {Number} [options.intervalMs=OPERATOR_NOTICE_INTERVAL_MS] Fallback polling interval when push is disconnected.
+ * @param {Number} [options.debounceMs=OPERATOR_NOTICE_DEBOUNCE_MS] Burst coalescing window for push-triggered scans.
  * @param {Function} [options.log] Receives one line whenever the set of reads that answer changes.
- * @returns {{start: Function, stop: Function, tick: Function, readonly state: Object}}
+ * @returns {{start: Function, stop: Function, tick: Function, notifyTopic: Function, setPushConnected: Function, readonly pushConnected: Boolean, readonly state: Object}}
  */
-export function createOperatorNotifier({read, show, isFocused, intervalMs = OPERATOR_NOTICE_INTERVAL_MS, log = () => {}}) {
+export function createOperatorNotifier({
+    read,
+    show,
+    isFocused,
+    intervalMs = OPERATOR_NOTICE_INTERVAL_MS,
+    debounceMs = OPERATOR_NOTICE_DEBOUNCE_MS,
+    log = () => {}
+}) {
     if (typeof read !== 'function' || typeof show !== 'function' || typeof isFocused !== 'function') {
         throw new TypeError('createOperatorNotifier requires read, show and isFocused')
     }
 
-    let health  = 'ok ok ok',
-        state   = blankNoticeState(),
-        running = false,
-        timer   = null;
+    let health        = 'ok ok ok',
+        state         = blankNoticeState(),
+        running       = false,
+        started       = false,
+        pushConnected = false,
+        pendingRescan = false,
+        debounceTimer = null,
+        timer         = null;
+
+    function clearFallbackTimer() {
+        timer && clearInterval(timer);
+        timer = null
+    }
+
+    function ensureFallbackTimer() {
+        if (!started || pushConnected || timer) return;
+
+        timer = setInterval(tick, intervalMs);
+        timer.unref?.()
+    }
+
+    function schedulePushTick() {
+        if (!started) return;
+
+        if (debounceTimer) return;
+
+        debounceTimer = setTimeout(() => {
+            debounceTimer = null;
+
+            if (!started) return;
+
+            if (running) {
+                pendingRescan = true;
+                return
+            }
+
+            tick()
+        }, debounceMs);
+        debounceTimer.unref?.()
+    }
 
     /**
-     * @summary One round: three reads, one plan, the notices shown. Rounds never overlap.
+     * @summary One round: three reads, one plan, the notices shown. Rounds never overlap; a push
+     * arriving mid-flight schedules one follow-up scan when the active round settles.
      * @returns {Promise<Object[]>} The notices shown this round.
      */
     async function tick() {
@@ -239,25 +297,71 @@ export function createOperatorNotifier({read, show, isFocused, intervalMs = OPER
 
             return plan.notices
         } finally {
-            running = false
+            running = false;
+
+            if (pendingRescan && started) {
+                pendingRescan = false;
+                schedulePushTick()
+            }
         }
     }
 
     return {
-        /** @summary Starts the cadence; the first round baselines what already waits. */
+        /** @summary Starts the notifier; the first round baselines what already waits, and polling runs only while push is disconnected. */
         start() {
-            if (timer) return;
+            if (started) return;
 
+            started = true;
             tick();
-            timer = setInterval(tick, intervalMs);
-            timer.unref?.()
+            ensureFallbackTimer()
         },
-        /** @summary Stops the cadence; a round in flight finishes. */
+        /** @summary Stops the notifier and clears both fallback polling and pending push debounce timers. */
         stop() {
-            timer && clearInterval(timer);
-            timer = null
+            started       = false;
+            pendingRescan = false;
+            debounceTimer && clearTimeout(debounceTimer);
+            debounceTimer = null;
+            clearFallbackTimer()
+        },
+        /**
+         * @summary Schedules a coalesced notice scan when an operator-relevant push topic arrives.
+         * @param {String} topic Canonical `fleet-topic` name.
+         * @returns {Boolean} `true` when the topic scheduled a scan while started.
+         */
+        notifyTopic(topic) {
+            if (!started || !OPERATOR_NOTICE_TOPICS.has(topic)) return false;
+
+            if (running) {
+                pendingRescan = true;
+                return true
+            }
+
+            schedulePushTick();
+            return true
+        },
+        /**
+         * @summary Toggles push-stream liveness: connected suspends blind interval polling and triggers
+         * one catch-up scan on reconnect; disconnected restores the interval safety sweep automatically.
+         * @param {Boolean} connected
+         */
+        setPushConnected(connected) {
+            const next = Boolean(connected);
+
+            if (next === pushConnected) return;
+
+            pushConnected = next;
+
+            if (pushConnected) {
+                clearFallbackTimer();
+                started && schedulePushTick()
+            } else {
+                ensureFallbackTimer()
+            }
         },
         tick,
+        get pushConnected() {
+            return pushConnected
+        },
         get state() {
             return state
         }

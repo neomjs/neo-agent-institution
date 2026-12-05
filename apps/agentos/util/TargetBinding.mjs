@@ -2,6 +2,7 @@ import Base               from '../../../node_modules/neo.mjs/src/core/Base.mjs'
 import FleetAdmission     from './FleetAdmission.mjs';
 import GoldenPathEnvelope from './GoldenPathEnvelope.mjs';
 import GraphSceneEnvelope from './GraphSceneEnvelope.mjs';
+import HarnessGenerations from './HarnessGenerations.mjs';
 import PlaneAdmission     from './PlaneAdmission.mjs';
 
 /**
@@ -61,6 +62,7 @@ class TargetBinding extends Base {
             fleetStartGate    : {state: null, reason: null},
             gridAdapterState  : 'cold',
             gridDegradedReason: null,
+            harnessGenerations: HarnessGenerations.blankEnvelope(),
             operatorPresence  : FleetAdmission.operatorPresenceOf(null),
             planeOutageNote   : FleetAdmission.blankOutageNote(),
             presenceCapability: FleetAdmission.presenceCapabilityOf(null)

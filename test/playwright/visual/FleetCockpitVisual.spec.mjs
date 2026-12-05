@@ -138,6 +138,64 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         });
     };
 
+    /**
+     * @summary Verifies that `.fm-cockpit-bar` opts into `.neo-raised` and `--fm-font-sans` resolves
+     * to the Engine theme's `--neo-font-family-sans` (`Source Sans 3`) in the active skin.
+     * @param {Object} page
+     * @param {'dark'|'light'} skin
+     * @returns {Promise<Object>}
+     */
+    const assertRaisedBarAndSansFace = async (page, skin) => {
+        const measured = await page.evaluate(expectedSkin => {
+            const themeClass = expectedSkin === 'light' ? 'neo-theme-neo-light' : 'neo-theme-neo-dark',
+                  themeRoot  = document.querySelector(`.${themeClass}`),
+                  cockpit    = document.querySelector('.fm-fleet-cockpit'),
+                  bar        = document.querySelector('.fm-cockpit-bar'),
+                  btnText    = bar?.querySelector('.neo-button-text'),
+                  barStyle   = bar ? getComputedStyle(bar) : null,
+                  themeStyle = themeRoot ? getComputedStyle(themeRoot) : null,
+                  probe      = document.createElement('div');
+
+            probe.style.backgroundColor = 'var(--neo-container-raised-background-color)';
+            probe.style.boxShadow       = 'var(--neo-container-raised-box-shadow)';
+            probe.style.fontFamily      = 'var(--neo-font-family-sans)';
+            themeRoot?.appendChild(probe);
+
+            const probeStyle           = getComputedStyle(probe),
+                  expectedRaisedBg     = probeStyle.backgroundColor,
+                  expectedRaisedShadow = probeStyle.boxShadow,
+                  expectedFontFamily   = probeStyle.fontFamily;
+
+            probe.remove();
+
+            return {
+                barBg             : barStyle?.backgroundColor ?? null,
+                barShadow         : barStyle?.boxShadow ?? null,
+                buttonFontFamily  : btnText ? getComputedStyle(btnText).fontFamily : null,
+                cockpitBg         : cockpit ? getComputedStyle(cockpit).backgroundColor : null,
+                cockpitFontFamily : cockpit ? getComputedStyle(cockpit).fontFamily : null,
+                expectedFontFamily,
+                expectedRaisedBg,
+                expectedRaisedShadow,
+                fmFontSans        : themeStyle?.getPropertyValue('--fm-font-sans').trim() ?? null,
+                neoFontSans       : themeStyle?.getPropertyValue('--neo-font-family-sans').trim() ?? null,
+                raisedClass       : bar?.classList.contains('neo-raised') ?? false
+            }
+        }, skin);
+
+        expect.soft(measured.raisedClass, `${skin}: .fm-cockpit-bar carries .neo-raised`).toBe(true);
+        expect.soft(measured.barBg, `${skin}: .fm-cockpit-bar paints --neo-container-raised-background-color`).toBe(measured.expectedRaisedBg);
+        expect.soft(measured.barBg, `${skin}: .fm-cockpit-bar ground differs from .fm-fleet-cockpit`).not.toBe(measured.cockpitBg);
+        expect.soft(measured.barShadow, `${skin}: .fm-cockpit-bar carries --neo-container-raised-box-shadow`).toBe(measured.expectedRaisedShadow);
+        expect.soft(measured.fmFontSans, `${skin}: --fm-font-sans resolves identically to --neo-font-family-sans`).toBe(measured.neoFontSans);
+        expect.soft(measured.fmFontSans, `${skin}: --fm-font-sans does not carry a system-ui stack`).not.toContain('system-ui');
+        expect.soft(measured.buttonFontFamily, `${skin}: .fm-cockpit-bar .neo-button-text resolves to --neo-font-family-sans`).toBe(measured.expectedFontFamily);
+        expect.soft(measured.cockpitFontFamily, `${skin}: .fm-fleet-cockpit resolves to --neo-font-family-sans`).toBe(measured.expectedFontFamily);
+        expect.soft(measured.expectedFontFamily, `${skin}: --neo-font-family-sans resolves to Source Sans 3`).toContain('Source Sans 3');
+
+        return measured
+    };
+
     test('the default shell layout — the committed document projected (fleet over stream, chrome tucked)', async ({page}) => {
         await bootSettledCockpit(page);
 
@@ -173,6 +231,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         expect(paint.grounds, 'every dock header sits on the cockpit panel plate').toEqual([paint.panel]);
         expect(paint.edges, 'every dock header closes on the cockpit edge hairline').toEqual([`${paint.line} 0px -1px 0px 0px inset`]);
         expect(paint.images, 'no theme gradient reaches a strip').toEqual(['none']);
+        await assertRaisedBarAndSansFace(page, 'dark');
 
         await expect(page.locator('.fm-fleet-cockpit')).toHaveScreenshot('cockpit-default-shell.png')
     });
@@ -300,7 +359,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         expect(darkMenuStyle.rowPadding, '--fm-space-2 resolves on menu items').toBe('8px');
         expect(darkMenuStyle.rowGap, '--fm-space-2 resolves on row gap').toBe('8px');
         expect(darkMenuStyle.fontSize, '--fm-text-body resolves on link rows').toBe('12px');
-        expect(darkMenuStyle.fontFamily).toContain('system-ui');
+        expect(darkMenuStyle.fontFamily, '--fm-font-sans resolves to Engine sans face').toContain('Source Sans 3');
         expect(darkMenuStyle.textDecorationLine, 'link reset strips browser UA underline').toBe('none');
         expect(darkMenuStyle.color, 'link uses --fm-ink instead of UA link blue').toBe(darkMenuStyle.expectedInk);
 
@@ -993,6 +1052,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
             expect(read.ariaLabel, `${word}: the aria mirror is the title`).toBe(read.title);
 
             wides[source] = read;
+            source === 'plane-unreachable' && await assertRaisedBarAndSansFace(page, 'dark');
             await expect(bar).toHaveScreenshot(golden)
         }
 
@@ -1027,7 +1087,11 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         expect(narrow.lead.oneLine, 'the narrow lead never wraps').toBe(true);
         expect(narrow.title, 'the title still carries the whole sentence').toContain(narrow.lead.text);
 
-        await expect(bar).toHaveScreenshot('banner-pat-refused-light-720.png')
+        await expect(bar).toHaveScreenshot('banner-pat-refused-light-720.png');
+
+        await page.setViewportSize({width: 1280, height: 800});
+        await landPlaneRefusal(page, 'plane-unreachable', 'plane unreachable', 'Retry');
+        await assertRaisedBarAndSansFace(page, 'light')
     });
 
     test('the Review preset at 1280×720 — the fleet head keeps its whole legend when the inspector docks beside it (geometry asserted)', async ({page}) => {

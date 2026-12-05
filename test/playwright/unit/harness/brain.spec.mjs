@@ -1,36 +1,52 @@
 import {expect, test}                                                from '@playwright/test';
 import {execFileSync}                                                from 'node:child_process';
+import crypto                                                        from 'node:crypto';
 import {EventEmitter, once}                                          from 'node:events';
 import {mkdtemp, rm, symlink}                                        from 'node:fs/promises';
 import {readFileSync, writeFileSync, mkdirSync, existsSync}          from 'node:fs';
+import http                                                          from 'node:http';
+import {createRequire}                                               from 'node:module';
 import net                                                           from 'node:net';
 import {homedir, tmpdir}                                             from 'node:os';
 import path                                                          from 'node:path';
-import {fileURLToPath}                                               from 'node:url';
+import {fileURLToPath, pathToFileURL}                                from 'node:url';
 import {createFleetWireResponse, FLEET_WIRE_RESPONSE_STATES}         from 'neo-agent-brain/fleet-contract';
 import {launchedPlaneRecord, planeEnvFragment, probePlaneCredential} from '../../../../harness/planeConfig.mjs';
 import {resolvePlaneMemberEnv}                                       from '../../../../harness/fixturePlane.mjs';
 import {
     allocatePort,
     assertIsolatedProfile,
+    assertLocalPlanePortFree,
     awaitFleetReady,
+    awaitHttpMcpChildReady,
     awaitOrchestratorReady,
     awaitReadyMarker,
     BRAIN_SHUTDOWN_GRACE_MS,
     BRAIN_SHUTDOWN_MARGIN_MS,
+    bootOwnModeLocalPlane,
     buildBrainProfile,
+    buildOwnModeMcpEnv,
     buildPackagedBrainEnv,
     clearRunState,
+    DEFAULT_LOCAL_PLANE_PORT,
     detectLiveBrain,
+    drainSupervisedBrainChildren,
     FLEET_SERVER_ENTRY,
+    KNOWLEDGE_BASE_SERVER_ENTRY,
+    MEMORY_CORE_SERVER_ENTRY,
     ORCHESTRATOR_ENTRY,
     OWNER_MARKER_STRIP,
     loadFleetRuntimeContracts,
+    loadOwnModeContracts,
+    localPlanePortHeldRefusal,
     probeFleetServing,
     probePort,
     registerOwnedChild,
     resolveAgentOsRuntimeRoot,
+    resolveAttachLocalPlaneBase,
     resolveBrainPaths,
+    resolveLocalPlaneBind,
+    resolveLocalPlanePort,
     resolveProductBrainPlan,
     besidePlaneRefusal,
     bootFailureCause,
@@ -49,6 +65,7 @@ import {
     retryBrainBoot,
     runBrainScript,
     runtimePlaneCause,
+    settleBrainBootAttempt,
     startBrainChild,
     startTransportFact,
     stopBrainChild,
@@ -284,8 +301,23 @@ test.describe('harness brain lifecycle', () => {
     test('buildBrainProfile binds every mutable path under the isolation root and gates every side lane off', () => {
         const profile = buildBrainProfile({bridgePort: 18502, chromaPort: 18500, fleetPort: 18501, isolationRoot: workDir});
 
-        for (const leafName of ['NEO_AI_DB_PATH', 'NEO_AI_ORCHESTRATOR_DIR', 'NEO_BACKUP_PATH', 'NEO_CHROMA_DATA_DIR_TEST', 'NEO_FLEET_AGENTS_ROOT', 'NEO_FLEET_DATA_DIR', 'NEO_REM_RUN_STATE_DIR']) {
-            expect(profile[leafName].startsWith(workDir + path.sep)).toBe(true)
+        for (const leafName of [
+            'NEO_AI_DB_PATH',
+            'NEO_AI_ORCHESTRATOR_DIR',
+            'NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH',
+            'NEO_BACKUP_PATH',
+            'NEO_CHROMA_DATA_DIR_TEST',
+            'NEO_FLEET_AGENTS_ROOT',
+            'NEO_FLEET_DATA_DIR',
+            'NEO_KB_EMBEDDING_RESUME_STATE_DIR',
+            'NEO_KB_LOG_PATH',
+            'NEO_MEMORY_DB_PATH_TEST',
+            'NEO_MEMORY_LOG_PATH',
+            'NEO_MEMORY_WAL_DIR_TEST',
+            'NEO_REM_RUN_STATE_DIR',
+            'NEO_TELEMETRY_DB_PATH_TEST'
+        ]) {
+            expect(profile[leafName].startsWith(workDir + path.sep), leafName).toBe(true)
         }
 
         expect(profile.UNIT_TEST_MODE).toBe('1');
@@ -1906,6 +1938,1004 @@ test.describe('retryBrainBoot — a refused boot runs again in process (#849)', 
             expect(retry, reason).toEqual({boot: null, ok: false, reason});
             expect(starts, reason).toBe(0)
         }
+    })
+});
+
+test.describe('own-mode local plane supervision & attach controls', () => {
+    const resolveBrainRoot = () => process.env.NEO_AGENTOS_RUNTIME_ROOT || path.join(productRoot, 'node_modules/neo-agent-brain');
+
+    let workDir;
+
+    test.beforeEach(async () => {
+        workDir = await mkdtemp(path.join(tmpdir(), 'neo-local-plane-'))
+    });
+
+    test.afterEach(async () => {
+        await rm(workDir, {force: true, recursive: true})
+    });
+
+    test('loadOwnModeContracts requires an explicit absolute runtimeRoot and caches by resolved path', async () => {
+        const runtimeRoot = resolveBrainRoot();
+
+        expect(() => loadOwnModeContracts()).toThrow(/absolute runtimeRoot/);
+        expect(() => loadOwnModeContracts({runtimeRoot: 'relative/brain'})).toThrow(/absolute runtimeRoot/);
+
+        const first = loadOwnModeContracts({runtimeRoot});
+
+        expect(loadOwnModeContracts({runtimeRoot: path.join(runtimeRoot, '.')})).toBe(first);
+
+        const contracts = await first;
+
+        expect(typeof contracts.assertLoopbackPlaneBase).toBe('function');
+        expect(typeof contracts.ensureOwnModeSeatTokenRegistry).toBe('function');
+        expect(typeof contracts.normalizeLoopbackPlaneBase).toBe('function');
+        expect(typeof contracts.startLoopbackPlaneIngress).toBe('function')
+    });
+
+    test('resolveLocalPlanePort and buildOwnModeMcpEnv honor precedence, bounds, and WAL drain isolation', async () => {
+        const {assertLoopbackPlaneBase} = await loadOwnModeContracts({runtimeRoot: resolveBrainRoot()});
+
+        expect(DEFAULT_LOCAL_PLANE_PORT).toBe(8084);
+        expect(resolveLocalPlaneBind({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {}})).toEqual({host: '127.0.0.1', port: 8084});
+        expect(resolveLocalPlaneBind({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {NEO_FLEET_LOCAL_PLANE_BASE: 'http://[::1]:19085'}})).toEqual({host: '::1', port: 19085});
+        expect(resolveLocalPlanePort({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {}})).toBe(8084);
+        expect(resolveLocalPlanePort({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {NEO_LOCAL_PLANE_PORT: '18084'}})).toBe(18084);
+        expect(resolveLocalPlanePort({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {NEO_FLEET_LOCAL_PLANE_BASE: 'http://localhost:19084', NEO_LOCAL_PLANE_PORT: '18084'}})).toBe(19084);
+        expect(resolveLocalPlanePort({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {NEO_FLEET_LOCAL_PLANE_BASE: 'http://localhost'}})).toBe(80);
+
+        for (const badPort of ['0', '65536', '-1', '8084.5', '8084abc', '0x10']) {
+            expect(() => resolveLocalPlanePort({assertLoopbackBaseFn: assertLoopbackPlaneBase, env: {NEO_LOCAL_PLANE_PORT: badPort}}), badPort)
+                .toThrow(RangeError)
+        }
+
+        const
+            registryPath = path.join(workDir, 'seat-tokens', 'registry.json'),
+            mcEnv        = buildOwnModeMcpEnv({baseEnv: {BASE_FLAG: '1'}, kind: 'mc', planeId: 'neo-local-canonical', port: 41001, registryPath}),
+            kbEnv        = buildOwnModeMcpEnv({baseEnv: {BASE_FLAG: '1'}, kind: 'kb', planeId: 'neo-local-canonical', port: 41002, registryPath});
+
+        expect(mcEnv).toEqual({
+            BASE_FLAG                        : '1',
+            MCP_HTTP_PORT                    : '41001',
+            NEO_AUTH_MODE                    : 'seat-token',
+            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+            NEO_MCP_LISTEN_HOST              : '127.0.0.1',
+            NEO_MEMORY_WAL_IN_PROCESS_DRAIN  : 'false',
+            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN : 'false',
+            NEO_PLANE_ID                     : 'neo-local-canonical',
+            NEO_TRANSPORT                    : 'streamable-http'
+        });
+        expect(kbEnv).toEqual({
+            BASE_FLAG                        : '1',
+            MCP_HTTP_PORT                    : '41002',
+            NEO_AUTH_MODE                    : 'seat-token',
+            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+            NEO_MCP_LISTEN_HOST              : '127.0.0.1',
+            NEO_PLANE_ID                     : 'neo-local-canonical',
+            NEO_TRANSPORT                    : 'streamable-http'
+        })
+    });
+
+    test('bootOwnModeLocalPlane ensures registry before spawning, registers [mc, kb], and exposes planeEnv', async () => {
+        const
+            events       = [],
+            registered   = [],
+            spawned      = [],
+            registryPath = path.join(workDir, 'seat-tokens', 'registry.json'),
+            ingressPort  = await allocatePort(),
+            ports        = [42001, 42002];
+
+        const result = await bootOwnModeLocalPlane({
+            allocatePortFn : async () => ports.shift(),
+            awaitChildReady: async ({child, label, port}) => {
+                events.push(`ready:${label}:${port}:${child.entry}`)
+            },
+            baseEnv        : {NEO_MEMORY_DB_PATH: '/tmp/graph.sqlite'},
+            env            : {NEO_LOCAL_PLANE_PORT: String(ingressPort)},
+            loadContracts  : async () => ({
+                assertLoopbackPlaneBase: value => value,
+                ensureOwnModeSeatTokenRegistry: async ({planeId, registryPath: target}) => {
+                    events.push(`registry:${planeId}:${target}`);
+                    return {created: true}
+                },
+                startLoopbackPlaneIngress: async ({host, kbPort, mcPort, port}) => {
+                    events.push(`ingress:${host}:${port}:${mcPort}:${kbPort}`);
+                    return {baseUrl: `http://${host}:${port}`, close: async () => {}, port}
+                }
+            }),
+            planeId        : 'neo-local-canonical',
+            probePortFn    : async () => false,
+            registerChild  : entry => {
+                events.push(`register:${entry.label}`);
+                registered.push(entry)
+            },
+            registryPath,
+            runtimeRoot    : '/abs/brain',
+            startChild     : ({entry, env, repoRoot}) => {
+                events.push(`spawn:${entry}`);
+                spawned.push({entry, env, repoRoot});
+                const child = createFakeChild({pid: 9000 + spawned.length});
+                child.entry = entry;
+                child.neoHarnessIdentity = {entry: path.join(repoRoot, entry), ownershipToken: `tok-${spawned.length}`};
+                return child
+            }
+        });
+
+        expect(events.slice(0, 5)).toEqual([
+            `registry:neo-local-canonical:${registryPath}`,
+            `spawn:${MEMORY_CORE_SERVER_ENTRY}`,
+            'register:mc',
+            `spawn:${KNOWLEDGE_BASE_SERVER_ENTRY}`,
+            'register:kb'
+        ]);
+        expect(events.slice(5)).toEqual([
+            `ready:memory-core:42001:${MEMORY_CORE_SERVER_ENTRY}`,
+            `ready:knowledge-base:42002:${KNOWLEDGE_BASE_SERVER_ENTRY}`,
+            `ingress:127.0.0.1:${ingressPort}:42001:42002`
+        ]);
+        expect(registered.map(entry => entry.label)).toEqual(['mc', 'kb']);
+        expect(registered[0].ownershipToken).toBe('tok-1');
+        expect(registered[1].ownershipToken).toBe('tok-2');
+        expect(spawned[0].env).toMatchObject({
+            MCP_HTTP_PORT                    : '42001',
+            NEO_AUTH_MODE                    : 'seat-token',
+            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+            NEO_MCP_LISTEN_HOST              : '127.0.0.1',
+            NEO_MEMORY_DB_PATH               : '/tmp/graph.sqlite',
+            NEO_MEMORY_WAL_IN_PROCESS_DRAIN  : 'false',
+            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN : 'false',
+            NEO_TRANSPORT                    : 'streamable-http'
+        });
+        expect(spawned[1].env).toMatchObject({
+            MCP_HTTP_PORT                    : '42002',
+            NEO_AUTH_MODE                    : 'seat-token',
+            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+            NEO_MCP_LISTEN_HOST              : '127.0.0.1',
+            NEO_TRANSPORT                    : 'streamable-http'
+        });
+        expect(spawned[1].env.NEO_MEMORY_WAL_IN_PROCESS_DRAIN).toBeUndefined();
+        expect(result).toMatchObject({
+            kbPort        : 42002,
+            localPlaneBase: `http://127.0.0.1:${ingressPort}`,
+            localPlanePort: ingressPort,
+            mcPort        : 42001,
+            planeEnv      : {
+                NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+                NEO_FLEET_LOCAL_PLANE_BASE       : `http://127.0.0.1:${ingressPort}`
+            },
+            registryPath
+        })
+    });
+
+    test('second-spawn and post-ingress failures register every spawned child and drain owned resources while preserving the original cause', async () => {
+        const
+            runtimeRoot  = resolveBrainRoot(),
+            registryPath = path.join(workDir, 'seat-tokens', 'registry.json');
+
+        // 1. Second-spawn failure: mc is registered BEFORE kb spawn throws, and settleBrainBootAttempt drains [orchestrator, mc].
+        const
+            children1 = [],
+            drained1  = [],
+            orch1     = createFakeChild({pid: 9201}),
+            mc1       = createFakeChild({pid: 9202}),
+            groups1   = {
+                9201: createFakeGroup({diesOn: ['SIGINT'], pid: 9201}),
+                9202: createFakeGroup({diesOn: ['SIGINT'], pid: 9202})
+            };
+
+        const settled1 = await settleBrainBootAttempt({
+            boot: async () => {
+                children1.push({child: orch1, label: 'orchestrator'});
+                await bootOwnModeLocalPlane({
+                    allocatePortFn: async () => await allocatePort(),
+                    ephemeralIngress: true,
+                    registerChild : entry => children1.push(entry),
+                    registryPath,
+                    runtimeRoot,
+                    startChild    : ({entry}) => {
+                        if (entry === MEMORY_CORE_SERVER_ENTRY) return mc1;
+                        throw new Error('kb spawn ENOENT')
+                    }
+                });
+                return {up: true}
+            },
+            drain: async () => {
+                const copy = children1.splice(0);
+                await stopBrainTree(copy, {
+                    graceMs: 300,
+                    killFn : (target, signal) => {
+                        const pid = Math.abs(target);
+                        signal === 'SIGINT' && drained1.push(pid);
+                        return groups1[pid].killFn(target, signal)
+                    },
+                    pollMs : 15
+                })
+            }
+        });
+
+        expect(settled1).toEqual({cause: null, error: 'kb spawn ENOENT', up: false});
+        expect(drained1).toEqual([9202, 9201]);
+        expect(children1).toEqual([]);
+
+        // 2. Post-ingress failure (e.g. fleet boot refusal after localIngress bound): drains localIngress + children and preserves typed cause even if drain throws.
+        const
+            children2  = [],
+            drainSteps = [],
+            orch2      = createFakeChild({pid: 9301}),
+            mc2        = createFakeChild({pid: 9302}),
+            kb2        = createFakeChild({pid: 9303}),
+            groups2    = {
+                9301: createFakeGroup({diesOn: ['SIGINT'], pid: 9301}),
+                9302: createFakeGroup({diesOn: ['SIGINT'], pid: 9302}),
+                9303: createFakeGroup({diesOn: ['SIGINT'], pid: 9303})
+            };
+
+        let localIngress2 = null,
+            drainErrSeen  = null;
+
+        const typedRefusal = besidePlaneRefusal(8000);
+
+        const settled2 = await settleBrainBootAttempt({
+            boot: async () => {
+                children2.push({child: orch2, label: 'orchestrator'});
+                const localPlane = await bootOwnModeLocalPlane({
+                    allocatePortFn  : async () => await allocatePort(),
+                    awaitChildReady : async () => {},
+                    ephemeralIngress: true,
+                    registerChild   : entry => children2.push(entry),
+                    registryPath,
+                    runtimeRoot,
+                    startChild      : ({entry}) => entry === MEMORY_CORE_SERVER_ENTRY ? mc2 : kb2
+                });
+
+                localIngress2 = localPlane.localIngress;
+                expect(await probePort({host: '127.0.0.1', port: localPlane.localPlanePort})).toBe(true);
+                throw typedRefusal
+            },
+            drain: async () => {
+                const
+                    ingress = localIngress2,
+                    copy    = children2.splice(0);
+
+                localIngress2 = null;
+                if (ingress) {
+                    await ingress.close();
+                    drainSteps.push(`ingress-closed:${ingress.port}`)
+                }
+                await stopBrainTree(copy, {
+                    graceMs: 300,
+                    killFn : (target, signal) => {
+                        const pid = Math.abs(target);
+                        signal === 'SIGINT' && drainSteps.push(`sigint:${pid}`);
+                        return groups2[pid].killFn(target, signal)
+                    },
+                    pollMs : 15
+                });
+                throw new Error('secondary drain warning')
+            },
+            onDrainFailed: error => { drainErrSeen = error.message }
+        });
+
+        expect(settled2.up).toBe(false);
+        expect(settled2.cause).toEqual(bootFailureCause(typedRefusal));
+        expect(settled2.error).toBe(typedRefusal.message);
+        expect(drainErrSeen).toBe('secondary drain warning');
+        expect(drainSteps[0]).toMatch(/^ingress-closed:\d+$/);
+        expect(drainSteps.slice(1)).toEqual(['sigint:9303', 'sigint:9302', 'sigint:9301']);
+        const closedPort = Number(drainSteps[0].split(':')[1]);
+        expect(await probePort({host: '127.0.0.1', port: closedPort})).toBe(false)
+    });
+
+    test('detached-seat cockpit reopen proof: already-launched MCP client recovers both neo-memory-core and neo-knowledge-base sessions across backend port rotation', async () => {
+        const
+            runtimeRoot  = resolveBrainRoot(),
+            brainRequire = createRequire(path.join(runtimeRoot, 'package.json')),
+            {McpServer}  = brainRequire('@modelcontextprotocol/sdk/server/mcp.js'),
+            {StreamableHTTPServerTransport} = brainRequire('@modelcontextprotocol/sdk/server/streamableHttp.js'),
+            provisioner  = await import(pathToFileURL(path.join(runtimeRoot, 'ai/services/fleet/ownModeSeatTokenProvisioner.mjs')).href),
+            seatTokenMod = await import(pathToFileURL(path.join(runtimeRoot, 'ai/mcp/server/shared/helpers/seatToken.mjs')).href),
+            planeId      = 'neo-local-canonical',
+            registryPath = path.join(workDir, 'seat-tokens', 'registry.json'),
+            stablePort   = await allocatePort(),
+            servers      = [];
+
+        let boot1 = null,
+            boot2 = null;
+
+        /** @summary Starts a real Streamable HTTP MCP server protected by seat-token auth on `port`. */
+        async function startRealSeatMcpServer({kind, port}) {
+            const serverName = kind === 'mc' ? 'neo-memory-core' : 'neo-knowledge-base';
+            const transports = new Map();
+
+            const httpServer = http.createServer(async (req, res) => {
+                if (req.url !== '/mcp') {
+                    res.writeHead(404).end();
+                    return
+                }
+
+                const auth = req.headers.authorization || '';
+                const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+                let outcome;
+
+                try {
+                    const registry = seatTokenMod.readSeatTokenRegistry(registryPath);
+                    outcome = seatTokenMod.verifySeatToken({planeId, registry, token})
+                } catch {
+                    outcome = {ok: false, reason: 'registry-unreadable'}
+                }
+
+                if (!outcome.ok) {
+                    res.writeHead(401, {
+                        'content-type'    : 'application/json',
+                        'www-authenticate': 'Bearer error="invalid_token", error_description="Missing or invalid seat token"'
+                    }).end(JSON.stringify({error: 'invalid_token', error_description: 'Missing or invalid seat token'}));
+                    return
+                }
+
+                const chunks = [];
+                for await (const chunk of req) chunks.push(chunk);
+                const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
+                const sessionId = req.headers['mcp-session-id'];
+
+                if (sessionId) {
+                    const existing = transports.get(sessionId);
+                    if (!existing) {
+                        res.writeHead(404, {'content-type': 'application/json'}).end(JSON.stringify({error: 'Session not found'}));
+                        return
+                    }
+                    await existing.handleRequest(req, res, body);
+                    return
+                }
+
+                const transport = new StreamableHTTPServerTransport({
+                    sessionIdGenerator  : () => crypto.randomUUID(),
+                    onsessioninitialized: id => transports.set(id, transport),
+                    onsessionclosed     : id => transports.delete(id)
+                });
+                const mcpServer = new McpServer({name: serverName, version: '1.0.0'});
+
+                mcpServer.registerTool('healthcheck', {description: 'Reopen witness tool'}, async () => ({
+                    content: [{type: 'text', text: JSON.stringify({kind, port, serverName, subject: outcome.row.agentIdentityNodeId})}]
+                }));
+                await mcpServer.connect(transport);
+                await transport.handleRequest(req, res, body)
+            });
+
+            await new Promise((resolve, reject) => {
+                httpServer.once('error', reject);
+                httpServer.listen(port, '127.0.0.1', resolve)
+            });
+
+            return {
+                close: () => new Promise(resolve => {
+                    httpServer.close(() => resolve());
+                    httpServer.closeAllConnections?.()
+                }),
+                port : httpServer.address().port
+            }
+        }
+
+        /** @summary Models an already-launched seat MCP client holding one fixed URL and one Bearer seat token. */
+        function createDetachedSeatMcpClient({token, url}) {
+            let sessionId = null;
+            let nextId    = 1;
+
+            const post = async (payload, useSession = true) => {
+                const response = await fetch(url, {
+                    body   : JSON.stringify(payload),
+                    headers: {
+                        accept        : 'application/json, text/event-stream',
+                        authorization : `Bearer ${token}`,
+                        'content-type': 'application/json',
+                        ...(useSession && sessionId ? {'mcp-session-id': sessionId} : {})
+                    },
+                    method : 'POST'
+                });
+                const text = await response.text();
+                let parsed = null;
+                try { parsed = JSON.parse(text) } catch {
+                    for (const line of text.split(/\r?\n/)) {
+                        if (line.startsWith('data:')) { parsed = JSON.parse(line.slice(5).trim()); break }
+                    }
+                }
+                return {headers: response.headers, parsed, status: response.status}
+            };
+
+            return {
+                get sessionId() { return sessionId },
+                async initialize() {
+                    const res = await post({
+                        id     : nextId++,
+                        jsonrpc: '2.0',
+                        method : 'initialize',
+                        params : {capabilities: {}, clientInfo: {name: 'detached-seat', version: '1.0.0'}, protocolVersion: '2025-03-26'}
+                    }, false);
+                    expect(res.status).toBe(200);
+                    sessionId = res.headers.get('mcp-session-id');
+                    expect(sessionId).toBeTruthy();
+                    const notif = await post({jsonrpc: '2.0', method: 'notifications/initialized'}, true);
+                    expect(notif.status).toBe(202);
+                    return res.parsed.result
+                },
+                async listToolsRaw() {
+                    return await post({id: nextId++, jsonrpc: '2.0', method: 'tools/list', params: {}}, true)
+                },
+                async callHealthcheck() {
+                    let res = await post({id: nextId++, jsonrpc: '2.0', method: 'tools/call', params: {arguments: {}, name: 'healthcheck'}}, true);
+                    if (res.status === 404 && res.parsed?.error === 'Session not found') {
+                        await this.initialize();
+                        res = await post({id: nextId++, jsonrpc: '2.0', method: 'tools/call', params: {arguments: {}, name: 'healthcheck'}}, true)
+                    }
+                    expect(res.status).toBe(200);
+                    return JSON.parse(res.parsed.result.content[0].text)
+                }
+            }
+        }
+
+        const makeStubSpawner = () => ({entry, env}) => {
+            const
+                kind  = entry === MEMORY_CORE_SERVER_ENTRY ? 'mc' : 'kb',
+                port  = Number(env.MCP_HTTP_PORT),
+                child = createFakeChild({pid: 9100 + servers.length});
+
+            child.neoHarnessIdentity = {entry, ownershipToken: `stub-${kind}-${port}`};
+            servers.push(startRealSeatMcpServer({kind, port}));
+            return child
+        };
+
+        try {
+            boot1 = await bootOwnModeLocalPlane({
+                env          : {NEO_LOCAL_PLANE_PORT: String(stablePort)},
+                planeId,
+                registerChild: () => {},
+                registryPath,
+                runtimeRoot,
+                startChild   : makeStubSpawner(),
+                timeoutMs    : 5000
+            });
+
+            const liveServers1 = await Promise.all(servers.splice(0));
+
+            expect(boot1.localPlanePort).toBe(stablePort);
+            expect(boot1.localPlaneBase).toBe(`http://127.0.0.1:${stablePort}`);
+
+            const minted = await provisioner.provisionOwnModeSeatToken({
+                agentIdentityNodeId: 'AGENT_IDENTITY:@neo-gemini-julia',
+                planeId,
+                registryPath,
+                seatId             : 'seat-julia'
+            });
+
+            // Also verify attach-mode protocol probe passes against this live protected ingress (unauthenticated RFC 6750 + authenticated initialize).
+            await expect(resolveAttachLocalPlaneBase({
+                env        : {NEO_FLEET_LOCAL_PLANE_BASE: boot1.localPlaneBase},
+                runtimeRoot
+            })).resolves.toEqual({
+                localPlaneBase: boot1.localPlaneBase,
+                planeEnv      : {NEO_FLEET_LOCAL_PLANE_BASE: boot1.localPlaneBase}
+            });
+            await expect(resolveAttachLocalPlaneBase({
+                bearerToken: minted.token,
+                env        : {NEO_FLEET_LOCAL_PLANE_BASE: boot1.localPlaneBase},
+                runtimeRoot
+            })).resolves.toEqual({
+                localPlaneBase: boot1.localPlaneBase,
+                planeEnv      : {NEO_FLEET_LOCAL_PLANE_BASE: boot1.localPlaneBase}
+            });
+
+            // Launch persistent detached seat clients holding the fixed materialized URLs and seat token.
+            const
+                mcClient = createDetachedSeatMcpClient({token: minted.token, url: `${boot1.localPlaneBase}/mc/mcp`}),
+                kbClient = createDetachedSeatMcpClient({token: minted.token, url: `${boot1.localPlaneBase}/kb/mcp`});
+
+            expect((await mcClient.initialize()).serverInfo.name).toBe('neo-memory-core');
+            expect((await kbClient.initialize()).serverInfo.name).toBe('neo-knowledge-base');
+            const mcBoot1Session = mcClient.sessionId;
+            const kbBoot1Session = kbClient.sessionId;
+
+            expect(await mcClient.callHealthcheck()).toEqual({
+                kind: 'mc', port: boot1.mcPort, serverName: 'neo-memory-core', subject: 'AGENT_IDENTITY:@neo-gemini-julia'
+            });
+            expect(await kbClient.callHealthcheck()).toEqual({
+                kind: 'kb', port: boot1.kbPort, serverName: 'neo-knowledge-base', subject: 'AGENT_IDENTITY:@neo-gemini-julia'
+            });
+
+            // Close cockpit ingress & Boot-1 backend servers.
+            await boot1.localIngress.close();
+            boot1 = null;
+            await Promise.all(liveServers1.map(server => server.close()));
+
+            // Reopen on the same stable port and registry with fresh ephemeral backend ports.
+            boot2 = await bootOwnModeLocalPlane({
+                env          : {NEO_LOCAL_PLANE_PORT: String(stablePort)},
+                planeId,
+                registerChild: () => {},
+                registryPath,
+                runtimeRoot,
+                startChild   : makeStubSpawner(),
+                timeoutMs    : 5000
+            });
+
+            const liveServers2 = await Promise.all(servers.splice(0));
+
+            try {
+                expect(boot2.localPlanePort).toBe(stablePort);
+                expect(boot2.localPlaneBase).toBe(`http://127.0.0.1:${stablePort}`);
+
+                // Stale Boot-1 Mcp-Session-Id is cleanly rejected with 404 Session not found.
+                expect((await mcClient.listToolsRaw()).status).toBe(404);
+                expect((await kbClient.listToolsRaw()).status).toBe(404);
+
+                // The same already-launched clients re-initialize and call both services on the rotated backends.
+                expect(await mcClient.callHealthcheck()).toEqual({
+                    kind: 'mc', port: boot2.mcPort, serverName: 'neo-memory-core', subject: 'AGENT_IDENTITY:@neo-gemini-julia'
+                });
+                expect(await kbClient.callHealthcheck()).toEqual({
+                    kind: 'kb', port: boot2.kbPort, serverName: 'neo-knowledge-base', subject: 'AGENT_IDENTITY:@neo-gemini-julia'
+                });
+                expect(mcClient.sessionId).not.toBe(mcBoot1Session);
+                expect(kbClient.sessionId).not.toBe(kbBoot1Session);
+
+                const [mcTools, kbTools] = await Promise.all([mcClient.listToolsRaw(), kbClient.listToolsRaw()]);
+                expect(mcTools.status).toBe(200);
+                expect(kbTools.status).toBe(200);
+                expect(mcTools.parsed.result.tools.map(t => t.name)).toContain('healthcheck');
+                expect(kbTools.parsed.result.tools.map(t => t.name)).toContain('healthcheck')
+            } finally {
+                await boot2?.localIngress?.close();
+                boot2 = null;
+                await Promise.all(liveServers2.map(server => server.close()))
+            }
+        } finally {
+            await boot1?.localIngress?.close();
+            await boot2?.localIngress?.close();
+            const pending = await Promise.all(servers);
+            await Promise.all(pending.map(server => server.close()))
+        }
+    });
+
+    test('port-conflict refusal fails closed with local-plane-port-held, never hops ephemeral, and spawns zero children', async () => {
+        const
+            runtimeRoot = resolveBrainRoot(),
+            holder      = net.createServer(),
+            heldPort    = await allocatePort();
+
+        await new Promise((resolve, reject) => {
+            holder.once('error', reject);
+            holder.listen(heldPort, '127.0.0.1', resolve)
+        });
+
+        let spawned = 0,
+            allocated = 0;
+
+        try {
+            const refusal = localPlanePortHeldRefusal(heldPort);
+
+            expect(refusal.code).toBe('local-plane-port-held');
+            expect(refusal.detail).toBe(`127.0.0.1:${heldPort}`);
+            expect(bootFailureCause(refusal)).toBeNull();
+
+            await expect(assertLocalPlanePortFree({
+                env        : {NEO_LOCAL_PLANE_PORT: String(heldPort)},
+                runtimeRoot
+            })).rejects.toMatchObject({
+                code  : 'local-plane-port-held',
+                detail: `127.0.0.1:${heldPort}`
+            });
+
+            await expect(bootOwnModeLocalPlane({
+                allocatePortFn: async () => { allocated++; return await allocatePort() },
+                env           : {NEO_LOCAL_PLANE_PORT: String(heldPort)},
+                registerChild : () => {},
+                registryPath  : path.join(workDir, 'seat-tokens', 'registry.json'),
+                runtimeRoot,
+                startChild    : () => { spawned++; return createFakeChild() }
+            })).rejects.toMatchObject({
+                code  : 'local-plane-port-held',
+                detail: `127.0.0.1:${heldPort}`
+            });
+
+            expect(spawned).toBe(0);
+            expect(allocated).toBe(0);
+            expect(existsSync(path.join(workDir, 'seat-tokens', 'registry.json'))).toBe(false)
+        } finally {
+            await new Promise(resolve => holder.close(resolve))
+        }
+    });
+
+    test('awaitHttpMcpChildReady rejects crash-fast on exit, error, abort, or timeout and resolves when listening', async () => {
+        const
+            earlyExit = createFakeChild(),
+            startedAt = Date.now(),
+            pending   = awaitHttpMcpChildReady({
+                child    : earlyExit,
+                label    : 'memory-core',
+                pollMs   : 50,
+                port     : 43001,
+                probePortFn: async () => false,
+                timeoutMs: 10000
+            });
+
+        setTimeout(() => earlyExit.exit(1, null), 10);
+        await expect(pending).rejects.toThrow(/memory-core exited before ready \(code=1/);
+        expect(Date.now() - startedAt).toBeLessThan(1000);
+
+        const dead = createFakeChild();
+        dead.exitCode = 2;
+        await expect(awaitHttpMcpChildReady({child: dead, label: 'knowledge-base', port: 43002, probePortFn: async () => false}))
+            .rejects.toThrow(/knowledge-base exited before ready \(code=2/);
+
+        const errored = createFakeChild();
+        const errWait = awaitHttpMcpChildReady({child: errored, label: 'memory-core', pollMs: 50, port: 43003, probePortFn: async () => false});
+        errored.emit('error', new Error('ENOENT'));
+        await expect(errWait).rejects.toThrow(/failed to spawn: ENOENT/);
+
+        const abort = new AbortController();
+        const abortWait = awaitHttpMcpChildReady({child: createFakeChild(), label: 'memory-core', pollMs: 50, port: 43004, probePortFn: async () => false, signal: abort.signal});
+        abort.abort();
+        await expect(abortWait).rejects.toThrow(/canceled/);
+
+        await expect(awaitHttpMcpChildReady({child: createFakeChild(), label: 'knowledge-base', pollMs: 20, port: 43005, probePortFn: async () => false, timeoutMs: 80}))
+            .rejects.toThrow(/did not listen on 127\.0\.0\.1:43005 within 80ms/);
+
+        let probes = 0;
+        await expect(awaitHttpMcpChildReady({
+            child      : createFakeChild(),
+            label      : 'memory-core',
+            pollMs     : 15,
+            port       : 43006,
+            probePortFn: async () => ++probes >= 3,
+            timeoutMs  : 2000
+        })).resolves.toBeUndefined()
+    });
+
+    test('stopBrainTree tears down [orchestrator, mc, kb, fleet] strictly in reverse order', async () => {
+        const
+            order        = [],
+            orchestrator = createFakeChild({pid: 7101}),
+            mc           = createFakeChild({pid: 7102}),
+            kb           = createFakeChild({pid: 7103}),
+            fleet        = createFakeChild({pid: 7104}),
+            groups       = {
+                7101: createFakeGroup({diesOn: ['SIGINT'], pid: 7101}),
+                7102: createFakeGroup({diesOn: ['SIGINT'], pid: 7102}),
+                7103: createFakeGroup({diesOn: ['SIGINT'], pid: 7103}),
+                7104: createFakeGroup({diesOn: ['SIGINT'], pid: 7104})
+            },
+            killFn       = (target, signal) => {
+                const pid = Math.abs(target);
+                signal === 'SIGINT' && order.push(pid);
+                return groups[pid].killFn(target, signal)
+            },
+            report       = await stopBrainTree([
+                {child: orchestrator, label: 'orchestrator'},
+                {child: mc,           label: 'mc'},
+                {child: kb,           label: 'kb'},
+                {child: fleet,        label: 'fleet'}
+            ], {graceMs: 500, killFn, pollMs: 20});
+
+        expect(order).toEqual([7104, 7103, 7102, 7101]);
+        expect(Object.keys(report)).toEqual(['fleet', 'kb', 'mc', 'orchestrator'])
+    });
+
+    test('resolveAttachLocalPlaneBase keeps undeclared attach distinct, rejects malformed bases, and probes both endpoints', async () => {
+        const runtimeRoot = resolveBrainRoot();
+
+        let fetched = 0;
+
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {},
+            fetchFn: async () => { fetched++; throw new Error('must not fetch') },
+            runtimeRoot
+        })).resolves.toBeNull();
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: '   '},
+            fetchFn: async () => { fetched++; throw new Error('must not fetch') },
+            runtimeRoot
+        })).resolves.toBeNull();
+        expect(fetched).toBe(0);
+
+        for (const badBase of [
+            'http://user:ATTACH_SECRET_VALUE@127.0.0.1:8084',
+            'https://example.com:8084',
+            'http://127.0.0.1:8084/prefix'
+        ]) {
+            let caught = null;
+
+            try {
+                await resolveAttachLocalPlaneBase({
+                    env    : {NEO_FLEET_LOCAL_PLANE_BASE: badBase},
+                    fetchFn: async () => { throw new Error('must not fetch') },
+                    runtimeRoot
+                })
+            } catch (error) {
+                caught = error
+            }
+
+            expect(caught).toBeInstanceOf(Error);
+            expect(caught.message).toContain('fleet.localPlaneBase');
+            expect(caught.message).not.toContain('ATTACH_SECRET_VALUE')
+        }
+
+        const mkRes = ({body = '', headers = {}, status}) => ({
+            headers: new Headers(headers),
+            status,
+            text   : async () => typeof body === 'string' ? body : JSON.stringify(body)
+        });
+        const mcpChallenge = () => mkRes({
+            body   : {error: 'invalid_token', error_description: 'Missing Authorization header'},
+            headers: {'content-type': 'application/json', 'www-authenticate': 'Bearer error="invalid_token", error_description="Missing Authorization header"'},
+            status : 401
+        });
+        const mcpInit = (serverName, {sessionId = null, sse = false} = {}) => {
+            const payload = JSON.stringify({id: 1, jsonrpc: '2.0', result: {protocolVersion: '2025-03-26', serverInfo: {name: serverName, version: '1.0.0'}}});
+            return mkRes({
+                body   : sse ? `event: message\ndata: ${payload}\n\n` : payload,
+                headers: {
+                    'content-type': sse ? 'text/event-stream' : 'application/json',
+                    ...(sessionId ? {'mcp-session-id': sessionId} : {})
+                },
+                status : 200
+            })
+        };
+
+        // Unproved /kb/mcp (404) fails closed naming /kb/mcp
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084/'},
+            fetchFn: async url => url.endsWith('/mc/mcp') ? mcpChallenge() : mkRes({status: 404}),
+            runtimeRoot
+        })).rejects.toThrow(/\/kb\/mcp/);
+
+        // Generic HTTP 200 JSON, generic 400/405/406 JSON, bare 401 Bearer, and swapped serverInfo all fail closed
+        for (const fakeResponse of [
+            mkRes({body: {ok: true}, headers: {'content-type': 'application/json'}, status: 200}),
+            mkRes({body: {error: 'bad request'}, headers: {'content-type': 'application/json'}, status: 400}),
+            mkRes({body: {error: 'method not allowed'}, headers: {'content-type': 'application/json'}, status: 405}),
+            mkRes({headers: {'www-authenticate': 'Bearer'}, status: 401}),
+            mcpInit('neo-knowledge-base') // wrong serverInfo for /mc/mcp
+        ]) {
+            await expect(resolveAttachLocalPlaneBase({
+                env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'},
+                fetchFn: async () => fakeResponse,
+                runtimeRoot
+            })).rejects.toThrow(/\/mc\/mcp/)
+        }
+
+        // Catch-all 401 server (answers 401 to non-MCP path too) fails closed
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'},
+            fetchFn: async () => mcpChallenge(),
+            runtimeRoot
+        })).rejects.toThrow(/path-routed MCP endpoints/);
+
+        // Authenticated probe refuses 401 instead of accepting an auth challenge
+        await expect(resolveAttachLocalPlaneBase({
+            bearerToken: 'secret-token',
+            env        : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'},
+            fetchFn    : async () => mcpChallenge(),
+            runtimeRoot
+        })).rejects.toThrow(/\/mc\/mcp/);
+
+        // Connection failure fails closed naming the endpoint
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'},
+            fetchFn: async () => { throw new Error('ECONNREFUSED') },
+            runtimeRoot
+        })).rejects.toThrow(/\/mc\/mcp.*ECONNREFUSED/);
+
+        // Valid JSON + SSE MCP initialize responses with expected serverInfo pass and DELETE probe sessions
+        const closedSessions = [];
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084/'},
+            fetchFn: async (url, init) => {
+                expect(init.redirect).toBe('error');
+                if (init.method === 'DELETE') {
+                    closedSessions.push(`${url}#${init.headers['mcp-session-id']}`);
+                    return mkRes({status: 204})
+                }
+                expect(JSON.parse(init.body)).toMatchObject({id: 1, jsonrpc: '2.0', method: 'initialize'});
+                return url.endsWith('/mc/mcp')
+                    ? mcpInit('neo-memory-core', {sessionId: 'sess-mc'})
+                    : mcpInit('neo-knowledge-base', {sessionId: 'sess-kb', sse: true})
+            },
+            runtimeRoot
+        })).resolves.toEqual({
+            localPlaneBase: 'http://127.0.0.1:8084',
+            planeEnv      : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'}
+        });
+        expect(closedSessions).toEqual([
+            'http://127.0.0.1:8084/mc/mcp#sess-mc',
+            'http://127.0.0.1:8084/kb/mcp#sess-kb'
+        ]);
+
+        // Unauthenticated path-routed RFC 6750 MCP bearer challenges (with 404 on non-MCP path) pass
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084/'},
+            fetchFn: async (url, init) => {
+                expect(init.redirect).toBe('error');
+                return url.endsWith('/mc/mcp') || url.endsWith('/kb/mcp') ? mcpChallenge() : mkRes({status: 404})
+            },
+            runtimeRoot
+        })).resolves.toEqual({
+            localPlaneBase: 'http://127.0.0.1:8084',
+            planeEnv      : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'}
+        });
+
+        // A redirected response from a custom fetch seam also fails closed on both MCP and non-MCP probes
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'},
+            fetchFn: async () => ({...mcpInit('neo-memory-core'), redirected: true}),
+            runtimeRoot
+        })).rejects.toThrow(/redirected off the validated loopback origin/);
+
+        await expect(resolveAttachLocalPlaneBase({
+            env    : {NEO_FLEET_LOCAL_PLANE_BASE: 'http://127.0.0.1:8084'},
+            fetchFn: async url => url.endsWith('/mc/mcp') || url.endsWith('/kb/mcp')
+                ? mcpChallenge()
+                : {...mkRes({status: 404}), redirected: true},
+            runtimeRoot
+        })).rejects.toThrow(/redirected off the validated loopback origin/)
+    });
+
+    test('resolveAttachLocalPlaneBase refuses HTTP redirects over real fetch on readiness, cleanup, and non-MCP probes', async () => {
+        const
+            runtimeRoot = resolveBrainRoot(),
+            targetHits  = [];
+
+        let mode = 'redirect-mc';
+
+        const targetServer = http.createServer((req, res) => {
+            targetHits.push(`${req.method} ${req.url}`);
+            if (req.url === '/mc/mcp') {
+                res.writeHead(200, {'content-type': 'application/json'});
+                res.end(JSON.stringify({id: 1, jsonrpc: '2.0', result: {protocolVersion: '2025-03-26', serverInfo: {name: 'neo-memory-core', version: '1.0.0'}}}));
+                return
+            }
+            res.writeHead(404);
+            res.end()
+        });
+
+        await new Promise((resolve, reject) => {
+            targetServer.once('error', reject);
+            targetServer.listen(0, '127.0.0.1', resolve)
+        });
+
+        const targetPort = targetServer.address().port;
+
+        const originServer = http.createServer((req, res) => {
+            if (mode === 'redirect-mc' && req.url === '/mc/mcp') {
+                res.writeHead(307, {location: `http://127.0.0.1:${targetPort}/mc/mcp`});
+                res.end();
+                return
+            }
+            if (mode === 'redirect-delete') {
+                if (req.method === 'DELETE') {
+                    res.writeHead(307, {location: `http://127.0.0.1:${targetPort}/mc/mcp`});
+                    res.end();
+                    return
+                }
+                const serverName = req.url === '/mc/mcp' ? 'neo-memory-core' : 'neo-knowledge-base';
+                res.writeHead(200, {'content-type': 'application/json', 'mcp-session-id': 'sess-redirect'});
+                res.end(JSON.stringify({id: 1, jsonrpc: '2.0', result: {protocolVersion: '2025-03-26', serverInfo: {name: serverName, version: '1.0.0'}}}));
+                return
+            }
+            if (mode === 'redirect-non-mcp') {
+                if (req.url === '/mc/mcp' || req.url === '/kb/mcp') {
+                    res.writeHead(401, {
+                        'content-type'    : 'application/json',
+                        'www-authenticate': 'Bearer error="invalid_token", error_description="Missing Authorization header"'
+                    });
+                    res.end(JSON.stringify({error: 'invalid_token', error_description: 'Missing Authorization header'}));
+                    return
+                }
+                res.writeHead(307, {location: `http://127.0.0.1:${targetPort}/missing`});
+                res.end();
+                return
+            }
+            res.writeHead(404);
+            res.end()
+        });
+
+        await new Promise((resolve, reject) => {
+            originServer.once('error', reject);
+            originServer.listen(0, '127.0.0.1', resolve)
+        });
+
+        const originBase = `http://127.0.0.1:${originServer.address().port}`;
+
+        try {
+            // 1. POST readiness probe refuses redirect without contacting target origin
+            mode = 'redirect-mc';
+            await expect(resolveAttachLocalPlaneBase({
+                env: {NEO_FLEET_LOCAL_PLANE_BASE: originBase},
+                runtimeRoot
+            })).rejects.toThrow(/\/mc\/mcp/);
+            expect(targetHits).toEqual([]);
+
+            // 2. DELETE session cleanup refuses redirect so bearer/session headers never leave validated origin
+            mode = 'redirect-delete';
+            await expect(resolveAttachLocalPlaneBase({
+                bearerToken: 'seat-bearer-secret',
+                env        : {NEO_FLEET_LOCAL_PLANE_BASE: originBase},
+                runtimeRoot
+            })).resolves.toEqual({
+                localPlaneBase: originBase,
+                planeEnv      : {NEO_FLEET_LOCAL_PLANE_BASE: originBase}
+            });
+            expect(targetHits).toEqual([]);
+
+            // 3. Non-MCP sibling probe refuses redirect instead of accepting redirected 404
+            mode = 'redirect-non-mcp';
+            await expect(resolveAttachLocalPlaneBase({
+                env: {NEO_FLEET_LOCAL_PLANE_BASE: originBase},
+                runtimeRoot
+            })).rejects.toThrow(/ingress probe/);
+            expect(targetHits).toEqual([])
+        } finally {
+            await new Promise(resolve => originServer.close(resolve));
+            await new Promise(resolve => targetServer.close(resolve))
+        }
+    });
+
+    test('drainSupervisedBrainChildren drains remaining children when localIngress.close rejects and preserves boot cause', async () => {
+        const
+            events      = [],
+            drainErrors = [],
+            bootErrors  = [],
+            state       = {
+                children    : [
+                    {child: createFakeChild({pid: 8101}), label: 'orchestrator'},
+                    {child: createFakeChild({pid: 8102}), label: 'mc'},
+                    {child: createFakeChild({pid: 8103}), label: 'kb'},
+                    {child: createFakeChild({pid: 8104}), label: 'fleet'}
+                ],
+                localIngress: {
+                    close: async () => {
+                        events.push('ingress:close');
+                        throw new Error('local ingress close failed')
+                    }
+                }
+            },
+            stopTree    = async list => {
+                const labels = list.map(entry => entry.label);
+                events.push(`stop:${labels.join(',')}`);
+                return Object.fromEntries(labels.map(label => [label, {stopped: true}]))
+            },
+            refusal     = planeRefusal('fleet refused credential'),
+            settled     = await settleBrainBootAttempt({
+                boot         : async () => { throw refusal },
+                drain        : async () => {
+                    const snapshot = state.children;
+                    state.children = [];
+                    const {error, report} = await drainSupervisedBrainChildren({
+                        children             : snapshot,
+                        localIngress         : state.localIngress,
+                        onLocalIngressCleared: () => { state.localIngress = null; events.push('ingress:cleared') },
+                        stopTree
+                    });
+                    expect(Object.keys(report)).toEqual(['fleet', 'orchestrator', 'mc', 'kb']);
+                    if (error) {
+                        throw error
+                    }
+                },
+                onBootFailed : (err, cause) => bootErrors.push({cause, message: err.message}),
+                onDrainFailed: err => drainErrors.push(err.message)
+            });
+
+        expect(events).toEqual([
+            'stop:fleet',
+            'ingress:close',
+            'ingress:cleared',
+            'stop:orchestrator,mc,kb'
+        ]);
+        expect(state.children).toEqual([]);
+        expect(state.localIngress).toBeNull();
+        expect(drainErrors).toEqual(['local ingress close failed']);
+        expect(bootErrors).toEqual([{cause: {detail: 'fleet refused credential', source: 'plane-refused'}, message: refusal.message}]);
+        expect(settled).toEqual({
+            cause: {detail: 'fleet refused credential', source: 'plane-refused'},
+            error: refusal.message,
+            up   : false
+        })
     })
 });
 

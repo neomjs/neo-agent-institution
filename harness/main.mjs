@@ -31,6 +31,7 @@ import {loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, loadRunt
 import {retireRuntimeGenerations, runtimeMaintenanceReporter, startRuntimeMaintenance}                   from './runtimeMaintenance.mjs';
 import {createCredentialPrompt}                                                                          from './credentialPrompt.mjs';
 import {createAbsentFleetCapability, createFleetCapability}                                              from './fleetCapability.mjs';
+import {FLEET_EVENT_CHANNELS, createFleetEventHub, createFleetEventStream}                               from './fleetEventStream.mjs';
 import {createNoticePresenter, createOperatorNotifier}                                                   from './operatorNotifications.mjs';
 import {
     APP_HOST,
@@ -44,10 +45,12 @@ import {
 import {
     allocatePort,
     assertIsolatedProfile,
+    assertLocalPlanePortFree,
     awaitFleetReady,
     besidePlaneRefusal,
     bootFailureCause,
     bootFleetWithPlaneRecovery,
+    bootOwnModeLocalPlane,
     awaitOrchestratorReady,
     awaitPortListening,
     awaitPortReleased,
@@ -55,6 +58,7 @@ import {
     buildPackagedBrainEnv,
     clearRunState,
     detectLiveBrain,
+    drainSupervisedBrainChildren,
     FLEET_SERVER_ENTRY,
     fleetReadyOrPlaneRefusal,
     markTransportStarting,
@@ -62,6 +66,7 @@ import {
     probePort,
     readTransportFact,
     registerOwnedChild,
+    resolveAttachLocalPlaneBase,
     resolveBrainMode,
     resolveLauncherRuntime,
     resolveUiFleetTransport,
@@ -74,6 +79,7 @@ import {
     retryBrainBoot,
     runBrainScript,
     runtimePlaneCause,
+    settleBrainBootAttempt,
     startBrainChild,
     startTransportFact,
     stopBrainChild,
@@ -398,7 +404,7 @@ async function serveHarnessContent(request) {
 }
 
 /**
- * @summary Applies popup, navigation, webview, and smoke-diagnostic policy to one WebContents.
+ * @summary Applies popup, navigation, webview, renderer-exit logging, and smoke-diagnostic policy to one WebContents.
  * @param {Electron.WebContents} contents
  */
 function configureWebContents(contents) {
@@ -426,11 +432,20 @@ function configureWebContents(contents) {
 
     contents.on('will-attach-webview', event => event.preventDefault());
 
+    contents.on('render-process-gone', (event, details) => {
+        console.log(`HARNESS_RENDERER_GONE ${JSON.stringify({
+            exitCode     : details?.exitCode ?? null,
+            primary      : contents.id === primaryWebContentsId,
+            reason       : details?.reason ?? 'unknown',
+            webContentsId: contents.id
+        })}`);
+        smokeMode && recordSmokeFailure('renderer-gone', JSON.stringify(details))
+    });
+
     if (!smokeMode) {
         return
     }
 
-    contents.on('render-process-gone', (event, details) => recordSmokeFailure('renderer-gone', JSON.stringify(details)));
     contents.on('did-fail-load', (event, code, description, url, isMainFrame) => {
         isMainFrame && recordSmokeFailure('load-failed', `${code} ${description} ${url}`)
     });
@@ -446,6 +461,15 @@ function configureWebContents(contents) {
         }
     })
 }
+
+/**
+ * Dark cockpit canvas hex (`--neo-color-background-canvas` -> `--neo-palette-neutral-950` in
+ * `node_modules/neo.mjs/resources/css/theme-neo/Global.css`), painting the native frame before
+ * first CSS paint and if the renderer process ever goes away.
+ * @summary Dark cockpit ground hex used as the BrowserWindow native backgroundColor.
+ * @type {String}
+ */
+const HARNESS_WINDOW_BACKGROUND = '#0e0f13';
 
 /**
  * @summary On macOS the cockpit's top bar is the window's title bar: the traffic lights sit inset in
@@ -471,10 +495,11 @@ const MACOS_TITLE_BAR = Object.freeze({
  */
 function createHarnessWindow(url) {
     const win = new BrowserWindow({
-        height: 900,
-        width : 1400,
+        backgroundColor: HARNESS_WINDOW_BACKGROUND,
+        height         : 900,
+        width          : 1400,
         ...(process.platform === 'darwin' ? MACOS_TITLE_BAR : {}),
-        webPreferences: getSecureWebPreferences()
+        webPreferences : getSecureWebPreferences()
     });
 
     win.loadURL(url);
@@ -1056,7 +1081,7 @@ process.on('unhandledRejection', async error => {
     }
 });
 
-const brainState = {bridgeTeardown: null, children: [], isolationRoot: null, planeIngress: null, smokeBridgePort: null, smokeFleet: null, walkControl: null};
+const brainState = {bridgeTeardown: null, children: [], isolationRoot: null, localIngress: null, planeIngress: null, smokeBridgePort: null, smokeFleet: null, walkControl: null};
 
 function brainLog(line) {
     if (carriesSecret(line, mainSecrets())) {
@@ -1079,7 +1104,33 @@ async function teardownBrain() {
     await brainState.walkControl?.close();
     brainState.walkControl = null;
 
+    let teardownError = null;
+
     if (!brainState.children.length) {
+        if (brainState.localIngress) {
+            try {
+                await brainState.localIngress.close()
+            } catch (error) {
+                teardownError ??= error
+            } finally {
+                brainState.localIngress = null
+            }
+        }
+
+        if (brainState.planeIngress) {
+            try {
+                await brainState.planeIngress.close()
+            } catch (error) {
+                teardownError ??= error
+            } finally {
+                brainState.planeIngress = null
+            }
+        }
+
+        if (teardownError) {
+            throw teardownError
+        }
+
         return null
     }
 
@@ -1087,24 +1138,43 @@ async function teardownBrain() {
 
     brainState.children = [];
 
-    const report = await stopBrainTree(children);
+    const {error: childDrainError, report} = await drainSupervisedBrainChildren({
+        children,
+        localIngress         : brainState.localIngress,
+        onLocalIngressCleared: () => { brainState.localIngress = null }
+    });
+
+    teardownError ??= childDrainError;
 
     // The Fleet starts its Bridge detached, outside every group the tree stops
     if (brainState.smokeBridgePort) {
         const port = brainState.smokeBridgePort;
 
         brainState.smokeBridgePort = null;
-        brainState.bridgeTeardown  = {...stopRunBridge({port}), released: await awaitPortReleased({port})}
+        try {
+            brainState.bridgeTeardown = {...stopRunBridge({port}), released: await awaitPortReleased({port})}
+        } catch (error) {
+            teardownError ??= error
+        }
     }
 
     if (brainState.planeIngress) {
-        await brainState.planeIngress.close();
-        brainState.planeIngress = null
+        try {
+            await brainState.planeIngress.close()
+        } catch (error) {
+            teardownError ??= error
+        } finally {
+            brainState.planeIngress = null
+        }
     }
 
     if (brainState.isolationRoot) {
         clearRunState({isolationRoot: brainState.isolationRoot});
         brainState.isolationRoot = null
+    }
+
+    if (teardownError) {
+        throw teardownError
     }
 
     return report
@@ -1128,6 +1198,11 @@ function recordSmokeRunState(isolationRoot) {
     })
 }
 
+let
+    activeOperatorNotifier = null,
+    fleetEventHub          = null,
+    fleetEventStream       = null;
+
 /**
  * @summary Starts the operator notifier. A merge or a question that waits for the operator raises one OS
  * notification; its click shows the retained cockpit on the Fleet view, home of the merge queue and the Mailbox.
@@ -1149,8 +1224,11 @@ function startOperatorNotifier(cockpit) {
             show     : notice => presenter.show(notice)
         });
 
+    activeOperatorNotifier = notifier;
     notifier.start();
+    fleetEventStream?.getState().alive === true && notifier.setPushConnected(true);
     app.on('will-quit', () => {
+        activeOperatorNotifier = null;
         notifier.stop();
         presenter.clear()
     })
@@ -1158,6 +1236,10 @@ function startOperatorNotifier(cockpit) {
 
 const appLifecycle = createAppLifecycle({
     app,
+    isValidRecoveryUrl: isHarnessDocumentUrl,
+    onRendererGone(info) {
+        console.log(`HARNESS_RENDERER_RECOVERY ${JSON.stringify(info)}`)
+    },
     onTeardownError(error) {
         console.log('HARNESS_BRAIN_STOP_FAILED ' + (error?.stack || error))
     },
@@ -1169,6 +1251,9 @@ const appLifecycle = createAppLifecycle({
 
             console.log('HARNESS_BRAIN_STOP ' + JSON.stringify({cleanStop, report}))
         }
+    },
+    recoverCockpit(win) {
+        return win.loadURL(APP_URL)
     },
     smokeMode,
     // Quit during boot waits for that bounded readiness contract before draining children. Without
@@ -1326,6 +1411,8 @@ async function bootProductBrain() {
     // HARNESS_BRAIN_MODE line below.
     console.log(`HARNESS_BRAIN_PLAN ${JSON.stringify({fleetPort, mode, planeBase: plan.planeBase ?? null, startFleet: !!plan.startFleet, startOrchestrator: !!plan.startOrchestrator})}`);
 
+    let localPlane = null;
+
     if (plan.startOrchestrator) {
         // Coexistence guard (dev machines): a packaged app's own-mode organism runs the DEFAULT
         // ports — a checkout Brain's Chroma already on that port would be REAPED by the spawned
@@ -1335,10 +1422,32 @@ async function bootProductBrain() {
             throw besidePlaneRefusal(paths.chromaPort)
         }
 
+        await assertLocalPlanePortFree({env: process.env, runtimeRoot: agentosRuntimeRoot});
+
         const orchestrator = startBrainChild({entry: ORCHESTRATOR_ENTRY, env: packagedEnv, onLog: brainLog, repoRoot: agentosRuntimeRoot});
 
         registerBrainChild({child: orchestrator, label: 'orchestrator'});
-        await awaitOrchestratorReady({child: orchestrator})
+        await awaitOrchestratorReady({child: orchestrator});
+
+        const
+            registryPath = packagedEnv.NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH
+                || process.env.NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH
+                || path.join(path.dirname(paths.fleetDataDir), 'seat-tokens', 'registry.json'),
+            planeId      = (packagedEnv.NEO_PLANE_ID || process.env.NEO_PLANE_ID || 'neo-local-canonical').trim();
+
+        localPlane = await bootOwnModeLocalPlane({
+            baseEnv      : packagedEnv,
+            env          : process.env,
+            onLog        : brainLog,
+            planeId,
+            registerChild: registerBrainChild,
+            registryPath,
+            runtimeRoot  : agentosRuntimeRoot,
+            signal       : fleetReadyAbort.signal
+        });
+        brainState.localIngress = localPlane.localIngress
+    } else if (mode === 'attach') {
+        localPlane = await resolveAttachLocalPlaneBase({env: process.env, runtimeRoot: agentosRuntimeRoot})
     }
 
     if (plan.startFleet) {
@@ -1366,7 +1475,7 @@ async function bootProductBrain() {
                         entry         : FLEET_SERVER_ENTRY,
                         args          : launcherRuntime.launchArgs,
                         credentialPipe: launchedPlane !== null,
-                        env           : {...packagedEnv, ...wakeReceiverEnv(wakeReceiver), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(fleetPort)},
+                        env           : {...packagedEnv, ...wakeReceiverEnv(wakeReceiver), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
                         onLog         : line => {fleetLastLine = line; brainLog(line)},
                         repoRoot      : agentosRuntimeRoot
                     })),
@@ -1397,7 +1506,18 @@ async function bootProductBrain() {
     }
 
     console.log(`HARNESS_BRAIN_MODE ${mode}${plan.planeBase ? ` planeBase=${plan.planeBase}` : ''} fleetPort=${fleetPort} started=[${brainState.children.map(entry => entry.label).join(',') || 'none'}]`);
-    return {fleetPort, mode, planeBase: plan.planeBase, up: true}
+    return {
+        fleetPort,
+        ...(localPlane ? {
+            localPlaneBase: localPlane.localPlaneBase,
+            ...(localPlane.localPlanePort !== undefined ? {localPlanePort: localPlane.localPlanePort} : {}),
+            ...(localPlane.mcPort !== undefined ? {mcPort: localPlane.mcPort} : {}),
+            ...(localPlane.kbPort !== undefined ? {kbPort: localPlane.kbPort} : {})
+        } : {}),
+        mode,
+        planeBase: plan.planeBase,
+        up       : true
+    }
 }
 
 /**
@@ -1500,15 +1620,18 @@ function armStartingTransport({since = Date.now()} = {}) {
 function bootBrainSettled() {
     settledBoot = null;
 
-    return (diagnosticMode ? bootSmokeBrain() : bootProductBrain())
-        .catch(error => {
-            const cause = bootFailureCause(error);
-
+    return settleBrainBootAttempt({
+        boot         : () => diagnosticMode ? bootSmokeBrain() : bootProductBrain(),
+        drain        : teardownBrain,
+        onBootFailed : (error, cause) => {
             // A typed refusal keeps the Fleet child's first line as its message, so only the cause
             // says which answer ended the boot.
-            console.log(`HARNESS_BRAIN_BOOT_FAILED [${cause?.source ?? 'untyped'}] ${error.message}`);
-            return {cause, error: error.message, up: false}
-        })
+            console.log(`HARNESS_BRAIN_BOOT_FAILED [${cause?.source ?? 'untyped'}] ${error.message}`)
+        },
+        onDrainFailed: drainError => {
+            console.log(`HARNESS_BRAIN_BOOT_DRAIN_FAILED ${drainError?.message ?? drainError}`)
+        }
+    })
         .then(boot => {
             clearTimeout(slowBootTimer);
             slowBootTimer = null;
@@ -1543,7 +1666,11 @@ function retryBoot({renewed = false} = {}) {
         });
 
     console.log(`HARNESS_BRAIN_RETRY ${retry.ok ? `after [${after}]${renewed ? ' with a renewed PAT' : ''}` : `refused: ${retry.reason}`}`);
-    retry.ok && (brainBootPromise = retry.boot);
+
+    if (retry.ok) {
+        brainBootPromise = retry.boot;
+        retry.boot.then(boot => boot?.up === true && fleetEventStream?.reconnect()).catch(() => {})
+    }
 
     return retry
 }
@@ -1629,7 +1756,8 @@ async function quiesceOwnedFleet(work) {
         return await work()
     } finally {
         if (typeof entry.respawn === 'function' && !fleetReadyAbort.signal.aborted) {
-            await entry.respawn()
+            await entry.respawn();
+            fleetEventStream?.reconnect()
         }
     }
 }
@@ -1697,15 +1825,41 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
     await beforeFleet?.(profile, resolved);
 
     let fleetLastLine = null,
+        localPlane    = null,
         planeAdmitted = false;
 
+    if (plan.startOrchestrator) {
+        const orchestrator = startBrainChild({entry: ORCHESTRATOR_ENTRY, env: profile, onLog: brainLog, repoRoot: agentosRuntimeRoot});
+
+        registerBrainChild({child: orchestrator, ...orchestrator.neoHarnessIdentity, label: 'orchestrator'});
+        recordSmokeRunState(isolationRoot);
+        await awaitOrchestratorReady({child: orchestrator});
+
+        localPlane = await bootOwnModeLocalPlane({
+            baseEnv         : profile,
+            env             : profile,
+            ephemeralIngress: true,
+            onLog           : brainLog,
+            planeId         : (profile.NEO_PLANE_ID || 'neo-local-canonical').trim(),
+            registerChild   : entry => {
+                registerBrainChild(entry);
+                recordSmokeRunState(isolationRoot)
+            },
+            registryPath    : profile.NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH,
+            runtimeRoot     : agentosRuntimeRoot,
+            signal          : fleetReadyAbort.signal,
+            timeoutMs       : Math.max(fleetReadyMs, 30000)
+        });
+        brainState.localIngress = localPlane.localIngress
+    }
+
     const
-        orchestrator = plan.startOrchestrator ? startBrainChild({entry: ORCHESTRATOR_ENTRY, env: profile, onLog: brainLog, repoRoot: agentosRuntimeRoot}) : null,
+        fleetProfile = {...profile, ...(localPlane?.planeEnv ?? {})},
         fleet        = pipeLaunchedPlane(startBrainChild({
             entry         : FLEET_SERVER_ENTRY,
             args          : launcherRuntime.launchArgs,
             credentialPipe: launchedPlane !== null,
-            env           : profile,
+            env           : fleetProfile,
             onLog         : line => {
                 fleetLastLine = line;
                 planeAdmitted ||= line.includes(`bound to the containerized plane at ${plan.planeBase} `);
@@ -1714,30 +1868,32 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
             repoRoot: agentosRuntimeRoot
         }));
 
-    orchestrator && registerBrainChild({child: orchestrator, ...orchestrator.neoHarnessIdentity, label: 'orchestrator'});
     registerBrainChild({child: fleet, ...fleet.neoHarnessIdentity, label: 'fleet'});
     recordSmokeRunState(isolationRoot);
 
-    await Promise.all([
-        orchestrator && awaitOrchestratorReady({child: orchestrator}),
-        fleetReadyOrPlaneRefusal({
-            // the smoke stays bounded: a verdict, never a wait on a Fleet that does not answer
-            awaitReady: () => awaitFleetReady({bearerToken: fleetBearerToken, child: fleet, port: fleetPort, productRoot, repoRoot: agentosRuntimeRoot, timeoutMs: fleetReadyMs}),
-            child     : fleet,
-            lastLine  : () => fleetLastLine,
-            mode      : plan.mode,
-            secrets   : mainSecrets()
-        })
-    ]);
+    await fleetReadyOrPlaneRefusal({
+        // the smoke stays bounded: a verdict, never a wait on a Fleet that does not answer
+        awaitReady: () => awaitFleetReady({bearerToken: fleetBearerToken, child: fleet, port: fleetPort, productRoot, repoRoot: agentosRuntimeRoot, timeoutMs: fleetReadyMs}),
+        child     : fleet,
+        lastLine  : () => fleetLastLine,
+        mode      : plan.mode,
+        secrets   : mainSecrets()
+    });
 
     // Kept off the observables: the smoke prints those, and the profile carries the run's secrets.
-    brainState.smokeFleet = {child: fleet, profile};
+    brainState.smokeFleet = {child: fleet, profile: fleetProfile};
 
     return {
         bridgePort : brainState.smokeBridgePort,
         chromaPort,
         fleetPort,
         isolationRoot,
+        ...(localPlane ? {
+            kbPort        : localPlane.kbPort,
+            localPlaneBase: localPlane.localPlaneBase,
+            localPlanePort: localPlane.localPlanePort,
+            mcPort        : localPlane.mcPort
+        } : {}),
         matrixViolations,
         mode       : plan.mode,
         planeAdmitted,
@@ -2057,6 +2213,38 @@ app.whenReady().then(async () => {
     ipcMain.handle('fleet-request', fleetCapability.request);
     ipcMain.handle('shell-plane-probe', fleetCapability.probe);
 
+    // Single class-1 SSE consumer + sanitized push hub.
+    fleetEventStream = createFleetEventStream({
+        getEndpoint: async () => {
+            const boot = await brainBootPromise?.catch(() => null);
+
+            if (boot?.up !== true || !Number.isInteger(boot.fleetPort) || !fleetBearerToken) {
+                return null
+            }
+
+            return {bearerToken: fleetBearerToken, fleetPort: boot.fleetPort}
+        },
+        onEvent(frame) {
+            fleetEventHub?.broadcast(frame);
+            frame.kind === 'topic' && activeOperatorNotifier?.notifyTopic(frame.topic)
+        },
+        onStateChange(state) {
+            activeOperatorNotifier?.setPushConnected(state.alive === true)
+        }
+    });
+    fleetEventHub = createFleetEventHub({
+        getProtectedValues: mainSecrets,
+        getState          : () => fleetEventStream.getState(),
+        isTrustedSender   : isTrustedIpcSender
+    });
+
+    ipcMain.handle(FLEET_EVENT_CHANNELS.subscribe, fleetEventHub.subscribe);
+    ipcMain.handle(FLEET_EVENT_CHANNELS.unsubscribe, fleetEventHub.unsubscribe);
+    app.on('will-quit', () => {
+        fleetEventStream?.stop();
+        fleetEventHub?.dispose()
+    });
+
     // Whole-Brain health crosses ONLY from the lifecycle owner — never composed from per-agent
     // fleet rows. Untrusted senders reject (transport truth, never daemon truth).
     ipcMain.handle('brain-health', event => {
@@ -2286,6 +2474,16 @@ app.whenReady().then(async () => {
         }
     }
 
+    if (!smokeMode && !diagnosticMode && hasConfiguredBrainRoot) {
+        brainBootPromise
+            .then(boot => {
+                if (boot?.up === true && !fleetReadyAbort.signal.aborted) {
+                    fleetEventStream?.start()
+                }
+            })
+            .catch(() => {})
+    }
+
     // The operator's waiting merges and questions reach them through the OS while the cockpit is hidden.
     if (!smokeMode && !diagnosticMode && hasConfiguredBrainRoot && Notification.isSupported()) {
         ensureLauncherRuntime()
@@ -2407,7 +2605,7 @@ app.whenReady().then(async () => {
                     'attachPlane', 'brainHealth', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
                     'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe',
-                    'shellVersion', 'verifyPlane'
+                    'shellVersion', 'subscribeFleetEvents', 'verifyPlane'
                 ],
                 probes            = [primary, popup, primaryAfterPopup, forgedSender],
                 surfaceExact      = probes.every(probe =>
@@ -2456,7 +2654,11 @@ app.whenReady().then(async () => {
             stopReports   = Object.values(stop ?? {}),
             groupsEmpty   = stopReports.every(report => report.groupEmpty),
             portsReleased = boot.up
-                ? !(await probePort({host: 'localhost', port: boot.chromaPort})) && !(await probePort({port: boot.fleetPort}))
+                ? !(await probePort({host: 'localhost', port: boot.chromaPort}))
+                    && !(await probePort({port: boot.fleetPort}))
+                    && (boot.mcPort == null || !(await probePort({port: boot.mcPort})))
+                    && (boot.kbPort == null || !(await probePort({port: boot.kbPort})))
+                    && (boot.localPlanePort == null || !(await probePort({port: boot.localPlanePort})))
                 : null;
 
         if (fleetFromWindow) {

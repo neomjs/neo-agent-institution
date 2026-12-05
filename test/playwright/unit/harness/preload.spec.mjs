@@ -15,12 +15,13 @@ const mainPath    = new URL('../../../../harness/main.mjs', import.meta.url);
  * @param {Boolean} [options.precedeWithUnrelatedTimer=false]
  * @returns {Promise<Object>}
  */
-async function loadPreload({clock={now: 0}, dom={}, precedeWithUnrelatedTimer=false} = {}) {
+async function loadPreload({clock={now: 0}, dom={}, invokeImpl=null, precedeWithUnrelatedTimer=false} = {}) {
     const
         intervals     = precedeWithUnrelatedTimer
             ? [{cleared: false, fn: function unrelatedTimer() {}}]
             : [],
         invokes       = [],
+        ipcListeners  = new Map(),
         exposed       = {},
         sends         = [],
         source        = await readFile(preloadPath, 'utf8'),
@@ -49,7 +50,15 @@ async function loadPreload({clock={now: 0}, dom={}, precedeWithUnrelatedTimer=fa
                 ipcRenderer: {
                     invoke(...args) {
                         invokes.push(args);
-                        return Promise.resolve({ok: true, result: []})
+                        return invokeImpl ? invokeImpl(...args) : Promise.resolve({ok: true, result: []})
+                    },
+                    on(channel, fn) {
+                        const set = ipcListeners.get(channel) ?? new Set();
+                        set.add(fn);
+                        ipcListeners.set(channel, set)
+                    },
+                    removeListener(channel, fn) {
+                        ipcListeners.get(channel)?.delete(fn)
                     },
                     send(...args) {
                         sends.push(args)
@@ -68,7 +77,11 @@ async function loadPreload({clock={now: 0}, dom={}, precedeWithUnrelatedTimer=fa
         }
     });
 
-    return {exposed, intervals, invokes, sends}
+    const emitIpc = (channel, payload) => {
+        [...(ipcListeners.get(channel) ?? [])].forEach(fn => fn({}, payload))
+    };
+
+    return {emitIpc, exposed, intervals, invokes, ipcListeners, sends}
 }
 
 /**
@@ -135,7 +148,7 @@ test.describe('Electron harness preload capability', () => {
         const
             {exposed, invokes} = await loadPreload(),
             request            = {method: 'listAgents', params: {}},
-            expectedShellKeys  = ['attachPlane', 'brainHealth', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe', 'shellVersion', 'verifyPlane'],
+            expectedShellKeys  = ['attachPlane', 'brainHealth', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
             mainSource         = await readFile(mainPath, 'utf8'),
             smokeKeys          = mainSource.match(/expectedShellKeys\s*=\s*\[([^\]]+)\]/);
 
@@ -198,6 +211,50 @@ test.describe('Electron harness preload capability', () => {
             ['shell-setup-effect', {effectId: 'write-env'}],
             ['shell-setup-credential', {stepId: 'plane-credential'}]
         ])
+    })
+
+    test('subscribeFleetEvents registers once, relays initial state and push frames, and unsubscribes on final release', async () => {
+        const
+            received                                = [],
+            second                                  = [],
+            initialState                            = {kind: 'state', alive: true, connected: true, armedForViewer: true},
+            {emitIpc, exposed, invokes, ipcListeners} = await loadPreload({
+                invokeImpl: async channel => channel === 'shell-fleet-events-subscribe'
+                    ? {ok: true, state: initialState}
+                    : {ok: true}
+            });
+
+        expect(() => exposed.value.subscribeFleetEvents(null)).toThrow(/requires a listener function/);
+
+        const unsub1 = exposed.value.subscribeFleetEvents(frame => received.push(frame));
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(invokes).toEqual([['shell-fleet-events-subscribe']]);
+        expect(received).toEqual([initialState]);
+        expect(ipcListeners.get('shell-fleet-event')?.size).toBe(1);
+
+        const unsub2 = exposed.value.subscribeFleetEvents(frame => second.push(frame));
+
+        await Promise.resolve();
+        expect(invokes, 'second listener shares the single IPC subscription').toHaveLength(1);
+        expect(second).toEqual([initialState]);
+
+        emitIpc('shell-fleet-event', {kind: 'topic', topic: 'open-work', revision: 3});
+        expect(received.at(-1)).toEqual({kind: 'topic', topic: 'open-work', revision: 3});
+        expect(second.at(-1)).toEqual({kind: 'topic', topic: 'open-work', revision: 3});
+
+        unsub1();
+        expect(invokes, 'IPC stays active until final listener detaches').toHaveLength(1);
+
+        unsub2();
+        unsub2(); // idempotent
+        expect(invokes).toEqual([
+            ['shell-fleet-events-subscribe'],
+            ['shell-fleet-events-unsubscribe']
+        ]);
+        expect(ipcListeners.get('shell-fleet-event')?.size).toBe(0)
     })
 
     test('keeps credential capture out of the cockpit: one fleet channel, and the credential window is the only input surface', async () => {

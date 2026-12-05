@@ -233,6 +233,8 @@ class AgentDetail extends Container {
          * @reactive
          */
         rosterObservedAt_: null,
+        /** @member {String|null} rosterState_=null Same-profile roster freshness (`'cold'|'live'|'stale'`). @reactive */
+        rosterState_: null,
         /**
          * Injected wall-clock (ms) for freshness classification; `null` → the live `Date.now()`.
          * Tests pin it so the freshness contract renders deterministically.
@@ -536,6 +538,11 @@ class AgentDetail extends Container {
         this.isConstructed && this.record && this.applyPaneFreshness()
     }
 
+    /** @summary Relays same-profile roster freshness (`'stale'|'live'`) to SeatRuntimeContainer. @protected */
+    afterSetRosterState(value, oldValue) {
+        this.isConstructed && (this.getReference('seat-runtime').rosterState = value)
+    }
+
     /**
      * Triggered after the injected clock changed — freshness is time-relative, so a new `now`
      * re-classifies every pane.
@@ -655,7 +662,7 @@ class AgentDetail extends Container {
         // the configuration tab joins on the Fleet Registry key; a roster resident with no stored
         // definition renders the card's honest no-definition line, never a fabricated config
         me.applyConfigRecord();
-        me.getReference('seat-runtime').updateRecord(record, me.now);
+        me.getReference('seat-runtime').updateRecord(record, me.now, me.rosterState);
         me.controller.syncSeatRename(record);
 
         if (!record) {

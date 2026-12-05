@@ -55,10 +55,19 @@ class ShellPlane extends Base {
                 'setupEvaluate',
                 'setupPresets',
                 'setupProbe',
+                'subscribeFleetEvents',
+                'unsubscribeFleetEvents',
                 'verifyPlane'
             ]
         }
     }
+
+    /**
+     * Active `neoShell.subscribeFleetEvents` unsubscribe closures keyed by App-Worker subscription id.
+     * @member {Map<String, Function>} fleetEventSubscriptions=new Map()
+     * @protected
+     */
+    fleetEventSubscriptions = new Map()
 
     /**
      * @summary Asks the shell to attach a plane. Only the plane base crosses; main prompts for the PAT.
@@ -223,6 +232,73 @@ class ShellPlane extends Base {
      */
     setupProbe() {
         return forwardSetup('setupProbe', {})
+    }
+
+    /**
+     * @summary Opens a read-only Fleet push subscription on `window.neoShell.subscribeFleetEvents`
+     * and relays sanitized frames to the App Worker via `Neo.worker.App.fireEvent`.
+     * @param {Object} data
+     * @param {String} data.subscriptionId Caller-scoped subscription key.
+     * @param {String} data.targetId Registered App-Worker Observable instance id.
+     * @returns {{available: Boolean}}
+     */
+    subscribeFleetEvents({subscriptionId, targetId} = {}) {
+        if (typeof globalThis.neoShell?.subscribeFleetEvents !== 'function' ||
+            typeof subscriptionId !== 'string' || !subscriptionId ||
+            typeof targetId !== 'string' || !targetId) {
+            return {available: false}
+        }
+
+        this.unsubscribeFleetEvents({subscriptionId});
+
+        const unsubscribe = globalThis.neoShell.subscribeFleetEvents(frame => {
+            Neo.worker?.App?.fireEvent?.({
+                frame,
+                id  : targetId,
+                name: 'shellFleetEvent',
+                subscriptionId
+            })
+        });
+
+        if (typeof unsubscribe === 'function') {
+            this.fleetEventSubscriptions.set(subscriptionId, unsubscribe)
+        }
+
+        return {available: true}
+    }
+
+    /**
+     * @summary Releases one active `window.neoShell.subscribeFleetEvents` subscription by id.
+     * @param {Object} data
+     * @param {String} data.subscriptionId
+     * @returns {{unsubscribed: Boolean}}
+     */
+    unsubscribeFleetEvents({subscriptionId} = {}) {
+        const unsubscribe = this.fleetEventSubscriptions.get(subscriptionId);
+
+        if (!unsubscribe) {
+            return {unsubscribed: false}
+        }
+
+        this.fleetEventSubscriptions.delete(subscriptionId);
+
+        try {
+            unsubscribe()
+        } catch {/* detaching from a torn-down preload is best-effort */}
+
+        return {unsubscribed: true}
+    }
+
+    /**
+     * @summary Releases all active Fleet push subscriptions when the addon tears down.
+     * @param {...*} args
+     */
+    destroy(...args) {
+        for (const subscriptionId of [...this.fleetEventSubscriptions.keys()]) {
+            this.unsubscribeFleetEvents({subscriptionId})
+        }
+
+        super.destroy(...args)
     }
 
     /**

@@ -559,8 +559,13 @@
     color: var(--fm-state-wedged);
 }
 
-.fm-agent-card .fm-card-control-status.is-credential-expiring {
+.fm-agent-card .fm-card-control-status.is-credential-expiring,
+.fm-agent-card .fm-card-control-status.is-harness-drift {
     color: var(--fm-state-idle);
+}
+
+.fm-agent-card .fm-card-control-status.is-harness-drift.is-stale {
+    color: var(--fm-ink-dim);
 }
 
 .fm-agent-card {

@@ -103,23 +103,29 @@ class RowsGrid extends GridContainer {
         const me = this;
 
         if (oldValue !== undefined) {
-            const {body} = me;
+            const {body, view} = me;
 
             me.silentVdomUpdate = true;
             me.updateDepth      = -1;
 
+            if (view) {
+                view.silentVdomUpdate = true
+            }
+
             if (body) {
-                body.silentVdomUpdate   = true;
-                body.skipCreateViewData = true
+                body.silentVdomUpdate = true
             }
 
             me.toggleCls('is-rail', value);
             me.rowHeight = value ? me.railRowHeight : me.cardRowHeight;
 
+            if (view) {
+                view.availableHeight > 0 && view.updateAvailableRows();
+                body?.items.length > 0 && view.createViewData(true, true);
+                view.silentVdomUpdate = false
+            }
+
             if (body) {
-                body.availableHeight > 0 && body.updateAvailableRows();
-                body.skipCreateViewData = false;
-                body.items.length > 0 && body.createViewData(true, true);
                 body.silentVdomUpdate = false
             }
 

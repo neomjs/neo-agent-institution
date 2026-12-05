@@ -329,17 +329,18 @@ test.describe('MemoriesPane — reading a memory whole (#506)', () => {
 
     test('under show all the rail follows the read record silently: the selection moves, the document stays', () => {
         const {pane, reader, summaryGrid} = readyPane(),
-              document                    = () => nodesWith(reader.vdom, 'fm-memories-read-title').map(node => node.text);
+              document                    = () => nodesWith(reader.vdom, 'fm-memories-read-title').map(node => node.text),
+              rowId                       = id => summaryGrid.view.getRecordId(pane.summaryStore.get(id));
 
         pane.controller.onShowAllClick();
         pane.controller.followRecord('s2');
 
-        expect(summaryGrid.view.selectionModel.selectedRows).toEqual(['s2']);
+        expect(summaryGrid.view.selectionModel.selectedRows).toEqual([rowId('s2')]);
         expect(pane.controller.readSummaryId).toBe('s2');
         expect(document()).toEqual(['Title s1', 'Title s2', 'Title s3']);
 
         pane.controller.followRecord('s3');
-        expect(summaryGrid.view.selectionModel.selectedRows).toEqual(['s3'])
+        expect(summaryGrid.view.selectionModel.selectedRows).toEqual([rowId('s3')])
     });
 
     test('show all reads the register\'s own Store: a record changed or added there reads in the document', () => {

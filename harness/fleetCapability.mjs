@@ -13,7 +13,7 @@ function isRecord(value) {
  * @param {WeakSet<Object>} [visited=new WeakSet()] Cycle guard for injected/custom transports.
  * @returns {Boolean}
  */
-function containsSensitiveValue(value, sensitiveValues, visited=new WeakSet()) {
+export function containsSensitiveValue(value, sensitiveValues, visited=new WeakSet()) {
     if (typeof value === 'string') {
         return sensitiveValues.some(sensitive => value.includes(sensitive))
     }

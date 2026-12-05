@@ -181,6 +181,71 @@ test.describe('harness operator notifications', () => {
 
         expect(shown).toEqual([]);
         expect(notifier.state.merges.size).toBe(2)
+    });
+
+    test('push topics trigger debounced scans without blind interval polling while connected, and disconnect restores fallback polling', async () => {
+        let
+            reads     = 0,
+            openWork  = {state: 'ok', result: {state: 'ok', awaitingMerge: []}},
+            questions = {state: 'ok', result: {state: 'ok', rows: []}};
+
+        const
+            shown    = [],
+            notifier = createOperatorNotifier({
+                debounceMs: 25,
+                intervalMs: 80,
+                isFocused : () => false,
+                read      : async method => {
+                    if (method === 'fleetRoster') {
+                        reads++;
+                        return {state: 'ok', result: {rows: [], operatorPresence: {mode: 'present'}}}
+                    }
+
+                    return method === 'fleetOpenWork' ? openWork : questions
+                },
+                show: notice => shown.push(notice)
+            });
+
+        notifier.setPushConnected(true);
+        notifier.start();
+
+        // initial baseline tick ran once
+        await expect.poll(() => reads).toBe(1);
+
+        // while push is live, blind interval ticks stay suspended past multiple intervalMs windows
+        await new Promise(resolve => setTimeout(resolve, 180));
+        expect(reads, 'no blind interval ticks while push stream is connected').toBe(1);
+
+        // irrelevant topics do not schedule scans
+        expect(notifier.notifyTopic('health')).toBe(false);
+        expect(notifier.notifyTopic('activity')).toBe(false);
+
+        // burst of relevant topics coalesces into one debounced scan and raises the new merge notice
+        openWork = {state: 'ok', result: {state: 'ok', awaitingMerge: [merge(42, 'abc123', 'Ship push events')]}};
+        expect(notifier.notifyTopic('open-work')).toBe(true);
+        expect(notifier.notifyTopic('questions')).toBe(true);
+        expect(notifier.notifyTopic('roster')).toBe(true);
+
+        await expect.poll(() => shown.length, {timeout: 2000}).toBe(1);
+        expect(reads, 'burst coalesced into a single scan').toBe(2);
+        expect(shown[0]).toMatchObject({kind: 'merge', title: 'Ready to merge'});
+
+        // disconnecting push automatically restores fallback polling
+        notifier.setPushConnected(false);
+        await expect.poll(() => reads, {timeout: 2000}).toBeGreaterThanOrEqual(3);
+
+        // reconnecting push suspends fallback polling again and triggers one catch-up scan
+        const beforeReconnect = reads;
+
+        notifier.setPushConnected(true);
+        await expect.poll(() => reads, {timeout: 2000}).toBe(beforeReconnect + 1);
+
+        const settledAfterReconnect = reads;
+
+        await new Promise(resolve => setTimeout(resolve, 160));
+        expect(reads, 'reconnected push suspends blind interval polling again').toBe(settledAfterReconnect);
+
+        notifier.stop()
     })
 });
 

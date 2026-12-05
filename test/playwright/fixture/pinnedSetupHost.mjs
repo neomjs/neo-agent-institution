@@ -1,4 +1,5 @@
-import {mkdtempSync, readFileSync} from 'node:fs';
+import crypto                                    from 'node:crypto';
+import {mkdtempSync, readFileSync, realpathSync} from 'node:fs';
 import {tmpdir}                   from 'node:os';
 import path                       from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -33,6 +34,12 @@ export const TRUSTED = Object.freeze({sender: 'trusted'});
  * @type {String}
  */
 export const FORGE_CLI = 'ai/scripts/fleet/forgeConnections.mjs';
+/**
+ * The plane's family-publication journal CLI, as the Brain runs it inside the Fleet service
+ * (`hostEffects.PUBLICATION_JOURNAL_CLI`).
+ * @type {String}
+ */
+export const PUBLICATION_JOURNAL_CLI = 'ai/scripts/fleet/familyPublicationJournal.mjs';
 /** @type {Readonly<{authProvider: String, endpoint: String}>} */
 export const FORGE_DECLARED = Object.freeze({authProvider: 'github', endpoint: 'https://api.github.com'});
 
@@ -66,16 +73,28 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
  */
 export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null} = {}) {
     const
-        real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
-        {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
-        world                   = {commands: [], dropWrite: false, forgeCalls: [], recallLands: false, refuseWrite: false, rows: []},
-        layout                  = real.cli.hostLayout({stateRoot, homeDir}),
-        wakeService             = {loaded: false, plistPath: null, running: false},
-        envRecordsDir           = () => {
+        real                                                                       = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
+        {parseLaunchAgentPlist}                                                    = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
+        {expectedLineageHead}                                                      = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/familyPublicationProvisioning.mjs')).href),
+        {initializeFamilyPublicationJournal, verifyFamilyPublicationJournalCustody} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/familyPublicationJournalCustody.mjs')).href),
+        world                                                                      = {commands: [], dropWrite: false, failCompose: false, forgeCalls: [], journalCalls: [], journalRefusalCode: null, lineageCalls: [], publicationLineage: null, recallLands: false, refuseWrite: false, rows: []},
+        layout                                                                     = real.cli.hostLayout({stateRoot, homeDir}),
+        journalDir                                                                 = path.join(realpathSync(stateRoot), 'family-publication'),
+        wakeService                                                                = {loaded: false, plistPath: null, running: false},
+        envRecordsDir                                                              = () => {
             try {
                 const match = readFileSync(layout.envFile, 'utf8').match(/^NEO_WAKE_RECEIVER_RECORDS_HOST_DIR=(.+)$/m);
 
                 return match ? path.resolve(match[1].trim()) : null
+            } catch {
+                return null
+            }
+        },
+        envPublicationBoot                                                         = () => {
+            try {
+                const match = readFileSync(layout.envFile, 'utf8').match(/^NEO_IDENTITY_PUBLICATION_BOOT=(.+)$/m);
+
+                return match ? JSON.parse(match[1].trim()) : null
             } catch {
                 return null
             }
@@ -125,16 +144,98 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                 default:
                     return {ok: false, refused: 'unscripted', reason: `the pinned host scripts no '${command}'`}
             }
+        },
+        journalAnswer = args => {
+            const
+                index   = args.indexOf(PUBLICATION_JOURNAL_CLI),
+                command = args[index + 1],
+                flag    = name => {
+                    const i = args.indexOf(name, index + 2);
+
+                    return i !== -1 ? args[i + 1] : null
+                },
+                target  = {dataRoot: flag('--data-root'), planeId: flag('--plane-id')},
+                issuer  = flag('--issuer');
+
+            world.journalCalls.push(command);
+
+            if (world.journalRefusalCode) {
+                return {code: world.journalRefusalCode, ok: false}
+            }
+
+            try {
+                const res = command === 'init'
+                    ? initializeFamilyPublicationJournal({directory: journalDir, issuer, target})
+                    : verifyFamilyPublicationJournalCustody({directory: journalDir, issuer, target});
+
+                return {directory: journalDir, file: res.file, ok: true, state: res.state}
+            } catch (error) {
+                return {code: error?.code ?? (command === 'init' ? 'journal-initialization-failed' : 'journal-custody-unproved'), ok: false}
+            }
         };
 
-    let composeRecordsDir = null;
+    let composeRecordsDir      = null,
+        composePublicationBoot = running ? envPublicationBoot() : null,
+        composeUpSucceeded     = false;
 
     const
-        isUp    = () => running ?? world.commands.some(command => command.startsWith('docker compose ') && command.includes(' up ')),
-        run     = async (command, args = []) => {
+        isUp          = () => running ?? composeUpSucceeded,
+        lineageAnswer = () => {
+            if (typeof world.publicationLineage === 'function') {
+                return world.publicationLineage({boot: composePublicationBoot, target: served ?? layout.target})
+            }
+
+            if (world.publicationLineage !== null) {
+                return world.publicationLineage
+            }
+
+            const answering = served ?? (isUp() ? {id: layout.target.planeId, dataRoot: layout.target.dataRoot} : null);
+
+            if (!answering) {
+                throw new Error(`connect ECONNREFUSED ${new URL(layout.target.endpoint).host}`)
+            }
+
+            const answeringTarget = {dataRoot: answering.dataRoot, planeId: answering.id};
+
+            if (!composePublicationBoot ||
+                composePublicationBoot.target?.planeId !== answeringTarget.planeId ||
+                composePublicationBoot.target?.dataRoot !== answeringTarget.dataRoot) {
+                return {code: 'publication-not-provisioned', state: 'unavailable', target: answeringTarget}
+            }
+
+            const
+                trust       = composePublicationBoot.trust,
+                publicKey   = Array.isArray(trust) && trust.length === 1 ? trust[0]?.publicKey : null,
+                fingerprint = typeof publicKey === 'string'
+                    ? `sha256:${crypto.createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest('hex')}`
+                    : null,
+                state       = fingerprint ? 'bound' : 'reserved',
+                head        = expectedLineageHead({
+                    attemptId  : composePublicationBoot.reservation.attemptId,
+                    fingerprint,
+                    issuer     : composePublicationBoot.issuer,
+                    kid        : composePublicationBoot.reservation.kid,
+                    originRunId: composePublicationBoot.reservation.originRunId,
+                    target     : answeringTarget
+                });
+
+            return {
+                fingerprint,
+                head,
+                issuer     : composePublicationBoot.issuer,
+                reservation: {...composePublicationBoot.reservation},
+                state,
+                target     : answeringTarget
+            }
+        },
+        run           = async (command, args = []) => {
             // the registry's CLI is the plane answering, not a command asked of the host: the tests count those
             if (args.includes(FORGE_CLI)) {
                 return {stdout: JSON.stringify(forgeAnswer(args)), stderr: ''}
+            }
+
+            if (args.includes(PUBLICATION_JOURNAL_CLI)) {
+                return {stdout: JSON.stringify(journalAnswer(args)), stderr: ''}
             }
 
             if (command === 'docker' && args[0] === 'ps' && args.includes('label=com.docker.compose.service=mc-server')) {
@@ -187,7 +288,17 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
             }
 
             if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
-                composeRecordsDir = envRecordsDir()
+                world.commands.push([command, ...args].join(' '));
+
+                if (world.failCompose) {
+                    throw new Error('docker compose up exited 1: simulated compose failure')
+                }
+
+                composeUpSucceeded     = true;
+                composeRecordsDir      = envRecordsDir();
+                composePublicationBoot = envPublicationBoot();
+
+                return {stdout: '', stderr: ''}
             }
 
             world.commands.push([command, ...args].join(' '));
@@ -207,8 +318,21 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                 wakeReadinessAttempts: 2,
                 wakeReadinessDelayMs : 0
             })},
-            orchestration: {...real.orchestration, performEffects: options => real.orchestration.performEffects({...options, createPlaneClient: () => plane})},
-            probe        : {...real.probe, probePlacement: probe},
+            orchestration     : {...real.orchestration, performEffects: options => real.orchestration.performEffects({...options, createPlaneClient: () => plane})},
+            planeWitnessClient: {
+                ...real.planeWitnessClient,
+                createPlaneWitnessClient: ({endpoint, credential = ''}) => {
+                    const entry = {closed: false, endpoint, hasCredential: Boolean(credential)};
+
+                    world.lineageCalls.push(entry);
+
+                    return {
+                        close             : async () => { entry.closed = true },
+                        publicationLineage: async () => lineageAnswer()
+                    }
+                }
+            },
+            probe             : {...real.probe, probePlacement: probe},
             cli          : {...real.cli, productionObservers: ({layout, host}) => real.cli.productionObservers({
                 layout,
                 host,

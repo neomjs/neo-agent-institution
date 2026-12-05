@@ -1,8 +1,9 @@
-import ActivityObserver from './ActivityObserver.mjs';
-import Base             from '../../../node_modules/neo.mjs/src/core/Base.mjs';
-import LivenessCadence  from './LivenessCadence.mjs';
-import SessionRotation  from './SessionRotation.mjs';
-import TargetBinding    from './TargetBinding.mjs';
+import ActivityObserver   from './ActivityObserver.mjs';
+import Base               from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import HarnessGenerations from './HarnessGenerations.mjs';
+import LivenessCadence    from './LivenessCadence.mjs';
+import SessionRotation    from './SessionRotation.mjs';
+import TargetBinding      from './TargetBinding.mjs';
 import {FLEET_COCKPIT_EVENT_TYPES, FLEET_COCKPIT_SOURCES} from '../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 const
@@ -420,11 +421,12 @@ class FleetAdmission extends Base {
      * @param {Object} answer
      * @param {Object[]} answer.rows Record-shaped rows
      * @param {Object|null} [answer.capabilities=null] The assembler's capabilities envelope
+     * @param {Object[]|null} [answer.harnessGenerations=null] Managed harness family generation statuses
      * @param {String|null} [answer.profileId=null] The profile the answer belongs to
      * @param {Object|null} [answer.startGate=null] The Fleet's start gate `{state, reason}` ({@link #startGateOf})
      * @param {Object|null} [answer.operatorPresence=null] The plane's operator presence record ({@link #operatorPresenceOf})
      */
-    static admitRoster(owner, {capabilities = null, operatorPresence = null, profileId = null, rows, startGate = null}) {
+    static admitRoster(owner, {capabilities = null, harnessGenerations = null, operatorPresence = null, profileId = null, rows, startGate = null}) {
         const
             gate          = FleetAdmission.startGateOf(owner, startGate),
             wasWired      =Boolean(owner.rosterWired) && (owner.rosterProfileId === profileId || owner.rosterProfileId === null),
@@ -482,6 +484,7 @@ class FleetAdmission extends Base {
             fleetStartGate    : gate,
             gridAdapterState  : 'live',
             gridDegradedReason: null,
+            harnessGenerations: HarnessGenerations.envelopeOf(harnessGenerations),
             operatorPresence  : FleetAdmission.operatorPresenceOf(operatorPresence),
             // the presence-capability envelope rides every admitted snapshot; an absent or
             // malformed one plumbs every leaf null — the chip claims nothing
