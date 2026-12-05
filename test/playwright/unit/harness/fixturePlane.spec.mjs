@@ -3,6 +3,7 @@ import {EventEmitter}            from 'node:events';
 import http                      from 'node:http';
 import net                       from 'node:net';
 import path                      from 'node:path';
+import {fileURLToPath}           from 'node:url';
 import {allocatePort, probePort} from '../../../../harness/brain.mjs';
 import {
     createPlaneProcess,
@@ -81,12 +82,36 @@ test.describe('harness fixture plane', () => {
         try {
             const
                 routed = await fetch(`http://127.0.0.1:${ingress.port}/mc/mcp?x=1`, {headers: {authorization: 'Bearer t'}, method: 'POST', body: '{}'}),
-                outside = await fetch(`http://127.0.0.1:${ingress.port}/fleet/events`);
+                outside = await fetch(`http://127.0.0.1:${ingress.port}/fleet/events`),
+                kbRoute = await fetch(`http://127.0.0.1:${ingress.port}/kb/mcp`);
 
             expect(routed.status).toBe(200);
             expect(await routed.json()).toEqual({ok: true});
             expect(outside.status).toBe(404);
+            expect(kbRoute.status).toBe(404);
             expect(seen).toEqual([{authorization: 'Bearer t', method: 'POST', url: '/mcp?x=1'}])
+        } finally {
+            await ingress.close();
+            await new Promise(resolve => target.close(resolve))
+        }
+    });
+
+    test('the ingress delegates cleanly to loopbackPlaneIngress with an explicit runtimeRoot', async () => {
+        const
+            runtimeRoot = process.env.NEO_AGENTOS_RUNTIME_ROOT || fileURLToPath(new URL('../../../../node_modules/neo-agent-brain', import.meta.url)),
+            target      = http.createServer((request, response) => {
+                response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({url: request.url}))
+            });
+
+        await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
+
+        const ingress = await startFixtureIngress({runtimeRoot, targetPort: target.address().port});
+
+        try {
+            const response = await fetch(`http://127.0.0.1:${ingress.port}/mc/health`);
+
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({url: '/health'})
         } finally {
             await ingress.close();
             await new Promise(resolve => target.close(resolve))

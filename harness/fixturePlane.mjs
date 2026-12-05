@@ -1,6 +1,5 @@
 import crypto                                                             from 'node:crypto';
 import fs                                                                 from 'node:fs';
-import http                                                               from 'node:http';
 import path                                                               from 'node:path';
 import {pathToFileURL}                                                    from 'node:url';
 import {allocatePort, awaitPortListening, runBrainScript, stopBrainChild} from './brain.mjs';
@@ -152,45 +151,26 @@ export function seedFixtureIdentity({repoRoot, env, identities = [FIXTURE_IDENTI
 
 /**
  * @summary The fixture's ingress: `<planeBase>/mc/<path>` reaches the Memory Core's `/<path>`, the
- * mapping a real plane's ingress owns. Both directions stream, so Streamable HTTP's event streams pass
- * untouched. Anything outside `/mc/` answers 404.
+ * mapping a real plane's ingress owns. Delegates to Brain's `loopbackPlaneIngress` so both
+ * directions stream untouched and anything outside `/mc/` answers 404.
  * @param {Object} options
+ * @param {String|null} [options.runtimeRoot=process.env.NEO_AGENTOS_RUNTIME_ROOT || null] Brain runtime root.
  * @param {Number} options.targetPort The Memory Core's loopback port.
  * @returns {Promise<{close: Function, port: Number}>}
  */
-export function startFixtureIngress({targetPort}) {
-    const server = http.createServer((request, response) => {
-        if (!request.url.startsWith('/mc/')) {
-            response.writeHead(404).end();
-            return
-        }
-
-        const upstream = http.request({
-            headers: {...request.headers, host: `127.0.0.1:${targetPort}`},
-            host   : '127.0.0.1',
-            method : request.method,
-            path   : request.url.slice('/mc'.length),
-            port   : targetPort
-        }, reply => {
-            response.writeHead(reply.statusCode, reply.headers);
-            reply.pipe(response)
-        });
-
-        upstream.on('error', () => response.headersSent ? response.destroy() : response.writeHead(502).end());
-        request.pipe(upstream)
+export async function startFixtureIngress({targetPort, runtimeRoot = process.env.NEO_AGENTOS_RUNTIME_ROOT || null}) {
+    const resolvedRoot = typeof runtimeRoot === 'string' && runtimeRoot.trim() ? runtimeRoot.trim() : null;
+    const {startLoopbackPlaneIngress} = resolvedRoot
+        ? await import(pathToFileURL(path.join(path.resolve(resolvedRoot), 'ai/services/fleet/loopbackPlaneIngress.mjs')).href)
+        : await import('neo-agent-brain/loopback-plane-ingress');
+    const ingress = await startLoopbackPlaneIngress({
+        host  : '127.0.0.1',
+        kbPort: null,
+        mcPort: targetPort,
+        port  : 0
     });
 
-    return new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => resolve({
-            // an open event stream would hold `close` until its client leaves
-            close: () => new Promise(done => {
-                server.close(() => done());
-                server.closeAllConnections()
-            }),
-            port : server.address().port
-        }))
-    })
+    return {close: ingress.close, port: ingress.port}
 }
 
 /**
@@ -310,7 +290,7 @@ export async function startFixturePlane({repoRoot, isolationRoot, recordDir, saf
     await planeProcess.start();
 
     const
-        ingress   = await startFixtureIngress({targetPort: mcpPort}),
+        ingress   = await startFixtureIngress({runtimeRoot: repoRoot, targetPort: mcpPort}),
         planeBase = `http://127.0.0.1:${ingress.port}`;
 
     try {
