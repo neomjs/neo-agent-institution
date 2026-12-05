@@ -5,7 +5,7 @@ import path                     from 'node:path';
 
 /**
  * @module harness/codexHookLauncher
- * @summary Materializes the permanently stable, version-free host Codex hook launcher (ADR 0034 §2.5).
+ * @summary Materializes the permanently stable, version-free host Codex hook launcher.
  * Lives at `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir / `0500` regular non-symlink file)
  * outside `/Applications/Neo Harness.app` and every workspace so Codex `hooks.json` never embeds
  * generation IDs, artifact digests, or inline policy bodies.
