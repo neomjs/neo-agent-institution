@@ -542,7 +542,9 @@ The bundle-use guard correctly refused replacement while seat processes used its
      verifies its own custody and resolves the seat's pinned sealed runtime generation under
      `<userData>/brain/runtime/<generation-id>/` from the seat's owner-only lease and launch-admission
      journal pin, verifies the sealed `generation.json`, `organism-build-info.json`, executable,
-     and `ai/daemons/wake/codexWakeHook.mjs` against the generation manifest, then `exec`s that
+     `ai/daemons/wake/codexWakeHook.mjs`, and the full sealed generation payload inventory
+     (`entries` and `payloadDigest`, including every imported wake module and native dependency)
+     against the generation manifest, then `exec`s that
      pinned generation's `Neo Harness` (`ELECTRON_RUN_AS_NODE=1`) + `codexWakeHook.mjs` with
      stdin/stdout and process ancestry preserved. A running seat stays on its Start-pinned
      generation across Fleet Manager updates until its next explicit Start, without locking

@@ -598,6 +598,39 @@ test.describe('harness/codexHookLauncher — version-free host launcher (ADR 003
         await fs.writeFile(wakeHookPath, originalHook);
         await fs.chmod(wakeHookPath, 0o444);
 
+        // 4b. Tampered transitive imported wake module refuses BEFORE dispatch even when codexWakeHook.mjs is intact and re-sealed.
+        const transitiveModulePath = path.join(gen1.runtimeRoot, 'ai/daemons/wake/fleetPrimarySessionWake.mjs');
+        const originalTransitive   = await fs.readFile(transitiveModulePath);
+        const markerFile           = path.join(root, 'tampered-transitive-ran.marker');
+        await fs.chmod(transitiveModulePath, 0o644);
+        await fs.writeFile(transitiveModulePath,
+            `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(markerFile)}, "ran"); export const consumer = true;\n`);
+        await fs.chmod(transitiveModulePath, 0o444);
+        const tamperedTransitive = await runLauncher(launcherPath, wakeArgs, {stdin: '{}', env: {CODEX_HOME: codexHome}});
+        expect(tamperedTransitive.code).toBe(2);
+        expect(tamperedTransitive.stdout).toBe('');
+        expect(tamperedTransitive.stderr).toContain('runtime-integrity-failed');
+        await expect(fs.stat(markerFile)).rejects.toMatchObject({code: 'ENOENT'});
+        await fs.chmod(transitiveModulePath, 0o644);
+        await fs.writeFile(transitiveModulePath, originalTransitive);
+        await fs.chmod(transitiveModulePath, 0o444);
+        expect((await runLauncher(launcherPath, wakeArgs, {stdin: '{}', env: {CODEX_HOME: codexHome}})).code).toBe(0);
+
+        // 4c. Extra unsealed file injected into the sealed wake directory refuses BEFORE dispatch.
+        const wakeDir   = path.join(gen1.runtimeRoot, 'ai/daemons/wake');
+        const extraFile = path.join(wakeDir, 'injected.mjs');
+        await fs.chmod(wakeDir, 0o755);
+        await fs.writeFile(extraFile, 'export const injected = true;\n', {mode: 0o444});
+        await fs.chmod(wakeDir, 0o555);
+        const injectedResult = await runLauncher(launcherPath, wakeArgs, {stdin: '{}', env: {CODEX_HOME: codexHome}});
+        expect(injectedResult.code).toBe(2);
+        expect(injectedResult.stdout).toBe('');
+        expect(injectedResult.stderr).toContain('runtime-integrity-failed');
+        await fs.chmod(wakeDir, 0o755);
+        await fs.unlink(extraFile);
+        await fs.chmod(wakeDir, 0o555);
+        expect((await runLauncher(launcherPath, wakeArgs, {stdin: '{}', env: {CODEX_HOME: codexHome}})).code).toBe(0);
+
         // 5. Tampered fresh-helpers.py refuses helper-guard with exit 2 and empty stdout.
         const helperScriptPath = path.join(gen1.runtimeRoot, 'ai/scripts/lifecycle/hooks/codex/fresh-helpers.py');
         const originalHelper   = await fs.readFile(helperScriptPath);
