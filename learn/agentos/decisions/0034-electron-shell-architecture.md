@@ -21,6 +21,7 @@
 | **Platform amendment** | 2026-10-16 (#19818, operator decision in session; no Discussion — the v1 scope is a product boundary, the seam rule design-seat substrate, this amendment's cross-family review the challenge path): §2.7 narrows §2.5.1's artifact set for v1 to macOS on Apple Silicon, fixes the post-v1 order (Linux arm64 in a container → x64 macOS → Windows; each demand-gated, its own leaf with a native smoke and receipt) and names the OS seam — the shell carries no platform branches; seat launch/wake OS specifics live in the Brain's launch/wake layer, keyed by harness kind × platform. |
 | **Refusal-scope amendment** | 2026-10-19 (#19857, the operator's 2026-10-18 directive on [Institution #732](https://github.com/neomjs/neo-agent-institution/issues/732); no Discussion — it narrows D19723's refusal to the seat it concerns, this amendment's cross-family review the challenge path): §2.5 item 4 refuses the continuity handoff only when the issuer itself cannot proceed; an unproved fact about one surviving seat revokes that seat's or server's admission instead. Implemented by [Brain #1143](https://github.com/neomjs/neo-agent-brain/issues/1143). |
 | **Codex hook-launcher amendment** | 2026-12-05 ([Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126), operator product invariant in session; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 replaces content-addressed `wake-artifacts-v1/<sha256>` command paths in Codex `hooks.json` with a permanently stable, version-free host launcher at `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir / `0500` non-symlink file) supporting `wake` (`UserPromptSubmit`) and `helper-guard` (`PreToolUse`), preserving both one-time Codex approval ("approve once, never re-approve") and bundle-use isolation across signed and unsigned updates (reconciling [Institution #1007](https://github.com/neomjs/neo-agent-institution/issues/1007)). Brain consumer migration: [Brain #2107](https://github.com/neomjs/neo-agent-brain/issues/2107). |
+| **Vendor-generation amendment** | 2026-12-05 (#1142, the Decision Record impact [Brain #1531](https://github.com/neomjs/neo-agent-brain/issues/1531) declared; no Discussion — the epic's shipped subs and their cross-family reviews carry the decision, this amendment records it): §2.8 adds vendor harness generations, and §2.5's vendor exclusion now points there. |
 | **Resolves** | #14786 — the #13377 gate leaf: settle the shared shell questions ONCE, decision-record tier, before the E-leaves multiply incoherently (the ADR-0029 settle-shared-questions pattern). |
 | **Parent epic** | #13377 (*Electron shell — package + host the Agent OS*) under #13012 (Agent Harness). |
 | **Depends on** | **ADR 0020** (the embodiment vessel — extended, never superseded; §3 fixes the shell decision, the in-process target + child-process fallback, source-tree discipline, and PATs-Brain-side); **ADR 0029** (docking design — its §2.1 state-class table, window-manager boundaries, and semantic-restore rules are consumed, not reopened). |
@@ -599,8 +600,8 @@ The bundle-use guard correctly refused replacement while seat processes used its
    them. For compatible generation-bound seats meeting the clean-handoff contract, a routine package
    update requires no peer checkpoint or session reopening. The cockpit distinguishes each seat's
    running generation from the installed one; moving a live seat to the new generation remains an
-   explicit restart choice. A vendor-harness update that ends the seat process also ends that Start;
-   it is outside this surviving-seat promise.
+   explicit restart choice. The vendor harness bundles of an opted-in family follow the same
+   discipline in generations of their own (§2.8): a vendor update never ends their running Start.
 
 **Delivery and retirement of the transitional guidance:** neomjs/neo-agent-institution#674 owns generation
 materialisation, retention, installer integration and its display; neomjs/neo-agent-brain#980 owns the seat
@@ -701,6 +702,51 @@ outside the layer named there, violates this section on its face — the same sh
 `process.versions.electron` falsifier; the baseline trees at Institution `4fd5945` and Brain
 `c9d894c6` pass it. A platform target added as a flag without its native smoke and receipt violates
 item 2.
+
+### §2.8 Amendment — Vendor harness generations (2026-12-05, #1142)
+
+§2.5 kept the Fleet's own package in immutable runtime generations and left vendor harness bundles
+outside its surviving-seat promise. [Brain #1531](https://github.com/neomjs/neo-agent-brain/issues/1531)
+brings Claude Desktop, Codex and Antigravity under the same discipline; this section records what its
+subs shipped.
+
+1. **Identity and store.** One immutable copy per vendor build, in a Fleet-owned store outside
+   `/Applications` and outside plane backups (`~/.neo-ai/harnesses/<family>/<id>/`). Identity is the
+   SHA-256 of `[bundleId, shortVersion, buildVersion, cdhash]`; location and staging time are not
+   identity (Brain #1532).
+2. **Admission before selection.** A candidate passes `codesign --verify --deep --strict`, its
+   family vendor's TeamIdentifier (Anthropic `Q6L2SF6YDW`, OpenAI `2DC432GLL2`, Google `EQHXZ8M8AV`),
+   a Gatekeeper assessment, and the family's capability probe run against the copy. A refusal is
+   recorded with its named reason and selects nothing; the previous admitted generation stays selected.
+3. **One pin per managed Start.** A seat Start launches its family's selected generation. When
+   Antigravity refuses the binding, the same Start retries once on the newest proven build, and the
+   generation that runs is the one pinned; the refusal counts against the refused build only when the
+   retry binds, and a refused retry ends the Start with its error. An update never rewrites or
+   restarts a running seat; the next Start adopts it. The Fleet retires only a generation that no pin
+   or rollback target holds (Brain #1543, #1665).
+4. **The Fleet acquires.** Per-family readers fetch new builds at boot and on an interval: Codex from
+   its Sparkle appcast, checked against the bundle's EdDSA key; Antigravity from the electron-updater
+   manifest its bundle names; Claude Desktop from the zip a Homebrew cask record points at, accepted
+   only when URL shape, version, size cap and SHA-256 match. The installed `/Applications` bundle is
+   only the bootstrap candidate (Brain #1537, #1539, #1587, #1658).
+5. **No seat runs a vendor updater.** Codex per process, Antigravity per profile, Claude Desktop
+   through the enterprise policy `disableAutoUpdates` in
+   `/Library/Managed Preferences/com.anthropic.claudefordesktop.plist`, which the operator installs
+   once; without it the Fleet does not opt Claude Desktop in (Brain #1584).
+6. **The cockpit shows it.** Each family's selected, candidate and refused builds with their
+   reasons, and each seat's running generation against the selected one; a restart stays the
+   explicit adoption choice (Brain #2103, #1124).
+
+With this, §2.5's surviving-seat promise covers the vendor updates of every opted-in family: no
+vendor update ends their running Start. A family runs generations only when its
+`fleet.harnessGenerations` leaf is on and its host gate is ready. Claude Desktop without the updater
+policy is not opted in: its seats start from the installed bundle, and the vendor's updater keeps
+owning it. A hand-configured `codex-app-server` wake route stays outside the promise; Brain #1662's
+census found none.
+
+**Falsifier:** a seat process running a vendor bundle from `/Applications` while its family is opted
+in, a vendor updater installing into a seat's bundle, or a selection that changes without a recorded
+admission violates this section on its face.
 
 ## 3. Consequences
 
