@@ -127,6 +127,7 @@ class FleetCockpit extends VesselContainer {
                 bind     : {
                     adapterState      : data => data.gridAdapterState,
                     daemonFault       : data => data.daemonFault,
+                    harnessGenerations: data => data.harnessGenerations,
                     openWork          : data => data.openWork,
                     planeAdmission    : data => data.planeAdmission,
                     stageOutcome      : data => data.stageLaunch,

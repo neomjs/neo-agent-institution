@@ -37,4 +37,15 @@
         color        : var(--fm-ink-dim);
         overflow-wrap: anywhere;
     }
+
+    .fm-runtime-harness {
+        color        : var(--fm-ink-dim);
+        overflow-wrap: anywhere;
+
+        &.is-drifted {
+            border-left : 2px solid var(--fm-state-idle);
+            color       : var(--fm-ink);
+            padding-left: var(--fm-space-2);
+        }
+    }
 }

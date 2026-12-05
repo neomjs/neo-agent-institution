@@ -1,8 +1,9 @@
-import Button         from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Container      from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import SeatCredential from '../../../util/SeatCredential.mjs';
-import SeatExitReason from '../../../util/SeatExitReason.mjs';
-import SourceHealth   from '../../../util/SourceHealth.mjs';
+import Button             from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Container          from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import HarnessGenerations from '../../../util/HarnessGenerations.mjs';
+import SeatCredential     from '../../../util/SeatCredential.mjs';
+import SeatExitReason     from '../../../util/SeatExitReason.mjs';
+import SourceHealth       from '../../../util/SourceHealth.mjs';
 
 /**
  * @class AgentOS.view.fleet.detail.SeatRuntimeContainer
@@ -35,6 +36,8 @@ class SeatRuntimeContainer extends Container {
             ntype: 'component', reference: 'next-runtime', flex: 'none'
         }, {
             ntype: 'component', reference: 'installed-runtime', flex: 'none'
+        }, {
+            ntype: 'component', cls: ['fm-runtime-harness'], reference: 'harness-runtime', flex: 'none', hidden: true
         }, {
             ntype: 'container', cls: ['fm-runtime-actions'], flex: 'none', layout: {ntype: 'hbox', wrap: 'wrap'},
             items: [{
@@ -123,6 +126,13 @@ class SeatRuntimeContainer extends Container {
         installedLine.hidden = matched;
         installedLine.text = installedId ? `Installed${wired ? '' : ' (last reported)'}: ${installedId.slice(0, 12)}.${nextId ? ' Next Start differs from this package.' : ''}`
             : installed ? 'The installed package could not be verified.' : 'Installed generation not reported.';
+
+        const harness = HarnessGenerations.seatSummary(record);
+        this.getReference('harness-runtime').set({
+            cls   : ['fm-runtime-harness', ...(harness.drifted ? ['is-drifted'] : [])],
+            hidden: harness.hidden,
+            text  : harness.text
+        });
 
         const restart = this.getReference('restart-runtime');
         restart.set({hidden: !matched || record.state === 'off' || current?.pin === 'released' || currentId === nextId && current?.pin === 'held',

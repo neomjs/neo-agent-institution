@@ -122,8 +122,8 @@ export async function landFleetActivity(page, events) {
  * @param {Object[]} rows The roster store's record shape.
  * @returns {Promise<void>}
  */
-export async function landFleetRoster(page, rows) {
-    await landFleet(page, {roster: {rows}})
+export async function landFleetRoster(page, rows, harnessGenerations) {
+    await landFleet(page, {roster: {harnessGenerations, rows}})
 }
 
 /**

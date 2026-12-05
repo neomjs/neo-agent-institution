@@ -1,13 +1,14 @@
-import AwaitingMerge    from './AwaitingMergeButton.mjs';
-import Button           from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import ClassSystemUtil  from '../../../../../node_modules/neo.mjs/src/util/ClassSystem.mjs';
-import Component        from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
-import Container        from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import HealthBar        from '../health/Container.mjs';
-import PlaneAdmission   from '../../../util/PlaneAdmission.mjs';
-import RosterController from './Controller.mjs';
-import RosterList       from './List.mjs';
-import Store            from '../../../../../node_modules/neo.mjs/src/data/Store.mjs';
+import AwaitingMerge               from './AwaitingMergeButton.mjs';
+import Button                      from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import ClassSystemUtil             from '../../../../../node_modules/neo.mjs/src/util/ClassSystem.mjs';
+import Component                   from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
+import Container                   from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import HarnessGenerationsContainer from './HarnessGenerationsContainer.mjs';
+import HealthBar                   from '../health/Container.mjs';
+import PlaneAdmission              from '../../../util/PlaneAdmission.mjs';
+import RosterController            from './Controller.mjs';
+import RosterList                  from './List.mjs';
+import Store                       from '../../../../../node_modules/neo.mjs/src/data/Store.mjs';
 
 /**
  * @summary The fleet roster — the cockpit's default view (SSOT §01 fleet zone): a health-summary
@@ -100,6 +101,13 @@ class FleetGrid extends Container {
          * @reactive
          */
         presenceCapability_: null,
+        /**
+         * Managed harness family generation state from the latest admitted roster snapshot, plumbed
+         * by the cockpit and rendered by {@link AgentOS.view.fleet.roster.HarnessGenerationsContainer}.
+         * @member {Object|Object[]|null} harnessGenerations_=null
+         * @reactive
+         */
+        harnessGenerations_: null,
         /**
          * The plane's owner-principal admission from `/fleet/probe`, plumbed by the cockpit.
          * Renders `cannot own seats yet · register-forge` while `ownerResolution` is set,
@@ -213,6 +221,10 @@ class FleetGrid extends Container {
                 {cls: ['fm-roster-fold'],   handler: 'onIdleFoldClick',     hidden: true, reference: 'fold-chip', text: ''}
             ]
         }, {
+            module   : HarnessGenerationsContainer,
+            flex     : 'none',
+            reference: 'harness-generations'
+        }, {
             // THE CARD REGION: the list is the scroll owner, and the bootstrap CTA renders inside
             // the same box as the cards it stands in for — centered over it (the design ruling's
             // "real button in the card region") instead of trailing the empty list at the
@@ -283,6 +295,7 @@ class FleetGrid extends Container {
         // reactive hook cannot fire here (the HealthBar applyCounts pattern)
         me.presenceCapability && me.applyPresenceCapability(me.presenceCapability);
         me.planeAdmission     && me.applyPlaneAdmission(me.planeAdmission);
+        me.harnessGenerations && (me.getReference('harness-generations').harnessGenerations = me.harnessGenerations);
 
         me.applyAdapterState();
         controller.syncRosterDerived()
@@ -397,6 +410,16 @@ class FleetGrid extends Container {
      */
     afterSetOpenWork(value, oldValue) {
         this.isConstructed && (this.getReference('awaiting-merge').openWork = value)
+    }
+
+    /**
+     * Triggered after the harnessGenerations config changed — hands the envelope to the status panel.
+     * @param {Object|Object[]|null} value
+     * @param {Object|Object[]|null} oldValue
+     * @protected
+     */
+    afterSetHarnessGenerations(value, oldValue) {
+        this.isConstructed && (this.getReference('harness-generations').harnessGenerations = value)
     }
 
     /**

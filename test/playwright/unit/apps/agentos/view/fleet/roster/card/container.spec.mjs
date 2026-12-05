@@ -2005,6 +2005,59 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(toggle().iconCls).toBe('fa-solid fa-stop');
 
         card.destroy()
+    });
+
+    test('running seat behind its family selected harness generation displays update-ready-on-restart without auto-restarting', async () => {
+        const
+            {default: RosterRow} = await import('../../../../../../../../../apps/agentos/util/RosterRow.mjs'),
+            mapped               = RosterRow.mapRosterRow({
+                id                       : 'ada',
+                displayName              : 'Ada',
+                harnessType              : 'claude-desktop',
+                harnessGeneration        : {generationId: 'cd-6', shortVersion: '6.6395.1', buildVersion: '6395'},
+                selectedHarnessGeneration: {generationId: 'cd-18', shortVersion: '18.35363.2', buildVersion: '35363'},
+                harnessUpdateAvailable   : true,
+                lifecycle                : {source: 'fleet:runtimeStatus', state: 'running', confidence: 'observed'},
+                sources                  : observedSources
+            }),
+            card    = createCard(mapped),
+            restart = () => card.down({reference: 'control-restart'}),
+            status  = () => card.down({reference: 'control-status'});
+
+        expect(status().hidden).toBe(false);
+        expect(status().text).toBe('running 6.6395.1 · 18.35363.2 ready on restart');
+        expect(status().cls).toContain('is-harness-drift');
+        expect(status().vdom.title).toContain('Restart this seat when ready to adopt the new generation.');
+        expect(restart().vdom.title).toContain('Running 6.6395.1; family selected 18.35363.2.');
+        expect(card.cls).toContain('fm-control-live');
+
+        // A higher-priority status (unverified working checkout skills) outranks harness drift
+        applySet(card, {
+            dependencyOutcomes: [{repoSlug: 'neomjs/neo', state: 'failed', reason: 'npm exit 1'}],
+            repoSlug          : 'neomjs/neo'
+        });
+        expect(status().text).toBe('skills not verified');
+        expect(status().cls).not.toContain('is-harness-drift');
+
+        // Clearing skills failure restores drift line; matching generation clears it
+        applySet(card, {dependencyOutcomes: null});
+        expect(status().text).toBe('running 6.6395.1 · 18.35363.2 ready on restart');
+
+        applySet(card, {
+            harnessGeneration     : {generationId: 'cd-18', shortVersion: '18.35363.2'},
+            harnessUpdateAvailable: false
+        });
+        expect(status().hidden).toBe(true);
+
+        // Stopped seat never renders a running drift line
+        applySet(card, {
+            state                 : 'off',
+            harnessGeneration     : null,
+            harnessUpdateAvailable: true
+        });
+        expect(status().hidden).toBe(true);
+
+        card.destroy()
     })
 });
 
