@@ -177,7 +177,8 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         expect(calls.filter(([name]) => name === 'setupCredential')).toEqual([['setupCredential', {stepId: 'plane-credential'}], ['setupCredential', {stepId: 'provider-key'}]]);
         expect(calls.filter(([name]) => name === 'setupEffect').map(([, request]) => request.effectId), 'one consent per effect, in the recipe\'s order').toEqual(['write-secrets', 'write-env', 'compose-up', 'register-forge', 'start-wake-receiver', 'verify']);
         expect(calls.filter(([name]) => name === 'setupEvaluate').every(([, request]) => !request?.target), 'the card never names a target').toBe(true);
-        expect(run.world.commands, 'two host commands reached the runner').toHaveLength(2);
+        expect(run.world.commands, 'initial compose-up, two-phase publication provisioning, and wake-receiver bootstrap reached the runner').toHaveLength(4);
+        expect(run.world.journalCalls, 'family publication journal initialized custody').toEqual(['init']);
         expect(run.world.rows, 'one witness row').toHaveLength(1);
 
         // the completed run's density on the mounted provider: four non-optional answered questions and six consented effects

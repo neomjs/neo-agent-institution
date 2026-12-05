@@ -34,14 +34,15 @@ export const SETUP_CHANNELS = Object.freeze({
  * @type {Object}
  */
 export const SETUP_MODULE_PATHS = Object.freeze({
-    cli          : 'ai/scripts/setup/firstRun.mjs',
-    hostEffects  : 'ai/services/fleet/hostEffects.mjs',
-    orchestration: 'ai/services/fleet/setupOrchestration.mjs',
-    presets      : 'ai/services/fleet/placementPresets.mjs',
-    probe        : 'ai/services/fleet/probePlacement.mjs',
-    recipe       : 'ai/services/fleet/firstRunRecipe.mjs',
-    record       : 'ai/services/fleet/setupRunRecord.mjs',
-    verify       : 'ai/services/fleet/verifyEffect.mjs'
+    cli               : 'ai/scripts/setup/firstRun.mjs',
+    hostEffects       : 'ai/services/fleet/hostEffects.mjs',
+    orchestration     : 'ai/services/fleet/setupOrchestration.mjs',
+    planeWitnessClient: 'ai/services/fleet/planeWitnessClient.mjs',
+    presets           : 'ai/services/fleet/placementPresets.mjs',
+    probe             : 'ai/services/fleet/probePlacement.mjs',
+    recipe            : 'ai/services/fleet/firstRunRecipe.mjs',
+    record            : 'ai/services/fleet/setupRunRecord.mjs',
+    verify            : 'ai/services/fleet/verifyEffect.mjs'
 });
 
 /**
@@ -75,7 +76,7 @@ export function resolveSetupRoots({env, homeDir = os.homedir()}) {
  * CLI's observers from the runtime root — the same modules the CLI runs — cached per root.
  * @param {Object} options
  * @param {String} options.runtimeRoot Absolute path of the Brain checkout or the packaged organism root
- * @returns {Promise<Object>} `{cli, hostEffects, orchestration, presets, probe, recipe, record}`
+ * @returns {Promise<Object>} `{cli, hostEffects, orchestration, planeWitnessClient, presets, probe, recipe, record, verify}`
  */
 export function loadSetupModules({runtimeRoot}) {
     if (typeof runtimeRoot !== 'string' || !path.isAbsolute(runtimeRoot)) {
@@ -451,15 +452,20 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
          * @summary Consent to one host effect: the shared orchestration (the CLI's own module) runs
          * the one named effect in the recipe's order rules — the settle pass first, an earlier
          * effect that is not `ok` halts it, a refusal (the preset's env set, the credential
-         * composition) writes nothing and answers in the orchestration's words — and the reply is
-         * the re-evaluated run. An effect that ran answers the run whatever came of it: its receipt
-         * moved and its row carries the reason, so the card never shows a refusal over a stale row;
-         * only a report that moved nothing is a refusal. One serialized operation over the record as
-         * disk holds it, so an effect whose acknowledgement write was rejected is found `pending` by
-         * the next request and settled by observation, never run again; never a second
-         * implementation of the effects here. `newAttempt: true` is the operator's consent to write
-         * the witness again: it reaches the orchestration only when the effect's evaluated row lists
-         * a new attempt among its `exits`, and is refused by name anywhere else.
+         * composition, or unproved publication custody) writes nothing and answers in the
+         * orchestration's words — and the reply is the re-evaluated run. Passes the plane-bound
+         * `publication: {setupRoot, readLineage}` observer (reusing the run's consented
+         * `plane-credential` file through `planeWitnessClient` and closing the client in `finally`,
+         * with zero secret material crossing IPC) so single-effect `compose-up` runs perform the
+         * same resumable class-9 trust provisioning as the CLI. An effect that ran answers the run
+         * whatever came of it: its receipt moved and its row carries the reason, so the card never
+         * shows a refusal over a stale row; only a report that moved nothing is a refusal. One
+         * serialized operation over the record as disk holds it, so an effect whose acknowledgement
+         * write was rejected is found `pending` by the next request and settled by observation,
+         * never run again; never a second implementation of the effects here. `newAttempt: true` is
+         * the operator's consent to write the witness again: it reaches the orchestration only when
+         * the effect's evaluated row lists a new attempt among its `exits`, and is refused by name
+         * anywhere else.
          * @param {Electron.IpcMainInvokeEvent} event
          * @param {{effectId: String, newAttempt: Boolean}} request
          * @returns {Promise<Object>} `{ok: true, evaluation}`, or `{ok: false, reason, effectId}`
@@ -470,9 +476,9 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             if (!admitted.modules) return admitted;
 
             const
-                {cli, orchestration, verify} = admitted.modules,
-                effectId                     = request?.effectId ?? null,
-                newAttempt                   = request?.newAttempt === true;
+                {cli, orchestration, planeWitnessClient, record: recordModule, verify} = admitted.modules,
+                effectId                                                               = request?.effectId ?? null,
+                newAttempt                                                             = request?.newAttempt === true;
 
             if (!orchestration.EFFECT_ORDER.includes(effectId)) {
                 return refuse(`'${effectId}' is not an effect of this recipe`, {effectId})
@@ -494,11 +500,32 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         return refuse(`new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`, {effectId})
                     }
 
+                    const publication = typeof planeWitnessClient?.createPlaneWitnessClient === 'function'
+                        ? {
+                            setupRoot,
+                            readLineage: async () => {
+                                const
+                                    patPath = typeof recordModule?.findConsent === 'function'
+                                        ? recordModule.findConsent(record, 'plane-credential')?.answer ?? null
+                                        : (record?.consents ?? []).findLast(row => row.stepId === 'plane-credential')?.answer ?? null,
+                                    pat     = patPath ? (await host.fsModule.readFile(patPath, 'utf8')).trim() : '',
+                                    client  = planeWitnessClient.createPlaneWitnessClient({endpoint: target.endpoint, credential: pat});
+
+                                try {
+                                    return await client.publicationLineage()
+                                } finally {
+                                    await client.close?.()
+                                }
+                            }
+                        }
+                        : null;
+
                     const performed = await orchestration.performEffects({
                         record, recordPath, host, layout, target, evaluation,
                         configSourcePath,
                         newAttempt,
                         effectIds: [effectId],
+                        ...(publication ? {publication} : {}),
                         report   : line => reported.push(String(line))
                     });
 
