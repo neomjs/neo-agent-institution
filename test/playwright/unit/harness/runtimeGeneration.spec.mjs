@@ -1369,6 +1369,7 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
         const shell = path.join(root, 'isolated-shell'), file = path.join(shell, 'runtimeGeneration.mjs');
         await fs.mkdir(shell);
         await fs.copyFile(new URL('../../../../harness/runtimeGeneration.mjs', import.meta.url), file);
+        await fs.copyFile(new URL('../../../../harness/codexHookLauncher.mjs', import.meta.url), path.join(shell, 'codexHookLauncher.mjs'));
         await fs.copyFile(new URL('../../../../harness/codexWakeArtifact.mjs', import.meta.url), path.join(shell, 'codexWakeArtifact.mjs'));
         const {stdout} = await promisify(execFile)(process.execPath, ['--input-type=module', '-e',
             `const owner=await import(${JSON.stringify(pathToFileURL(file).href)}); console.log(typeof owner.probeRuntimeRecovery);`

@@ -20,6 +20,7 @@
 | **Runtime-continuity amendment** | 2026-10-13 (#19725, graduated at [D19723](https://github.com/orgs/neomjs/discussions/19723)): §2.5 adds immutable runtime generations for surviving managed seats, consuming [Institution #674](https://github.com/neomjs/neo-agent-institution/issues/674) and its [package-identity fold](https://github.com/neomjs/neo-agent-institution/issues/674#issuecomment-6151465185). [ADR 0038 §2.5.2](0038-fm-client-topology.md#252-native-launch-admission-generation-custody-and-recovery) supplies the clean-handoff admission contract. Decision authority, not executable or installed delivery. |
 | **Platform amendment** | 2026-10-16 (#19818, operator decision in session; no Discussion — the v1 scope is a product boundary, the seam rule design-seat substrate, this amendment's cross-family review the challenge path): §2.7 narrows §2.5.1's artifact set for v1 to macOS on Apple Silicon, fixes the post-v1 order (Linux arm64 in a container → x64 macOS → Windows; each demand-gated, its own leaf with a native smoke and receipt) and names the OS seam — the shell carries no platform branches; seat launch/wake OS specifics live in the Brain's launch/wake layer, keyed by harness kind × platform. |
 | **Refusal-scope amendment** | 2026-10-19 (#19857, the operator's 2026-10-18 directive on [Institution #732](https://github.com/neomjs/neo-agent-institution/issues/732); no Discussion — it narrows D19723's refusal to the seat it concerns, this amendment's cross-family review the challenge path): §2.5 item 4 refuses the continuity handoff only when the issuer itself cannot proceed; an unproved fact about one surviving seat revokes that seat's or server's admission instead. Implemented by [Brain #1143](https://github.com/neomjs/neo-agent-brain/issues/1143). |
+| **Codex hook-launcher amendment** | 2026-12-05 ([Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126), operator product invariant in session; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 replaces content-addressed `wake-artifacts-v1/<sha256>` command paths in Codex `hooks.json` with a permanently stable, version-free host launcher at `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir / `0500` non-symlink file) supporting `wake` (`UserPromptSubmit`) and `helper-guard` (`PreToolUse`), preserving both one-time Codex approval ("approve once, never re-approve") and bundle-use isolation across signed and unsigned updates (reconciling [Institution #1007](https://github.com/neomjs/neo-agent-institution/issues/1007)). Brain consumer migration: [Brain #2107](https://github.com/neomjs/neo-agent-brain/issues/2107). |
 | **Resolves** | #14786 — the #13377 gate leaf: settle the shared shell questions ONCE, decision-record tier, before the E-leaves multiply incoherently (the ADR-0029 settle-shared-questions pattern). |
 | **Parent epic** | #13377 (*Electron shell — package + host the Agent OS*) under #13012 (Agent Harness). |
 | **Depends on** | **ADR 0020** (the embodiment vessel — extended, never superseded; §3 fixes the shell decision, the in-process target + child-process fallback, source-tree discipline, and PATs-Brain-side); **ADR 0029** (docking design — its §2.1 state-class table, window-manager boundaries, and semantic-restore rules are consumed, not reopened). |
@@ -523,21 +524,48 @@ The bundle-use guard correctly refused replacement while seat processes used its
    host lifecycle owns the pin and re-adopts it with the seat's verified process lease; a second
    process supervisor or a filesystem-only inference is not a substitute.
 
-   The packaged macOS Codex submit hook may be shared by two Starts when both of their sealed
-   generations declare the same complete wake execution payload. Its path is derived from the
-   digest of that payload's canonical inventory (file bytes, modes and contained links).
-   The artifact includes the packaged executable and frameworks, wake protocol, imported Brain
-   modules and complete selected npm packages including native libraries. A change to any of these
-   selects a new immutable address for Codex to review. Fleet preserves the vendor's trust file.
-   The unsigned packaging path emits the declaration after the native modules are staged.
-   A release configured for an outer app signature keeps the generation-bound hook until it ships
-   an independently signed complete hook carrier. [The signed carrier](https://github.com/neomjs/neo-agent-institution/issues/1007)
-   owns its release packaging, genuine signature checks and cross-update approval witness.
-   Older packages also retain their original behavior.
-   The package and runtime-reference leases protect publication and collection. Any retained
-   declaring generation or observed artifact process keeps the artifact alive. Unknown references
-   or process observations defer removal. A missing or invalid declared artifact cannot authorize
-   a fallback to different code.
+   **Version-free host launcher for Codex hooks.** Codex Desktop hashes each `hooks.json`
+   declaration (`command`, `matcher`, `timeout`, `statusMessage`) into its `[hooks.state]`
+   trust store and prompts for one-time approval on **new** hooks, but silently skips **`modified`**
+   hooks without surfacing a prompt. Per the 2026-12-05 product invariant (approve Fleet's Codex
+   hooks once during seat setup; never require re-approval on Fleet updates —
+   [Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126)), Codex
+   `hooks.json` must NOT embed `<generation-id>`, content-addressed `wake-artifacts-v1/<sha256>`
+   digests, inline policy scripts, or replaceable app-bundle paths. Instead, the shell's
+   install/runtime owner atomically materializes one permanently stable, owner-only executable
+   at `<userData>/brain/hooks/codex-hook-launcher` (`0700` parent directory, `0500` regular
+   non-symlink file, outside `/Applications/Neo Harness.app` and outside every workspace). Fleet
+   never writes or forges Codex's trust file.
+
+   The launcher exposes one version-free CLI contract for both Fleet-managed Codex user hooks:
+   - `wake --manifest <manifest> --state-dir <stateDir> --agent-id <agentId>` (`UserPromptSubmit`):
+     verifies its own custody and resolves the seat's pinned sealed runtime generation under
+     `<userData>/brain/runtime/<generation-id>/` from the seat's owner-only lease and launch-admission
+     journal pin, verifies the sealed `generation.json`, `organism-build-info.json`, executable,
+     `ai/daemons/wake/codexWakeHook.mjs`, and the full sealed generation payload inventory
+     (`entries` and `payloadDigest`, including every imported wake module and native dependency)
+     against the generation manifest, then `exec`s that
+     pinned generation's `Neo Harness` (`ELECTRON_RUN_AS_NODE=1`) + `codexWakeHook.mjs` with
+     stdin/stdout and process ancestry preserved. A running seat stays on its Start-pinned
+     generation across Fleet Manager updates until its next explicit Start, without locking
+     `/Applications/Neo Harness.app`.
+   - `helper-guard --home <codexHome>` (`PreToolUse`): verifies its own custody, resolves the
+     active installed sealed runtime generation from `.package-slots.json` (or the seat's pinned
+     sealed runtime when no slot record exists), verifies `generation.json` and the sealed
+     `ai/scripts/lifecycle/hooks/codex/fresh-helpers.py` (hydrating allowed helper models from
+     that same sealed generation when using the template slot), and `exec`s `/usr/bin/python3 -I -S`
+     without embedding policy code or model lists in `hooks.json`.
+
+   Both subcommands fail closed (exit code `2`, empty stdout, zero digest disclosure) on any
+   symlink, writable permission bit, custody failure, missing/conflicting pin, or unverified
+   runtime target — never falling back to `/Applications/Neo Harness.app` or unverified code.
+   Signed and unsigned packages materialize the exact same fixed-path launcher and identical Codex
+   `hooks.json` command strings, reconciling [Institution #1007](https://github.com/neomjs/neo-agent-institution/issues/1007)
+   without requiring per-digest notarized `wake-artifacts-v1` carriers. Legacy content-addressed
+   `wake-artifacts-v1/<sha256>` directories remain safely retained and collected under the package
+   and runtime-reference leases until no retained runtime generation, live seat, or observed
+   artifact process references them. *[Amended 2026-12-05, Institution #1126; supersedes the
+   per-digest `wake-artifacts-v1` command-path model for Codex hook stability.]*
 4. **Keep runtime identity distinct from admission authority.** A runtime generation identifies
    immutable code; an admission generation is the revocable authority of one managed Start.
    [ADR 0038 §2.5.2](0038-fm-client-topology.md#252-native-launch-admission-generation-custody-and-recovery)
