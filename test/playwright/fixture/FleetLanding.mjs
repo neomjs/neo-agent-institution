@@ -30,6 +30,11 @@ class FleetLanding extends Base {
          */
         roster_: {[isDescriptor]: true, value: null, isEqual: () => false},
         /**
+         * Same-profile roster refresh failure to push through `degradeWiredSurface('grid', ...)`, `{message}`.
+         * @member {Object|null} rosterError_=null
+         */
+        rosterError_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
          * The activity to land, `{events}` shaped like the stream's snapshot.
          * @member {Object|null} activity_=null
          */
@@ -196,6 +201,16 @@ class FleetLanding extends Base {
      */
     afterSetRoster(value) {
         value && this.landRoster(value.rows, value.harnessGenerations)
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetRosterError(value) {
+        if (value) {
+            const {owner} = this;
+            owner.degradeWiredSurface('grid', new Error(value.message || 'roster refresh failed'), owner.getReference('fleet-grid'))
+        }
     }
 
     /**

@@ -228,17 +228,19 @@ class HarnessGenerations extends Base {
 
     /**
      * @summary Classify one normalized family record into its closed visual tone, badge, attention flag,
-     * and primary named reason.
+     * and primary named reason. Current family state (`not-opted-in`, `unavailable`/ledger error, `failed`,
+     * `pending`, `no-source`) always takes precedence over any cached check `outcome`, which remains on
+     * the record as history.
      * @param {Object} entry
      * @returns {{attention: Boolean, badge: String, statusReason: String|null, tone: 'ok'|'warn'|'bad'|'quiet'}}
      */
     static classifyEntry({candidateVersion, ledgerError, optInReason, optedIn, outcome, reason, selectedVersion, state}) {
-        if (outcome === 'rejected' || outcome === 'already-rejected') {
+        if (!optedIn || state === 'not-opted-in') {
             return {
-                attention   : true,
-                badge       : 'rejected',
-                statusReason: reason ?? ledgerError,
-                tone        : 'bad'
+                attention   : false,
+                badge       : 'not opted in',
+                statusReason: optInReason ?? reason,
+                tone        : 'quiet'
             }
         }
 
@@ -260,12 +262,30 @@ class HarnessGenerations extends Base {
             }
         }
 
-        if (!optedIn || state === 'not-opted-in') {
+        if (state === 'pending') {
             return {
                 attention   : false,
-                badge       : 'not opted in',
-                statusReason: optInReason ?? reason,
+                badge       : 'checking',
+                statusReason: reason,
                 tone        : 'quiet'
+            }
+        }
+
+        if (state === 'no-source') {
+            return {
+                attention   : false,
+                badge       : 'no source',
+                statusReason: reason,
+                tone        : 'quiet'
+            }
+        }
+
+        if (outcome === 'rejected' || outcome === 'already-rejected') {
+            return {
+                attention   : true,
+                badge       : 'rejected',
+                statusReason: reason ?? ledgerError,
+                tone        : 'bad'
             }
         }
 
@@ -284,24 +304,6 @@ class HarnessGenerations extends Base {
                 badge       : outcome === 'admitted' ? 'admitted' : 'current',
                 statusReason: null,
                 tone        : 'ok'
-            }
-        }
-
-        if (state === 'pending') {
-            return {
-                attention   : false,
-                badge       : 'checking',
-                statusReason: reason,
-                tone        : 'quiet'
-            }
-        }
-
-        if (state === 'no-source') {
-            return {
-                attention   : false,
-                badge       : 'no source',
-                statusReason: reason,
-                tone        : 'quiet'
             }
         }
 
@@ -351,15 +353,18 @@ class HarnessGenerations extends Base {
 
     /**
      * @summary Compact chip label and full accessible summary for one family in the roster summary bar.
-     * @param {Object} entry Normalized family entry.
-     * @param {Number} [now=Date.now()]
+     * @param {Object}  entry Normalized family entry.
+     * @param {Number}  [now=Date.now()]
+     * @param {Object}  [options={}]
+     * @param {Boolean} [options.stale=false] True when the roster connection is stale and values are retained.
      * @returns {{ariaLabel: String, text: String, title: String}}
      */
-    static describeChip(entry, now = Date.now()) {
+    static describeChip(entry, now = Date.now(), {stale = false} = {}) {
         const
             checked   = HarnessGenerations.formatCheckedAt(entry.lastCheckAt, now),
             selected  = entry.selectedVersion ?? 'no build',
-            candidate = entry.candidateVersion;
+            candidate = entry.candidateVersion,
+            staleNote = stale ? ' Last reported (roster stale).' : '';
 
         let text, detail;
 
@@ -382,19 +387,21 @@ class HarnessGenerations extends Base {
         }
 
         return {
-            ariaLabel: detail,
+            ariaLabel: `${detail}${staleNote}`,
             text,
-            title    : `${detail} ${INDEPENDENT_OWNERSHIP_HINT}`
+            title    : `${detail}${staleNote} ${INDEPENDENT_OWNERSHIP_HINT}`
         }
     }
 
     /**
      * @summary Prominent summary callout text for all degraded/rejected families so multi-day stalls
-     * cannot hide inside a collapsed drawer or log file.
+     * cannot hide inside a collapsed drawer or log file. Qualifies retained entries when roster is stale.
      * @param {Object[]} entries Normalized family entries.
+     * @param {Object}   [options={}]
+     * @param {Boolean}  [options.stale=false] True when the roster connection is stale and values are retained.
      * @returns {String}
      */
-    static attentionCallout(entries) {
+    static attentionCallout(entries, {stale = false} = {}) {
         if (!Array.isArray(entries)) {
             return ''
         }
@@ -407,16 +414,25 @@ class HarnessGenerations extends Base {
             return `⚠ ${entry.label} ${entry.badge}${target}${reason}`
         });
 
-        return alerts.join('  |  ')
+        if (!alerts.length) {
+            return ''
+        }
+
+        return `${stale ? 'Last reported (stale): ' : ''}${alerts.join('  |  ')}`
     }
 
     /**
      * @summary Card status line for a running seat whose pinned harness generation lags its family's
-     * selected generation. Never fires for offline seats and never initiates an automatic restart.
+     * selected generation. Never fires for offline seats, never initiates an automatic restart, and
+     * qualifies retained drift as last reported while withholding actionable restart readiness when
+     * the roster is stale or runtime is not wired.
      * @param {Object|null} record FleetAgent record or row.
-     * @returns {{restartTitle: String, text: String, title: String}|null}
+     * @param {Object}      [options={}]
+     * @param {String|null} [options.rosterState='live'] Current roster freshness (`'live'|'stale'|'cold'`).
+     * @param {Object|null} [options.runtime=null] Normalized runtime source descriptor, when available.
+     * @returns {{restartTitle: String|null, stale: Boolean, text: String, title: String}|null}
      */
-    static seatDrift(record) {
+    static seatDrift(record, {rosterState = 'live', runtime = null} = {}) {
         if (!record || record.state === 'off') {
             return null
         }
@@ -436,17 +452,40 @@ class HarnessGenerations extends Base {
         const
             runningVersion  = HarnessGenerations.formatVersion(running),
             selectedVersion = HarnessGenerations.formatVersion(selected),
-            text            = runningVersion && selectedVersion
+            stale           = rosterState === 'stale' || (runtime != null && runtime.state !== 'wired');
+
+        if (stale) {
+            const
+                text  = runningVersion && selectedVersion
+                    ? `last reported ${runningVersion} · selected ${selectedVersion} (stale)`
+                    : selectedVersion
+                        ? `last reported selected ${selectedVersion} (stale)`
+                        : 'last reported harness drift (stale)',
+                title = runningVersion && selectedVersion
+                    ? `Last reported harness generation (${runningVersion}; selected ${selectedVersion}). Roster is stale — wait for a fresh answer before confirming restart readiness.`
+                    : 'Last reported harness drift. Roster is stale — wait for a fresh answer before confirming restart readiness.';
+
+            return {
+                restartTitle: null,
+                stale       : true,
+                text,
+                title
+            }
+        }
+
+        const
+            text  = runningVersion && selectedVersion
                 ? `running ${runningVersion} · ${selectedVersion} ready on restart`
                 : selectedVersion
                     ? `${selectedVersion} ready on restart`
                     : 'harness update ready on restart',
-            title           = runningVersion && selectedVersion
+            title = runningVersion && selectedVersion
                 ? `Harness update ready on restart. Running ${runningVersion}; family selected ${selectedVersion}. Restart this seat when ready to adopt the new generation.`
                 : 'Harness update ready on restart. Restart this seat when ready to adopt the family’s selected generation.';
 
         return {
             restartTitle: title,
+            stale       : false,
             text,
             title
         }
@@ -454,12 +493,17 @@ class HarnessGenerations extends Base {
 
     /**
      * @summary Detail-pane runtime summary for a seat's harness generation (running vs. selected).
+     * Qualifies retained observations as last reported and withholds unqualified restart readiness
+     * while the same-profile roster is stale or runtime is not wired.
      * @param {Object|null} record FleetAgent record or row.
-     * @returns {{drifted: Boolean, hidden: Boolean, text: String}}
+     * @param {Object}      [options={}]
+     * @param {String|null} [options.rosterState='live'] Current roster freshness (`'live'|'stale'|'cold'`).
+     * @param {Boolean}     [options.wired=true] Whether the seat's runtime source is currently wired.
+     * @returns {{drifted: Boolean, hidden: Boolean, stale: Boolean, text: String}}
      */
-    static seatSummary(record) {
+    static seatSummary(record, {rosterState = 'live', wired = true} = {}) {
         if (!record) {
-            return {drifted: false, hidden: true, text: ''}
+            return {drifted: false, hidden: true, stale: false, text: ''}
         }
 
         const
@@ -467,12 +511,29 @@ class HarnessGenerations extends Base {
             selected        = record.selectedHarnessGeneration ?? null,
             runningVersion  = HarnessGenerations.formatVersion(running),
             selectedVersion = HarnessGenerations.formatVersion(selected),
-            drift           = HarnessGenerations.seatDrift(record);
+            stale           = rosterState === 'stale' || wired === false,
+            drift           = HarnessGenerations.seatDrift(record, {rosterState: stale ? 'stale' : rosterState});
 
         if (drift) {
+            if (stale) {
+                const detail = runningVersion && selectedVersion
+                    ? `running ${runningVersion}; selected ${selectedVersion}. `
+                    : selectedVersion
+                        ? `selected ${selectedVersion}. `
+                        : '';
+
+                return {
+                    drifted: false,
+                    hidden : false,
+                    stale  : true,
+                    text   : `Harness (last reported, stale): ${detail}Waiting for a fresh roster answer before confirming restart readiness.`
+                }
+            }
+
             return {
                 drifted: true,
                 hidden : false,
+                stale  : false,
                 text   : `Harness: ${drift.text}. Restart this seat to adopt the selected generation.`
             }
         }
@@ -481,7 +542,10 @@ class HarnessGenerations extends Base {
             return {
                 drifted: false,
                 hidden : false,
-                text   : `Harness: running ${runningVersion}${selectedVersion ? ' (current)' : ''}.`
+                stale,
+                text   : stale
+                    ? `Harness (last reported, stale): running ${runningVersion}.`
+                    : `Harness: running ${runningVersion}${selectedVersion ? ' (current)' : ''}.`
             }
         }
 
@@ -489,11 +553,14 @@ class HarnessGenerations extends Base {
             return {
                 drifted: false,
                 hidden : false,
-                text   : `Harness: next managed Start uses ${selectedVersion}.`
+                stale,
+                text   : stale
+                    ? `Harness (last reported, stale): next managed Start used ${selectedVersion}.`
+                    : `Harness: next managed Start uses ${selectedVersion}.`
             }
         }
 
-        return {drifted: false, hidden: true, text: ''}
+        return {drifted: false, hidden: true, stale: false, text: ''}
     }
 }
 

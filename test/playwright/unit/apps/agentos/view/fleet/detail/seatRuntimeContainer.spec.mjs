@@ -346,4 +346,48 @@ test('seat harness generation summary shows running-vs-selected drift without au
     expect(line().hidden).toBe(true)
 });
 
+test('SeatRuntimeContainer qualifies retained harness drift as last reported and disables restart when roster turns stale, then restores on recovery', () => {
+    const
+        record = createRecord({
+            state                    : 'ok',
+            harnessGeneration        : {generationId: 'cd-6', shortVersion: '6.6395.1', buildVersion: '6395'},
+            selectedHarnessGeneration: {generationId: 'cd-18', shortVersion: '18.35363.2', buildVersion: '35363'},
+            harnessUpdateAvailable   : true
+        }),
+        line   = () => group.getReference('harness-runtime'),
+        btn    = () => group.getReference('restart-runtime');
+
+    group = Neo.create(SeatRuntimeContainer, {appName, record, rosterState: 'live'});
+
+    expect(line().cls).toContain('is-drifted');
+    expect(line().cls).not.toContain('is-stale');
+    expect(line().text).toContain('ready on restart');
+    expect(btn().disabled).toBe(false);
+
+    // Same-profile roster degrades to stale: retained harness values stay visible but qualified, restart disabled
+    group.rosterState = 'stale';
+
+    expect(line().cls).not.toContain('is-drifted');
+    expect(line().cls).toContain('is-stale');
+    expect(line().text).toBe('Harness (last reported, stale): running 6.6395.1; selected 18.35363.2. Waiting for a fresh roster answer before confirming restart readiness.');
+    expect(btn().disabled).toBe(true);
+
+    // Recovery back to live restores actionable drift and restart readiness
+    group.rosterState = 'live';
+
+    expect(line().cls).toContain('is-drifted');
+    expect(line().cls).not.toContain('is-stale');
+    expect(line().text).toContain('Restart this seat to adopt the selected generation.');
+    expect(btn().disabled).toBe(false);
+
+    // Unwired runtime source also withholds actionable restart guidance even when rosterState is live
+    record.set({sources: null});
+    group.updateRecord(record);
+
+    expect(line().cls).not.toContain('is-drifted');
+    expect(line().cls).toContain('is-stale');
+    expect(line().text).toContain('Harness (last reported, stale):');
+    expect(btn().disabled).toBe(true)
+});
+
 

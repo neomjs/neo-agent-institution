@@ -43,6 +43,13 @@ class HarnessGenerationsContainer extends Container {
          */
         layout: {ntype: 'vbox', align: 'stretch'},
         /**
+         * Same-profile roster freshness (`'cold'|'live'|'stale'`). When `'stale'`, retained family
+         * chips and callouts stay visible but are explicitly qualified as last reported.
+         * @member {String} adapterState_='live'
+         * @reactive
+         */
+        adapterState_: 'live',
+        /**
          * Provider-published envelope `{state: 'cold'|'live'|'unsupported', entries: Object[]}` (or a
          * raw `harnessGenerations` array in isolated component fixtures).
          * @member {Object|Object[]|null} harnessGenerations_=null
@@ -78,6 +85,15 @@ class HarnessGenerationsContainer extends Container {
                 flex     : 'none',
                 reference: 'harness-eyebrow',
                 text     : 'Harnesses'
+            }, {
+                module   : Component,
+                cls      : ['fm-harness-stale'],
+                flex     : 'none',
+                hidden   : true,
+                reference: 'harness-stale',
+                role     : 'status',
+                text     : 'last reported · stale',
+                vdom     : {title: 'Roster refresh failed; showing the last reported harness generations until a fresh answer arrives.'}
             }, {
                 module   : Component,
                 cls      : ['fm-harness-chips'],
@@ -151,6 +167,15 @@ class HarnessGenerationsContainer extends Container {
     }
 
     /**
+     * @param {String} value
+     * @param {String} oldValue
+     * @protected
+     */
+    afterSetAdapterState(value, oldValue) {
+        this.isConstructed && this.applyEnvelope()
+    }
+
+    /**
      * @param {Object|Object[]|null} value
      * @param {Object|Object[]|null} oldValue
      * @protected
@@ -221,6 +246,8 @@ class HarnessGenerationsContainer extends Container {
         let me        = this,
             envelope  = me.resolveEnvelope(),
             now       = Number.isFinite(me.now) ? me.now : Date.now(),
+            stale     = me.adapterState === 'stale',
+            stalePill = me.getReference('harness-stale'),
             chips     = me.getReference('harness-chips'),
             toggle    = me.getReference('harness-toggle'),
             callout   = me.getReference('harness-callout'),
@@ -229,14 +256,16 @@ class HarnessGenerationsContainer extends Container {
 
         if (envelope.state === 'cold') {
             me.hidden = true;
+            stalePill.hidden = true;
             me.generationStore.clear();
             return
         }
 
         me.hidden = false;
+        stalePill.hidden = !stale;
 
         if (envelope.state === 'unsupported') {
-            me.cls = ['fm-harness-generations', 'is-unsupported'];
+            me.cls = ['fm-harness-generations', 'is-unsupported', ...(stale ? ['is-stale'] : [])];
             me.generationStore.clear();
 
             chips.vdom.cn = [{
@@ -257,15 +286,15 @@ class HarnessGenerationsContainer extends Container {
             entries     = envelope.entries,
             hasEntries  = entries.length > 0,
             detailsOpen = hasEntries && me.expanded,
-            calloutText = attention ? HarnessGenerations.attentionCallout(entries) : '';
+            calloutText = attention ? HarnessGenerations.attentionCallout(entries, {stale}) : '';
 
-        me.cls = ['fm-harness-generations', ...(attention ? ['is-degraded'] : [])];
+        me.cls = ['fm-harness-generations', ...(attention ? ['is-degraded'] : []), ...(stale ? ['is-stale'] : [])];
         me.generationStore.clear();
         hasEntries && me.generationStore.add(entries);
 
         chips.vdom.cn = hasEntries
             ? entries.map(entry => {
-                const chip = HarnessGenerations.describeChip(entry, now);
+                const chip = HarnessGenerations.describeChip(entry, now, {stale});
 
                 return {
                     tag         : 'span',

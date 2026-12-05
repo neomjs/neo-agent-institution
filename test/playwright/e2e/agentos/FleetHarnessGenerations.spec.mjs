@@ -1,4 +1,4 @@
-import {test, expect, landFleetRoster} from '../../fixtures.mjs';
+import {test, expect, degradeFleetRoster, landFleetRoster} from '../../fixtures.mjs';
 
 const
     LONG_REFUSAL = 'probe-refused:app-contract-marker-missing:/Library/Managed Preferences/com.anthropic.claudefordesktop.plist',
@@ -74,14 +74,16 @@ const
             optedIn         : false,
             optInReason     : 'host-policy-missing:disable-auto-updates',
             state           : 'not-opted-in',
-            outcome         : null,
-            lastCheckAt     : null,
-            candidateVersion: null,
+            outcome         : 'rejected',
+            lastCheckAt     : '2026-12-05T15:00:00.000Z',
+            candidateVersion: '26.1205.50000',
             selectedVersion : '26.1201.41126',
             selected        : {generationId: 'cx-26', shortVersion: '26.1201.41126', buildVersion: '41126', at: '2026-12-01T10:00:00.000Z', provenAt: null},
             reason          : 'host-policy-missing:disable-auto-updates',
             ledgerError     : null,
-            recentRejections: []
+            recentRejections: [
+                {id: 'cx-r1', shortVersion: '26.1205.50000', buildVersion: '50000', at: '2026-12-05T15:00:00.000Z', reason: 'probe-refused:prior-check'}
+            ]
         }
     ];
 
@@ -124,14 +126,49 @@ test.describe('Fleet cockpit — Harness Generations & seat drift end-to-end', (
             contentType: 'image/png'
         });
 
+        // Same-profile roster refresh failure turns the roster stale: panel, card, and Agent Detail all
+        // qualify retained values as last reported and withhold unqualified restart guidance until recovery
+        await degradeFleetRoster(page, 'bridge transport interrupted');
+
+        await expect(page.locator('.fm-fleet-stale')).toHaveText('stale — reconnecting');
+        await expect(page.locator('.fm-harness-generations.is-stale')).toBeVisible();
+        await expect(page.locator('.fm-harness-stale')).toHaveText('last reported · stale');
+        await expect(page.locator('.fm-harness-callout')).toContainText('Last reported (stale): ⚠ Claude Desktop rejected 18.35363.2');
+        await expect(page.locator('.fm-harness-callout')).not.toContainText('Codex rejected');
+        await expect(adaCard.locator('.fm-card-control-status.is-harness-drift.is-stale')).toHaveText(
+            'last reported 6.6395.1 · selected 18.35363.2 (stale)'
+        );
+        await expect(page.locator('.fm-seat-runtime .fm-runtime-harness.is-stale')).toContainText(
+            'Harness (last reported, stale): running 6.6395.1; selected 18.35363.2. Waiting for a fresh roster answer before confirming restart readiness.'
+        );
+        await testInfo.attach('cockpit-harness-stale-dark', {
+            body       : await page.screenshot(),
+            contentType: 'image/png'
+        });
+
+        // Recovery clears stale qualification across the panel, seat card, and Agent Detail
+        await landFleetRoster(page, ROSTER_ROWS, DEGRADED_GENERATIONS);
+
+        await expect(page.locator('.fm-harness-generations.is-stale')).toHaveCount(0);
+        await expect(page.locator('.fm-harness-stale')).toBeHidden();
+        await expect(adaCard.locator('.fm-card-control-status.is-harness-drift')).toHaveText(
+            'running 6.6395.1 · 18.35363.2 ready on restart'
+        );
+        await expect(page.locator('.fm-seat-runtime .fm-runtime-harness.is-drifted')).toContainText(
+            'Harness: running 6.6395.1 · 18.35363.2 ready on restart. Restart this seat to adopt the selected generation.'
+        );
+
         // Dismiss the auto-hidden right-edge Agent Detail drawer before interacting with the right-aligned toggle
         await page.keyboard.press('Escape');
         await expect(page.locator('.fm-agent-detail')).toBeHidden();
 
-        // Expanding Details shows all 3 family cards, recent rejections, host-gate reason, and /Applications/*.app hint
+        // Expanding Details shows all 3 family cards, preserved prior candidate on opted-out Codex,
+        // recent rejections, host-gate reason, and /Applications/*.app hint
         await page.locator('.fm-harness-toggle').click();
         await expect(page.locator('.fm-harness-details')).toBeVisible();
         await expect(page.locator('.fm-harness-card')).toHaveCount(3);
+        await expect(page.locator('.fm-harness-details')).toContainText('Prior candidate');
+        await expect(page.locator('.fm-harness-details')).toContainText('26.1205.50000 (rejected)');
         await expect(page.locator('.fm-harness-hint')).toContainText('/Applications/*.app');
 
         await testInfo.attach('cockpit-harness-expanded-dark', {

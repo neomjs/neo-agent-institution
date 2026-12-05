@@ -564,6 +564,10 @@
     color: var(--fm-state-idle);
 }
 
+.fm-agent-card .fm-card-control-status.is-harness-drift.is-stale {
+    color: var(--fm-ink-dim);
+}
+
 .fm-agent-card {
     /* While a control round-trip is live (root cls from the card component), the second work line
        belongs to the status row: the lane clamps to ONE line and the work-row yields the status

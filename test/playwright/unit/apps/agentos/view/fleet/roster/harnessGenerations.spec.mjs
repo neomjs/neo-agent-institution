@@ -3,6 +3,7 @@ import {test, expect}   from '@playwright/test';
 import Neo              from '../../../../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core        from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import HarnessGenerations          from '../../../../../../../../apps/agentos/util/HarnessGenerations.mjs';
+import CardControlStatus           from '../../../../../../../../apps/agentos/util/CardControlStatus.mjs';
 import HarnessGenerationsContainer from '../../../../../../../../apps/agentos/view/fleet/roster/HarnessGenerationsContainer.mjs';
 import FleetGrid                   from '../../../../../../../../apps/agentos/view/fleet/roster/Container.mjs';
 import FleetRoster                 from '../../../../../../../../apps/agentos/store/FleetRoster.mjs';
@@ -334,6 +335,7 @@ test.describe('AgentOS.view.fleet.roster.HarnessGenerationsContainer', () => {
         expect(HarnessGenerations.seatSummary(stopped)).toEqual({
             drifted: false,
             hidden : false,
+            stale  : false,
             text   : 'Harness: next managed Start uses 18.35363.2.'
         });
 
@@ -349,7 +351,200 @@ test.describe('AgentOS.view.fleet.roster.HarnessGenerationsContainer', () => {
         expect(HarnessGenerations.seatSummary(current)).toEqual({
             drifted: false,
             hidden : false,
+            stale  : false,
             text   : 'Harness: running 18.35363.2 (current).'
         })
+    });
+
+    test('gives current family state (not-opted-in, ledger unavailable, failed) precedence over cached rejected outcome while preserving history', () => {
+        const
+            priorRejection = {
+                id          : 'rej-old',
+                shortVersion: '18.35363.2',
+                buildVersion: '35363',
+                at          : '2026-12-05T15:00:00.000Z',
+                reason      : 'probe-refused:app-contract-marker-missing'
+            },
+            entries = [
+                // Opted-out after a prior rejected check: Brain preserves outcome:'rejected' + candidateVersion + recentRejections,
+                // while state becomes 'not-opted-in' and reason becomes optInReason.
+                {
+                    family          : 'codex-desktop',
+                    optedIn         : false,
+                    optInReason     : 'host-policy-missing:disable-auto-updates',
+                    state           : 'not-opted-in',
+                    outcome         : 'rejected',
+                    lastCheckAt     : '2026-12-05T15:00:00.000Z',
+                    candidateVersion: '18.35363.2',
+                    selectedVersion : '26.1201.41126',
+                    selected        : {generationId: 'cx-26', shortVersion: '26.1201.41126'},
+                    reason          : 'host-policy-missing:disable-auto-updates',
+                    ledgerError     : null,
+                    recentRejections: [priorRejection]
+                },
+                // Ledger failure after a prior rejected check: state becomes 'unavailable' with ledgerError.
+                {
+                    family          : 'antigravity',
+                    optedIn         : true,
+                    optInReason     : null,
+                    state           : 'unavailable',
+                    outcome         : 'rejected',
+                    lastCheckAt     : '2026-12-05T15:00:00.000Z',
+                    candidateVersion: '2.39.0',
+                    selectedVersion : null,
+                    selected        : null,
+                    reason          : 'ledger-corrupt',
+                    ledgerError     : 'ledger-corrupt',
+                    recentRejections: [priorRejection]
+                },
+                // Active checked rejection positive control remains prominently rejected
+                {
+                    family          : 'claude-desktop',
+                    optedIn         : true,
+                    optInReason     : null,
+                    state           : 'checked',
+                    outcome         : 'rejected',
+                    lastCheckAt     : '2026-12-05T16:10:00.000Z',
+                    candidateVersion: '18.35363.2',
+                    selectedVersion : '6.6395.1',
+                    selected        : {generationId: 'cd-6', shortVersion: '6.6395.1'},
+                    reason          : 'probe-refused:app-contract-marker-missing',
+                    ledgerError     : null,
+                    recentRejections: [priorRejection]
+                }
+            ],
+            normalized = HarnessGenerations.normalizeEntries(entries),
+            byFamily   = Object.fromEntries(normalized.map(item => [item.family, item]));
+
+        // Opt-out overrides cached rejection and never attaches host-policy reason to a rejection badge
+        expect(byFamily['codex-desktop']).toMatchObject({
+            attention       : false,
+            badge           : 'not opted in',
+            candidateVersion: '18.35363.2',
+            outcome         : 'rejected',
+            statusReason    : 'host-policy-missing:disable-auto-updates',
+            tone            : 'quiet'
+        });
+        expect(byFamily['codex-desktop'].recentRejections).toHaveLength(1);
+
+        // Ledger failure overrides cached rejection and names unavailable + ledgerError
+        expect(byFamily['antigravity']).toMatchObject({
+            attention       : true,
+            badge           : 'unavailable',
+            candidateVersion: '2.39.0',
+            outcome         : 'rejected',
+            statusReason    : 'ledger-corrupt',
+            tone            : 'bad'
+        });
+        expect(byFamily['antigravity'].recentRejections).toHaveLength(1);
+
+        // Active checked rejection positive control stays rejected
+        expect(byFamily['claude-desktop']).toMatchObject({
+            attention   : true,
+            badge       : 'rejected',
+            statusReason: 'probe-refused:app-contract-marker-missing',
+            tone        : 'bad'
+        });
+
+        panel = Neo.create(HarnessGenerationsContainer, {
+            appName,
+            harnessGenerations: HarnessGenerations.envelopeOf(entries),
+            now               : FIXED_NOW
+        });
+
+        const calloutText = panel.getReference('harness-callout').text;
+
+        expect(calloutText).toContain('⚠ Antigravity unavailable · ledger-corrupt');
+        expect(calloutText).toContain('⚠ Claude Desktop rejected 18.35363.2 · probe-refused:app-contract-marker-missing');
+        expect(calloutText).not.toContain('Codex rejected');
+
+        // Expanding details shows preserved prior candidate and rejection history beside the current state
+        panel.onToggleDetailsClick();
+        const listVdom = JSON.stringify(panel.getReference('generation-list').vdom);
+
+        expect(listVdom).toContain('Prior candidate');
+        expect(listVdom).toContain('18.35363.2 (rejected)');
+        expect(listVdom).toContain('2.39.0 (rejected)');
+        expect(listVdom).toContain('Host gate: host-policy-missing:disable-auto-updates');
+        expect(listVdom).toContain('Recent rejections')
+    });
+
+    test('qualifies retained harness generations and seat drift as last reported when the same-profile roster turns stale and clears on recovery', () => {
+        store = Neo.create(FleetRoster, {data: []});
+        grid  = Neo.create(FleetGrid, {
+            appName,
+            adapterState      : 'live',
+            harnessGenerations: HarnessGenerations.envelopeOf(sampleRejectedAndNotOptedIn),
+            store
+        });
+
+        const
+            child   = grid.getReference('harness-generations'),
+            stale   = () => child.getReference('harness-stale'),
+            callout = () => child.getReference('harness-callout');
+
+        expect(child.cls).not.toContain('is-stale');
+        expect(stale().hidden).toBe(true);
+        expect(callout().text).not.toContain('Last reported (stale):');
+
+        // Same-profile roster refresh failure turns adapterState stale while retaining last-known entries
+        grid.adapterState = 'stale';
+
+        expect(child.adapterState).toBe('stale');
+        expect(child.cls).toContain('is-stale');
+        expect(stale().hidden).toBe(false);
+        expect(stale().text).toBe('last reported · stale');
+        expect(callout().text).toContain('Last reported (stale): ⚠ Claude Desktop rejected 18.35363.2');
+        expect(JSON.stringify(child.getReference('harness-chips').vdom)).toContain('Last reported (roster stale).');
+
+        // Recovery clears stale qualification immediately
+        grid.adapterState = 'live';
+
+        expect(child.cls).not.toContain('is-stale');
+        expect(stale().hidden).toBe(true);
+        expect(callout().text).not.toContain('Last reported (stale):');
+
+        // Seat card and detail summary qualify drift and clear actionable restart readiness while stale
+        const driftedRunning = {
+            state                    : 'ok',
+            harnessGeneration        : {generationId: 'gen-1', shortVersion: '6.6395.1', buildVersion: '6395'},
+            selectedHarnessGeneration: {generationId: 'gen-2', shortVersion: '18.35363.2', buildVersion: '35363'},
+            harnessUpdateAvailable   : true
+        };
+
+        const staleCard = CardControlStatus.resolve({
+            record       : driftedRunning,
+            recordState  : 'ok',
+            resolved     : {state: 'ok'},
+            sources      : {runtime: {state: 'wired', confidence: 'observed'}},
+            rosterState  : 'stale',
+            disabled     : false,
+            pendingAction: null,
+            controlReason: null,
+            preparation  : null,
+            cancel       : null,
+            exitLine     : null,
+            now          : FIXED_NOW
+        });
+
+        expect(staleCard.text).toBe('last reported 6.6395.1 · selected 18.35363.2 (stale)');
+        expect(staleCard.restartTitle).toBeNull();
+        expect(staleCard.cls).toContain('is-harness-drift');
+        expect(staleCard.cls).toContain('is-stale');
+
+        const staleSummary = HarnessGenerations.seatSummary(driftedRunning, {rosterState: 'stale', wired: true});
+
+        expect(staleSummary).toEqual({
+            drifted: false,
+            hidden : false,
+            stale  : true,
+            text   : 'Harness (last reported, stale): running 6.6395.1; selected 18.35363.2. Waiting for a fresh roster answer before confirming restart readiness.'
+        });
+
+        const recoveredSummary = HarnessGenerations.seatSummary(driftedRunning, {rosterState: 'live', wired: true});
+
+        expect(recoveredSummary.drifted).toBe(true);
+        expect(recoveredSummary.stale).toBe(false);
+        expect(recoveredSummary.text).toContain('ready on restart')
     })
 });

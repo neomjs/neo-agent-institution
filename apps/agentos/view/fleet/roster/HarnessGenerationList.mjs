@@ -94,9 +94,14 @@ class HarnessGenerationList extends BaseList {
             ];
 
         if (record.candidateVersion) {
+            const
+                historical = ['not opted in', 'unavailable', 'failed', 'checking', 'no source'].includes(record.badge) && Boolean(record.outcome),
+                candLabel  = historical ? 'Prior candidate' : 'Candidate',
+                candText   = historical ? `${record.candidateVersion} (${record.outcome})` : record.candidateVersion;
+
             factRows.push(
-                {tag: 'dt', id: `${id}__candidate-label`, text: 'Candidate'},
-                {tag: 'dd', id: `${id}__candidate`,       text: record.candidateVersion}
+                {tag: 'dt', id: `${id}__candidate-label`, text: candLabel},
+                {tag: 'dd', id: `${id}__candidate`,       text: candText}
             )
         }
 

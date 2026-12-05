@@ -24,6 +24,11 @@
         border    : 1px dashed var(--fm-line-soft);
     }
 
+    &.is-stale {
+        background  : transparent;
+        border-style: dashed;
+    }
+
     .fm-harness-bar {
         column-gap: var(--fm-space-2);
         row-gap   : var(--fm-space-1);
@@ -36,6 +41,15 @@
         letter-spacing: var(--fm-text-chrome-tracking);
         text-transform: uppercase;
         white-space   : nowrap;
+    }
+
+    .fm-harness-stale {
+        border       : 1px dashed var(--fm-line-soft);
+        border-radius: 999px;
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-micro);
+        padding      : var(--fm-chip-pad-y) var(--fm-chip-pad-x);
+        white-space  : nowrap;
     }
 
     .fm-harness-chips {

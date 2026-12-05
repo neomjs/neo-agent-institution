@@ -545,6 +545,7 @@ class FleetGrid extends Container {
             : adapterState === 'cold' ? 'not answered yet' : '';
 
         me.getReference('fleet-head').cls = ['fm-fleet-head', `is-${adapterState}`];
+        me.getReference('harness-generations').adapterState = adapterState;
 
         me.getController().syncEmptyCta()
     }

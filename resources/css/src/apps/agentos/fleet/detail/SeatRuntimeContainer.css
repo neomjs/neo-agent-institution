@@ -47,5 +47,11 @@
             color       : var(--fm-ink);
             padding-left: var(--fm-space-2);
         }
+
+        &.is-stale {
+            border-left : 2px dashed var(--fm-line-soft);
+            color       : var(--fm-ink-dim);
+            padding-left: var(--fm-space-2);
+        }
     }
 }

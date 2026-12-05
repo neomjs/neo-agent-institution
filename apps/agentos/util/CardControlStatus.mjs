@@ -107,10 +107,11 @@ class CardControlStatus extends Base {
                 ? SeatDependencies.cardLine(record.dependencyOutcomes, record.repoSlug)
                 : null,
             // a running seat whose pinned harness lags the family's selected generation surfaces a
-            // quiet update-ready line and restart tooltip without auto-restarting the seat
+            // quiet update-ready line and restart tooltip without auto-restarting the seat; when the
+            // roster is stale or runtime is unwired, qualify the retained reading and withhold restart readiness
             harnessDriftLine   = resolved.state !== 'off' &&
                 !(pendingAction || controlReason || wrongFolder || modelRefusal || credentialPassive || admissionLine || sessionLine || skillsLine)
-                ? HarnessGenerations.seatDrift(record)
+                ? HarnessGenerations.seatDrift(record, {rosterState, runtime: sources.runtime})
                 : null,
             winningCredential  = credentialStart ?? credentialBlocking ?? (!exitLine && !admissionLine ? credentialExpiring : null),
             live               = Boolean(
@@ -177,7 +178,7 @@ class CardControlStatus extends Base {
                 ...(modelRefusal ? ['is-model-refused'] : []),
                 ...(winningCredential ? [`is-credential-${winningCredential.state}`] : []),
                 ...(exitLine && !controlReason && !wrongFolder && !modelRefusal && !credentialBlocking ? [`is-exit-${exitLine.state}`] : []),
-                ...(harnessDriftLine ? ['is-harness-drift'] : [])
+                ...(harnessDriftLine ? ['is-harness-drift', ...(harnessDriftLine.stale ? ['is-stale'] : [])] : [])
             ];
 
         return {

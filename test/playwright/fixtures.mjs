@@ -127,6 +127,17 @@ export async function landFleetRoster(page, rows, harnessGenerations) {
 }
 
 /**
+ * @summary Degrades the live roster surface in the mounted cockpit through the same-profile
+ * `LivenessController#degradeWiredSurface('grid', ...)` failure path so stale retention can be tested.
+ * @param {Object} page The Playwright page.
+ * @param {String} [message='roster refresh failed']
+ * @returns {Promise<void>}
+ */
+export async function degradeFleetRoster(page, message = 'roster refresh failed') {
+    await landFleet(page, {rosterError: {message}})
+}
+
+/**
  * @summary Lands agent definitions as the registry's answer: they replace the Viewport provider's
  * `agentDefinitions` Store, the Accounts view's source.
  * @param {Object} page The Playwright page.
