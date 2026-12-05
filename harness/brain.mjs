@@ -37,17 +37,22 @@ import {carriesSecret}                                                          
 import {PLANE_CREDENTIAL_FD}                                                                                                        from './planeCredentialPipe.mjs';
 import {acquireHostRuntimeGeneration, loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, materializeRuntimeGeneration} from './runtimeGeneration.mjs';
 
-export const ORCHESTRATOR_ENTRY       = 'ai/daemons/orchestrator/daemon.mjs';
-export const FLEET_SERVER_ENTRY       = 'ai/services/fleet/devFleetServer.mjs';
-export const BRAIN_SHUTDOWN_GRACE_MS  = 10000;
-export const BRAIN_SHUTDOWN_MARGIN_MS = 2000;
+export const ORCHESTRATOR_ENTRY          = 'ai/daemons/orchestrator/daemon.mjs';
+export const FLEET_SERVER_ENTRY          = 'ai/services/fleet/devFleetServer.mjs';
+export const MEMORY_CORE_SERVER_ENTRY    = 'ai/mcp/server/memory-core/mcp-server.mjs';
+export const KNOWLEDGE_BASE_SERVER_ENTRY = 'ai/mcp/server/knowledge-base/mcp-server.mjs';
+export const DEFAULT_LOCAL_PLANE_PORT    = 8084;
+export const BRAIN_SHUTDOWN_GRACE_MS     = 10000;
+export const BRAIN_SHUTDOWN_MARGIN_MS    = 2000;
 
 // The daemon logs this exact line when its poll loop is live (Orchestrator.start's last act) —
 // the earliest honest "the supervisor supervises" observable. The PID file is NOT it: the daemon
 // writes that before config load and before start(), so it only proves the process exists.
 const ORCHESTRATOR_READY_MARKER = '[Orchestrator] Started.';
 
-const fleetRuntimeContracts = new Map();
+const
+    fleetRuntimeContracts = new Map(),
+    ownModeContracts      = new Map();
 
 /**
  * @summary Resolves the separately installed Agent OS checkout for checkout-mode supervision.
@@ -164,6 +169,41 @@ export function loadFleetRuntimeContracts({productRoot, runtimeRoot} = {}) {
 }
 
 /**
+ * @summary Loads the Brain's own-mode loopback ingress and seat-token registry primitives from the
+ * explicit runtime root so packaged `app.asar` main never resolves `neo-agent-brain` statically.
+ * @param {Object} [options]
+ * @param {String} options.runtimeRoot Absolute Brain checkout or packaged organism root.
+ * @returns {Promise<Object>} Cached by resolved `runtimeRoot`.
+ */
+export function loadOwnModeContracts({runtimeRoot} = {}) {
+    if (typeof runtimeRoot !== 'string' || !path.isAbsolute(runtimeRoot)) {
+        throw new TypeError('Own-mode contracts require an explicit absolute runtimeRoot; no cwd fallback.')
+    }
+
+    const
+        absoluteRuntimeRoot = path.resolve(runtimeRoot),
+        contract            = ownModeContracts.get(absoluteRuntimeRoot);
+
+    if (contract) {
+        return contract
+    }
+
+    const loading = Promise.all([
+        import(pathToFileURL(path.join(absoluteRuntimeRoot, 'ai/services/fleet/loopbackPlaneIngress.mjs')).href),
+        import(pathToFileURL(path.join(absoluteRuntimeRoot, 'ai/services/fleet/ownModeSeatTokenProvisioner.mjs')).href)
+    ]).then(([ingress, provisioner]) => ({
+        assertLoopbackPlaneBase       : ingress.assertLoopbackPlaneBase,
+        ensureOwnModeSeatTokenRegistry: provisioner.ensureOwnModeSeatTokenRegistry,
+        normalizeLoopbackPlaneBase    : ingress.normalizeLoopbackPlaneBase,
+        startLoopbackPlaneIngress     : ingress.startLoopbackPlaneIngress
+    }));
+
+    ownModeContracts.set(absoluteRuntimeRoot, loading);
+
+    return loading
+}
+
+/**
  * @summary The runtime Brain children run on, with the env that makes it answer as Node. A packaged shell sets
  * `NEO_HARNESS_NODE_BIN` to its own Electron runtime, which without `ELECTRON_RUN_AS_NODE` starts the whole app,
  * the shell's run modes inherited. The flag rides with the runtime and goes after every caller's env, so no caller
@@ -229,6 +269,27 @@ export function besidePlaneRefusal(port) {
         error  = new Error(`a plane already runs on this machine (${detail}): the packaged harness cannot own an organism beside it`);
 
     error.code   = 'organism-beside-plane';
+    error.detail = detail;
+
+    return error
+}
+
+/**
+ * @summary Refusal when the own-mode loopback ingress port is already held: the harness never
+ * silently hops to an ephemeral port because detached seats rely on the canonical base URL.
+ * @param {Number|String} port The occupied local-plane ingress port.
+ * @returns {Error} `code: 'local-plane-port-held'`, with `detail` naming `localhost:<port>`.
+ */
+export function localPlanePortHeldRefusal(port, host = '127.0.0.1') {
+    const
+        displayHost = host === '::1' ? '[::1]' : host,
+        detail      = `${displayHost}:${port}`,
+        error       = new Error(
+            `local plane ingress port ${detail} is already in use — free the port or set ` +
+            'NEO_LOCAL_PLANE_PORT / NEO_FLEET_LOCAL_PLANE_BASE'
+        );
+
+    error.code   = 'local-plane-port-held';
     error.detail = detail;
 
     return error
@@ -800,19 +861,71 @@ export function resolveSmokeRoot({env, harnessDir, packaged, tempDir}) {
  * and may start, its Bridge there, never on the operator's.
  * @returns {Object} env fragment to merge over process.env
  */
+/**
+ * @summary Shared plane-member path placement beneath one data root so both packaged product boots
+ * and isolated checkout smoke runs satisfy `planeConfig.assertPlaneMemberCoherence` even when the
+ * host shell exports `NEO_PLANE_DATA_ROOT`.
+ * @param {String} dataRoot Target plane data root directory.
+ * @returns {Object} Plane-member path env fragment.
+ * @private
+ */
+function buildPlaneMemberPaths(dataRoot) {
+    const
+        graphPath = path.join(dataRoot, 'sqlite', 'memory-core-graph.sqlite'),
+        logsDir   = path.join(dataRoot, 'logs');
+
+    return {
+        NEO_PLANE_DATA_ROOT: dataRoot,
+
+        // Tier-1 plane members. The orchestrator's children follow its dir, not the canonical
+        // `orchestrator-daemon` name.
+        NEO_AI_DB_PATH                                     : graphPath,
+        NEO_AI_ORCHESTRATOR_DIR                            : path.join(dataRoot, 'orchestrator'),
+        NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH                  : path.join(dataRoot, 'seat-tokens', 'registry.json'),
+        NEO_CHROMA_DATA_DIR                                : path.join(dataRoot, 'chroma', 'unified'),
+        NEO_DEPLOYMENT_STATE_BRIDGE_SNAPSHOT_PATH          : path.join(dataRoot, 'deployment-state', 'snapshot.json'),
+        NEO_FLEET_DATA_DIR                                 : path.join(dataRoot, 'fleet'),
+        NEO_FLEET_INSTANCE_ROOT                            : path.join(dataRoot, 'fleet', 'instances'),
+        NEO_HEAP_OBSERVATION_DIR                           : path.join(dataRoot, 'heap-observation'),
+        NEO_HEARTBEAT_ALIVE_PATH                           : path.join(dataRoot, 'wake-daemon', 'heartbeat.alive'),
+        NEO_HEARTBEAT_LOCK_PATH                            : path.join(dataRoot, 'heartbeat-concurrency.lock'),
+        NEO_RECOVERY_ACTUATOR_HEAL_ATTEMPTS_PATH           : path.join(dataRoot, 'orchestrator', 'heal-attempts.json'),
+        NEO_RECOVERY_ACTUATOR_LMS_REPLACEMENT_FAILURES_PATH: path.join(dataRoot, 'orchestrator', 'lms-replacement-failures.json'),
+        NEO_RECOVERY_ACTUATOR_RUN_STATE_DIR                : path.join(dataRoot, 'orchestrator', 'recovery-runs'),
+        NEO_REM_RUN_STATE_DIR                              : path.join(dataRoot, 'rem-runs'),
+
+        // memory-core plane members: its graph is the SAME file as the orchestrator's
+        NEO_AI_DAEMON_DIR                           : path.join(dataRoot, 'wake-daemon'),
+        NEO_GOLDEN_PATH_ROUTE_ATTRIBUTION_LEDGER_DIR: path.join(dataRoot, 'orchestrator', 'route-attribution'),
+        NEO_HANDOFF_FILE_PATH                       : path.join(dataRoot, 'handoff', 'sandman_handoff.md'),
+        NEO_HOOK_PROJECTION_ROOT                    : path.join(dataRoot, 'hook-projections'),
+        NEO_LAZY_EDGES_QUEUE_PATH                   : path.join(dataRoot, 'memory-core', 'lazy-edges.jsonl'),
+        NEO_MEMORY_DB_PATH                          : graphPath,
+        NEO_MEMORY_EMBED_DAEMON_DIR                 : path.join(dataRoot, 'embed-daemon'),
+        NEO_MEMORY_LOG_PATH                         : logsDir,
+        NEO_MEMORY_WAL_DIR                          : path.join(dataRoot, 'memory-wal'),
+        NEO_MESSAGE_WAL_DAEMON_DIR                  : path.join(dataRoot, 'message-daemon'),
+        NEO_RLAIF_PATH                              : path.join(dataRoot, 'datasets', 'rlaif', 'trajectories.jsonl'),
+
+        // knowledge-base and neural-link plane members
+        NEO_KB_EMBEDDING_RESUME_STATE_DIR: path.join(dataRoot, 'kb-sync'),
+        NEO_KB_LOG_PATH                  : logsDir,
+        NEO_NL_LOG_PATH                  : logsDir
+    }
+}
+
 export function buildBrainProfile({isolationRoot, chromaPort, fleetPort, bridgePort}) {
     return {
-        // Mutable paths → instance-scoped leaves. NEO_BACKUP_PATH matters even with the sync lanes
-        // gated: the SCHEDULED task family (backup et al) is interval-driven with no enable gates,
-        // and a fresh state file makes it due immediately — the write target must be ours.
-        NEO_AI_DB_PATH          : path.join(isolationRoot, 'sqlite', 'memory-core-graph.sqlite'),
-        NEO_AI_ORCHESTRATOR_DIR : path.join(isolationRoot, 'orchestrator'),
-        NEO_BACKUP_PATH         : path.join(isolationRoot, 'backups'),
-        NEO_CHROMA_DATA_DIR_TEST: path.join(isolationRoot, 'chroma'),
-        NEO_FLEET_AGENTS_ROOT   : path.join(isolationRoot, 'fleet', 'agents'),
-        NEO_FLEET_DATA_DIR      : path.join(isolationRoot, 'fleet'),
-        NEO_REM_RUN_STATE_DIR   : path.join(isolationRoot, 'rem-runs'),
-        UNIT_TEST_MODE          : '1',
+        // Mutable paths → instance-scoped leaves. Spreading buildPlaneMemberPaths keeps all
+        // plane members coherent under isolationRoot even when host process.env sets NEO_PLANE_DATA_ROOT.
+        ...buildPlaneMemberPaths(isolationRoot),
+        NEO_BACKUP_PATH           : path.join(isolationRoot, 'backups'),
+        NEO_CHROMA_DATA_DIR_TEST  : path.join(isolationRoot, 'chroma'),
+        NEO_FLEET_AGENTS_ROOT     : path.join(isolationRoot, 'fleet', 'agents'),
+        NEO_MEMORY_DB_PATH_TEST   : path.join(isolationRoot, 'sqlite', 'memory-core-graph.sqlite'),
+        NEO_MEMORY_WAL_DIR_TEST   : path.join(isolationRoot, 'memory-wal'),
+        NEO_TELEMETRY_DB_PATH_TEST: path.join(isolationRoot, 'sqlite', 'telemetry.sqlite'),
+        UNIT_TEST_MODE            : '1',
 
         // The orchestrator role is DECLARED, never inherited — `authorityProfile` carries
         // no leaf default, so an undeclared role is a refused launch. `container-plane` is the
@@ -931,48 +1044,9 @@ export function buildPackagedBrainEnv({agentsRoot, backupRoot, dataRoot, graceMs
         throw new Error('buildPackagedBrainEnv: a backupRoot is required, since backups are placed apart from the plane (ADR 0019 §10.9)')
     }
 
-    const
-        graphPath = path.join(dataRoot, 'sqlite', 'memory-core-graph.sqlite'),
-        logsDir   = path.join(dataRoot, 'logs');
-
     return {
-        NEO_PLANE_DATA_ROOT: dataRoot,
-
-        // Tier-1 plane members. The orchestrator's children follow its dir, not the canonical
-        // `orchestrator-daemon` name.
-        NEO_AI_DB_PATH                                     : graphPath,
-        NEO_AI_ORCHESTRATOR_DIR                            : path.join(dataRoot, 'orchestrator'),
-        NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH                  : path.join(dataRoot, 'seat-tokens', 'registry.json'),
-        NEO_CHROMA_DATA_DIR                                : path.join(dataRoot, 'chroma', 'unified'),
-        NEO_DEPLOYMENT_STATE_BRIDGE_SNAPSHOT_PATH          : path.join(dataRoot, 'deployment-state', 'snapshot.json'),
-        NEO_FLEET_DATA_DIR                                 : path.join(dataRoot, 'fleet'),
-        NEO_FLEET_INSTANCE_ROOT                            : path.join(dataRoot, 'fleet', 'instances'),
-        NEO_FLEET_SHUTDOWN_BUDGET_MS                       : String(Math.max(1000, graceMs - marginMs)),
-        NEO_HEAP_OBSERVATION_DIR                           : path.join(dataRoot, 'heap-observation'),
-        NEO_HEARTBEAT_ALIVE_PATH                           : path.join(dataRoot, 'wake-daemon', 'heartbeat.alive'),
-        NEO_HEARTBEAT_LOCK_PATH                            : path.join(dataRoot, 'heartbeat-concurrency.lock'),
-        NEO_RECOVERY_ACTUATOR_HEAL_ATTEMPTS_PATH           : path.join(dataRoot, 'orchestrator', 'heal-attempts.json'),
-        NEO_RECOVERY_ACTUATOR_LMS_REPLACEMENT_FAILURES_PATH: path.join(dataRoot, 'orchestrator', 'lms-replacement-failures.json'),
-        NEO_RECOVERY_ACTUATOR_RUN_STATE_DIR                : path.join(dataRoot, 'orchestrator', 'recovery-runs'),
-        NEO_REM_RUN_STATE_DIR                              : path.join(dataRoot, 'rem-runs'),
-
-        // memory-core plane members: its graph is the SAME file as the orchestrator's
-        NEO_AI_DAEMON_DIR                           : path.join(dataRoot, 'wake-daemon'),
-        NEO_GOLDEN_PATH_ROUTE_ATTRIBUTION_LEDGER_DIR: path.join(dataRoot, 'orchestrator', 'route-attribution'),
-        NEO_HANDOFF_FILE_PATH                       : path.join(dataRoot, 'handoff', 'sandman_handoff.md'),
-        NEO_HOOK_PROJECTION_ROOT                    : path.join(dataRoot, 'hook-projections'),
-        NEO_LAZY_EDGES_QUEUE_PATH                   : path.join(dataRoot, 'memory-core', 'lazy-edges.jsonl'),
-        NEO_MEMORY_DB_PATH                          : graphPath,
-        NEO_MEMORY_EMBED_DAEMON_DIR                 : path.join(dataRoot, 'embed-daemon'),
-        NEO_MEMORY_LOG_PATH                         : logsDir,
-        NEO_MEMORY_WAL_DIR                          : path.join(dataRoot, 'memory-wal'),
-        NEO_MESSAGE_WAL_DAEMON_DIR                  : path.join(dataRoot, 'message-daemon'),
-        NEO_RLAIF_PATH                              : path.join(dataRoot, 'datasets', 'rlaif', 'trajectories.jsonl'),
-
-        // knowledge-base and neural-link plane members
-        NEO_KB_EMBEDDING_RESUME_STATE_DIR: path.join(dataRoot, 'kb-sync'),
-        NEO_KB_LOG_PATH                  : logsDir,
-        NEO_NL_LOG_PATH                  : logsDir,
+        ...buildPlaneMemberPaths(dataRoot),
+        NEO_FLEET_SHUTDOWN_BUDGET_MS: String(Math.max(1000, graceMs - marginMs)),
 
         // not plane members, both placed where the caller says: the backup target always, the
         // agents' seats only when the caller must contain them
@@ -1399,6 +1473,374 @@ export function awaitFleetReady({
         wireContract.catch(() => finish(new Error('fleet wire contract unavailable')));
         probe()
     })
+}
+
+/**
+ * @summary Resolves the loopback ingress bind `{host, port}` for local own-mode plane supervision
+ * from `NEO_FLEET_LOCAL_PLANE_BASE` or `NEO_LOCAL_PLANE_PORT`, falling back to `127.0.0.1:<fallback>`.
+ * @param {Object} [options]
+ * @param {Object} [options.env=process.env] Environment source.
+ * @param {Number} [options.fallback=DEFAULT_LOCAL_PLANE_PORT] Default port when neither env var is set.
+ * @param {Function} options.assertLoopbackBaseFn Loopback origin validator from `loopbackPlaneIngress`.
+ * @returns {{host: String, port: Number}} Validated loopback bind coordinates.
+ */
+export function resolveLocalPlaneBind({env = process.env, fallback = DEFAULT_LOCAL_PLANE_PORT, assertLoopbackBaseFn} = {}) {
+    const base = typeof env?.NEO_FLEET_LOCAL_PLANE_BASE === 'string' ? env.NEO_FLEET_LOCAL_PLANE_BASE.trim() : '';
+
+    if (base) {
+        if (typeof assertLoopbackBaseFn !== 'function') {
+            throw new TypeError('resolveLocalPlaneBind requires assertLoopbackBaseFn when NEO_FLEET_LOCAL_PLANE_BASE is set')
+        }
+
+        const
+            url  = new URL(assertLoopbackBaseFn(base)),
+            host = url.hostname === '[::1]' ? '::1' : url.hostname;
+
+        return {host, port: url.port ? Number(url.port) : 80}
+    }
+
+    const rawPort = typeof env?.NEO_LOCAL_PLANE_PORT === 'string' ? env.NEO_LOCAL_PLANE_PORT.trim() : '';
+
+    if (rawPort) {
+        const port = /^\d+$/.test(rawPort) ? Number(rawPort) : NaN;
+
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            throw new RangeError(`NEO_LOCAL_PLANE_PORT must be an integer in [1, 65535], got "${rawPort}"`)
+        }
+
+        return {host: '127.0.0.1', port}
+    }
+
+    return {host: '127.0.0.1', port: fallback}
+}
+
+/**
+ * @summary Resolves the loopback ingress TCP port for local own-mode plane supervision.
+ * @param {Object} [options]
+ * @returns {Number} Validated TCP port (`1..65535`).
+ */
+export function resolveLocalPlanePort(options = {}) {
+    return resolveLocalPlaneBind(options).port
+}
+
+/**
+ * @summary Pre-checks that the configured own-mode loopback ingress address is free before spawning
+ * any supervised child (orchestrator, MC, or KB), throwing `local-plane-port-held` if occupied.
+ * @param {Object} options
+ * @param {Object} [options.env=process.env] Environment source.
+ * @param {Number} [options.fallback=DEFAULT_LOCAL_PLANE_PORT] Default ingress port.
+ * @param {Function} [options.loadContracts=loadOwnModeContracts] Contract loader seam.
+ * @param {Function} [options.probePortFn=probePort] Loopback port probe seam.
+ * @param {String} options.runtimeRoot Absolute Brain checkout or packaged organism root.
+ * @returns {Promise<{host: String, port: Number}>} Verified-free bind coordinates.
+ */
+export async function assertLocalPlanePortFree({
+    env = process.env,
+    fallback = DEFAULT_LOCAL_PLANE_PORT,
+    loadContracts = loadOwnModeContracts,
+    probePortFn = probePort,
+    runtimeRoot
+} = {}) {
+    const
+        {assertLoopbackPlaneBase} = await loadContracts({runtimeRoot}),
+        bind                      = resolveLocalPlaneBind({assertLoopbackBaseFn: assertLoopbackPlaneBase, env, fallback});
+
+    if (await probePortFn({host: bind.host, port: bind.port})) {
+        throw localPlanePortHeldRefusal(bind.port, bind.host)
+    }
+
+    return bind
+}
+
+/**
+ * @summary Builds the child environment for a locally supervised Streamable HTTP MC or KB server
+ * bound to loopback with seat-token authentication.
+ * @param {Object} options
+ * @param {Object} [options.baseEnv={}] Base environment fragment to extend.
+ * @param {'mc'|'kb'} options.kind Server flavor; Memory Core disables in-process WAL drain.
+ * @param {String|null} [options.planeId=null] Optional canonical plane identifier (`NEO_PLANE_ID`).
+ * @param {Number} options.port Ephemeral loopback HTTP port for the child.
+ * @param {String} options.registryPath Path to the seat-token registry JSON file.
+ * @returns {Object} Environment object for the supervised MCP child.
+ */
+export function buildOwnModeMcpEnv({baseEnv = {}, kind, planeId = null, port, registryPath}) {
+    return {
+        ...baseEnv,
+        MCP_HTTP_PORT                    : String(port),
+        NEO_AUTH_MODE                    : 'seat-token',
+        NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+        NEO_MCP_LISTEN_HOST              : '127.0.0.1',
+        NEO_TRANSPORT                    : 'streamable-http',
+        ...(planeId ? {NEO_PLANE_ID: planeId} : {}),
+        ...(kind === 'mc' ? {
+            NEO_MEMORY_WAL_IN_PROCESS_DRAIN : 'false',
+            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN: 'false'
+        } : {})
+    }
+}
+
+/**
+ * @summary Awaits an HTTP MCP child's loopback port readiness while rejecting immediately if the
+ * child exits, errors, is canceled via `signal`, or exceeds `timeoutMs`.
+ * @param {Object} options
+ * @param {import('node:child_process').ChildProcess} options.child Supervised child process.
+ * @param {String} [options.host='127.0.0.1'] Loopback host to probe.
+ * @param {String} options.label Human-readable server label for diagnostics.
+ * @param {Number} [options.pollMs=200] Delay between port probes.
+ * @param {Function} [options.probePortFn=probePort] Injection seam for TCP probing.
+ * @param {Number} options.port Loopback port the child binds.
+ * @param {AbortSignal|null} [options.signal=null] Optional cancellation signal.
+ * @param {Number} [options.timeoutMs=30000] Readiness timeout in milliseconds.
+ * @returns {Promise<void>}
+ */
+export function awaitHttpMcpChildReady({
+    child,
+    host = '127.0.0.1',
+    label,
+    pollMs = 200,
+    probePortFn = probePort,
+    port,
+    signal = null,
+    timeoutMs = 30000
+}) {
+    return new Promise((resolve, reject) => {
+        let
+            pollTimer = null,
+            settled   = false,
+            timer     = null;
+
+        const finish = error => {
+            if (settled) {
+                return
+            }
+
+            settled = true;
+            clearTimeout(timer);
+            clearTimeout(pollTimer);
+            child.off('exit', onExit);
+            child.off('error', onError);
+            signal?.removeEventListener('abort', onAbort);
+            error ? reject(error) : resolve()
+        };
+
+        const
+            onAbort = () => finish(new Error(`${label} readiness wait was canceled`)),
+            onExit  = (code, exitSignal) => finish(new Error(`${label} exited before ready (code=${code} signal=${exitSignal})`)),
+            onError = error => finish(new Error(`${label} failed to spawn: ${error.message}`));
+
+        if (signal?.aborted) {
+            finish(new Error(`${label} readiness wait was canceled`));
+            return
+        }
+
+        if (child.exitCode !== null || child.signalCode) {
+            finish(new Error(`${label} exited before ready (code=${child.exitCode} signal=${child.signalCode})`));
+            return
+        }
+
+        timer = Number.isFinite(timeoutMs)
+            ? setTimeout(() => finish(new Error(`${label} did not listen on ${host}:${port} within ${timeoutMs}ms`)), timeoutMs)
+            : null;
+
+        child.once('exit', onExit);
+        child.once('error', onError);
+        signal?.addEventListener('abort', onAbort, {once: true});
+
+        const poll = async () => {
+            if (settled) {
+                return
+            }
+
+            let listening = false;
+
+            try {
+                listening = await probePortFn({host, port})
+            } catch {
+                listening = false
+            }
+
+            if (settled) {
+                return
+            }
+
+            if (listening && child.exitCode === null && !child.signalCode) {
+                finish();
+                return
+            }
+
+            pollTimer = setTimeout(poll, pollMs)
+        };
+
+        poll()
+    })
+}
+
+/**
+ * @summary Boots the own-mode local plane: ensures the seat-token registry exists before spawning
+ * supervised HTTP Memory Core and Knowledge Base servers on ephemeral loopback ports, waits for
+ * readiness, and exposes both at `/mc/*` and `/kb/*` behind the canonical loopback ingress.
+ * @param {Object} options
+ * @param {Function} [options.allocatePortFn=allocatePort] Ephemeral port allocator seam.
+ * @param {Function} [options.awaitChildReady=awaitHttpMcpChildReady] Child readiness waiter seam.
+ * @param {Object} [options.baseEnv={}] Base environment passed to spawned MCP children.
+ * @param {Object} [options.env=process.env] Environment consulted for ingress port resolution.
+ * @param {Boolean} [options.ephemeralIngress=false] Bind ingress on ephemeral port 0 (smoke runs).
+ * @param {Number} [options.fallbackPort=DEFAULT_LOCAL_PLANE_PORT] Default ingress port.
+ * @param {Function} [options.loadContracts=loadOwnModeContracts] Contract loader seam.
+ * @param {Function|null} [options.onLog=null] Child output sink.
+ * @param {String} [options.planeId='neo-local-canonical'] Canonical plane identifier.
+ * @param {Function} [options.probePortFn=probePort] Loopback port probe seam.
+ * @param {Function} options.registerChild Registers each spawned child in drain order.
+ * @param {String} options.registryPath Path to the seat-token registry JSON file.
+ * @param {String} options.runtimeRoot Absolute Brain checkout or packaged organism root.
+ * @param {AbortSignal|null} [options.signal=null] Cancellation signal for readiness waits.
+ * @param {Function} [options.startChild=startBrainChild] Child spawner seam.
+ * @param {Number} [options.timeoutMs=30000] Readiness timeout per MCP child.
+ * @returns {Promise<{kbPort: Number, localIngress: Object, localPlaneBase: String, localPlanePort: Number, mcPort: Number, planeEnv: Object, registryPath: String}>}
+ */
+export async function bootOwnModeLocalPlane({
+    allocatePortFn = allocatePort,
+    awaitChildReady = awaitHttpMcpChildReady,
+    baseEnv = {},
+    env = process.env,
+    ephemeralIngress = false,
+    fallbackPort = DEFAULT_LOCAL_PLANE_PORT,
+    loadContracts = loadOwnModeContracts,
+    onLog = null,
+    planeId = 'neo-local-canonical',
+    probePortFn = probePort,
+    registerChild,
+    registryPath,
+    runtimeRoot,
+    signal = null,
+    startChild = startBrainChild,
+    timeoutMs = 30000
+}) {
+    const
+        {assertLoopbackPlaneBase, ensureOwnModeSeatTokenRegistry, startLoopbackPlaneIngress} = await loadContracts({runtimeRoot}),
+        bind = ephemeralIngress
+            ? {host: '127.0.0.1', port: 0}
+            : resolveLocalPlaneBind({assertLoopbackBaseFn: assertLoopbackPlaneBase, env, fallback: fallbackPort});
+
+    if (bind.port !== 0 && await probePortFn({host: bind.host, port: bind.port})) {
+        throw localPlanePortHeldRefusal(bind.port, bind.host)
+    }
+
+    await ensureOwnModeSeatTokenRegistry({planeId, registryPath});
+
+    const
+        [mcPort, kbPort] = await Promise.all([allocatePortFn(), allocatePortFn()]),
+        mc               = startChild({
+            entry   : MEMORY_CORE_SERVER_ENTRY,
+            env     : buildOwnModeMcpEnv({baseEnv, kind: 'mc', planeId, port: mcPort, registryPath}),
+            onLog,
+            repoRoot: runtimeRoot
+        }),
+        kb               = startChild({
+            entry   : KNOWLEDGE_BASE_SERVER_ENTRY,
+            env     : buildOwnModeMcpEnv({baseEnv, kind: 'kb', planeId, port: kbPort, registryPath}),
+            onLog,
+            repoRoot: runtimeRoot
+        });
+
+    registerChild({child: mc, ...(mc.neoHarnessIdentity ?? {}), label: 'mc'});
+    registerChild({child: kb, ...(kb.neoHarnessIdentity ?? {}), label: 'kb'});
+
+    await Promise.all([
+        awaitChildReady({child: mc, label: 'memory-core', port: mcPort, probePortFn, signal, timeoutMs}),
+        awaitChildReady({child: kb, label: 'knowledge-base', port: kbPort, probePortFn, signal, timeoutMs})
+    ]);
+
+    let localIngress;
+
+    try {
+        localIngress = await startLoopbackPlaneIngress({host: bind.host, kbPort, mcPort, port: bind.port})
+    } catch (error) {
+        if (error?.code === 'EADDRINUSE' && bind.port !== 0) {
+            throw localPlanePortHeldRefusal(bind.port, bind.host)
+        }
+
+        throw error
+    }
+
+    return {
+        kbPort,
+        localIngress,
+        localPlaneBase: localIngress.baseUrl,
+        localPlanePort: localIngress.port,
+        mcPort,
+        planeEnv      : {
+            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
+            NEO_FLEET_LOCAL_PLANE_BASE       : localIngress.baseUrl
+        },
+        registryPath
+    }
+}
+
+/**
+ * @summary Validates and probes an explicit `NEO_FLEET_LOCAL_PLANE_BASE` for `attach`-mode launches,
+ * returning `null` when unset or failing closed if either `/mc/mcp` or `/kb/mcp` is not proved.
+ * @param {Object} options
+ * @param {Object} [options.env=process.env] Environment containing optional `NEO_FLEET_LOCAL_PLANE_BASE`.
+ * @param {Function} [options.fetchFn=fetch] HTTP probe seam.
+ * @param {Function} [options.loadContracts=loadOwnModeContracts] Contract loader seam.
+ * @param {String} options.runtimeRoot Absolute Brain checkout or packaged organism root.
+ * @param {Number} [options.timeoutMs=5000] Per-endpoint probe timeout in milliseconds.
+ * @returns {Promise<{localPlaneBase: String, planeEnv: Object}|null>}
+ */
+export async function resolveAttachLocalPlaneBase({
+    env = process.env,
+    fetchFn = fetch,
+    loadContracts = loadOwnModeContracts,
+    runtimeRoot,
+    timeoutMs = 5000
+} = {}) {
+    const raw = typeof env?.NEO_FLEET_LOCAL_PLANE_BASE === 'string' ? env.NEO_FLEET_LOCAL_PLANE_BASE.trim() : '';
+
+    if (!raw) {
+        return null
+    }
+
+    const
+        {assertLoopbackPlaneBase} = await loadContracts({runtimeRoot}),
+        base                      = assertLoopbackPlaneBase(raw);
+
+    for (const endpoint of ['/mc/mcp', '/kb/mcp']) {
+        let response;
+
+        try {
+            response = await fetchFn(`${base}${endpoint}`, {
+                body   : '{}',
+                headers: {
+                    accept        : 'application/json, text/event-stream',
+                    'content-type': 'application/json'
+                },
+                method : 'POST',
+                signal : AbortSignal.timeout(timeoutMs)
+            })
+        } catch (error) {
+            throw new Error(`attach-mode local plane endpoint ${endpoint} on ${base} could not be reached: ${error?.message ?? error}`)
+        }
+
+        const
+            status      = response?.status,
+            wwwAuth     = (response?.headers?.get?.('www-authenticate') || '').toLowerCase(),
+            contentType = (response?.headers?.get?.('content-type') || '').toLowerCase(),
+            isMcpBody   = contentType.includes('json') || contentType.includes('text/event-stream'),
+            proved      = (status === 401 && (wwwAuth.includes('bearer') || contentType.includes('json')))
+                || ((status === 200 || status === 400 || status === 405 || status === 406) && isMcpBody);
+
+        await response?.body?.cancel?.().catch(() => {});
+
+        if (!proved) {
+            throw new Error(`attach-mode local plane endpoint ${endpoint} on ${base} did not prove Streamable HTTP MCP (status=${status ?? 'unknown'})`)
+        }
+    }
+
+    return {
+        localPlaneBase: base,
+        planeEnv      : {NEO_FLEET_LOCAL_PLANE_BASE: base}
+    }
 }
 
 /**
