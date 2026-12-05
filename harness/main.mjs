@@ -58,6 +58,7 @@ import {
     buildPackagedBrainEnv,
     clearRunState,
     detectLiveBrain,
+    drainSupervisedBrainChildren,
     FLEET_SERVER_ENTRY,
     fleetReadyOrPlaneRefusal,
     markTransportStarting,
@@ -1103,15 +1104,31 @@ async function teardownBrain() {
     await brainState.walkControl?.close();
     brainState.walkControl = null;
 
+    let teardownError = null;
+
     if (!brainState.children.length) {
         if (brainState.localIngress) {
-            await brainState.localIngress.close();
-            brainState.localIngress = null
+            try {
+                await brainState.localIngress.close()
+            } catch (error) {
+                teardownError ??= error
+            } finally {
+                brainState.localIngress = null
+            }
         }
 
         if (brainState.planeIngress) {
-            await brainState.planeIngress.close();
-            brainState.planeIngress = null
+            try {
+                await brainState.planeIngress.close()
+            } catch (error) {
+                teardownError ??= error
+            } finally {
+                brainState.planeIngress = null
+            }
+        }
+
+        if (teardownError) {
+            throw teardownError
         }
 
         return null
@@ -1121,43 +1138,43 @@ async function teardownBrain() {
 
     brainState.children = [];
 
-    let report;
+    const {error: childDrainError, report} = await drainSupervisedBrainChildren({
+        children,
+        localIngress         : brainState.localIngress,
+        onLocalIngressCleared: () => { brainState.localIngress = null }
+    });
 
-    if (brainState.localIngress) {
-        const
-            fleetChildren = children.filter(entry => entry.label === 'fleet'),
-            restChildren  = children.filter(entry => entry.label !== 'fleet'),
-            fleetReport   = fleetChildren.length ? await stopBrainTree(fleetChildren) : {};
-
-        try {
-            await brainState.localIngress.close()
-        } finally {
-            brainState.localIngress = null
-        }
-
-        const restReport = restChildren.length ? await stopBrainTree(restChildren) : {};
-
-        report = {...fleetReport, ...restReport}
-    } else {
-        report = await stopBrainTree(children)
-    }
+    teardownError ??= childDrainError;
 
     // The Fleet starts its Bridge detached, outside every group the tree stops
     if (brainState.smokeBridgePort) {
         const port = brainState.smokeBridgePort;
 
         brainState.smokeBridgePort = null;
-        brainState.bridgeTeardown  = {...stopRunBridge({port}), released: await awaitPortReleased({port})}
+        try {
+            brainState.bridgeTeardown = {...stopRunBridge({port}), released: await awaitPortReleased({port})}
+        } catch (error) {
+            teardownError ??= error
+        }
     }
 
     if (brainState.planeIngress) {
-        await brainState.planeIngress.close();
-        brainState.planeIngress = null
+        try {
+            await brainState.planeIngress.close()
+        } catch (error) {
+            teardownError ??= error
+        } finally {
+            brainState.planeIngress = null
+        }
     }
 
     if (brainState.isolationRoot) {
         clearRunState({isolationRoot: brainState.isolationRoot});
         brainState.isolationRoot = null
+    }
+
+    if (teardownError) {
+        throw teardownError
     }
 
     return report

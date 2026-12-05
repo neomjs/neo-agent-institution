@@ -1806,6 +1806,67 @@ function parseAttachMcpEnvelope(text) {
 }
 
 /**
+ * @summary Drains owned children and local loopback ingress in strict own-mode shutdown order
+ * (`fleet` → `localIngress` → `kb`/`mc`/`orchestrator`), attempting every remaining stop even if
+ * an earlier stop or `localIngress.close()` rejects.
+ * @param {Object} options
+ * @param {Array<Object>} options.children Snapshot of registered children to stop.
+ * @param {{close: Function}|null} [options.localIngress=null] Active own-mode local ingress handle.
+ * @param {Function|null} [options.onLocalIngressCleared=null] Invoked in `finally` when ingress closes.
+ * @param {Function} [options.stopTree=stopBrainTree] Tree-stop seam for unit tests.
+ * @returns {Promise<{error: Error|null, report: Object}>} Merged stop report and first teardown error, if any.
+ */
+export async function drainSupervisedBrainChildren({
+    children,
+    localIngress = null,
+    onLocalIngressCleared = null,
+    stopTree = stopBrainTree
+}) {
+    if (!localIngress) {
+        try {
+            return {error: null, report: await stopTree(children)}
+        } catch (error) {
+            return {error, report: {}}
+        }
+    }
+
+    const
+        fleetChildren = children.filter(entry => entry.label === 'fleet'),
+        restChildren  = children.filter(entry => entry.label !== 'fleet');
+
+    let
+        fleetReport   = {},
+        restReport    = {},
+        teardownError = null;
+
+    if (fleetChildren.length) {
+        try {
+            fleetReport = await stopTree(fleetChildren)
+        } catch (error) {
+            teardownError ??= error
+        }
+    }
+
+    try {
+        await localIngress.close()
+    } catch (error) {
+        teardownError ??= error
+    } finally {
+        onLocalIngressCleared?.()
+    }
+
+    if (restChildren.length) {
+        try {
+            restReport = await stopTree(restChildren)
+        } catch (error) {
+            teardownError ??= error
+        }
+    }
+
+    return {error: teardownError, report: {...fleetReport, ...restReport}}
+}
+
+/**
  * @summary Runs one Brain boot attempt and drains any partially spawned children or listeners on
  * failure while preserving the original failure cause and message.
  * @param {Object} options
@@ -1888,17 +1949,23 @@ export async function resolveAttachLocalPlaneBase({
 
         try {
             response = await fetchFn(`${base}${endpoint}`, {
-                body   : initBody,
-                headers: {
+                body    : initBody,
+                headers : {
                     accept        : 'application/json, text/event-stream',
                     ...(token ? {authorization: `Bearer ${token}`} : {}),
                     'content-type': 'application/json'
                 },
-                method : 'POST',
-                signal : AbortSignal.timeout(timeoutMs)
+                method  : 'POST',
+                redirect: 'error',
+                signal  : AbortSignal.timeout(timeoutMs)
             })
         } catch (error) {
             throw new Error(`attach-mode local plane endpoint ${endpoint} on ${base} could not be reached: ${error?.message ?? error}`)
+        }
+
+        if (response?.redirected) {
+            await response?.body?.cancel?.().catch(() => {});
+            throw new Error(`attach-mode local plane endpoint ${endpoint} on ${base} redirected off the validated loopback origin`)
         }
 
         const
@@ -1922,12 +1989,13 @@ export async function resolveAttachLocalPlaneBase({
 
             if (proved && sessionId) {
                 await fetchFn(`${base}${endpoint}`, {
-                    headers: {
+                    headers : {
                         ...(token ? {authorization: `Bearer ${token}`} : {}),
                         'mcp-session-id': sessionId
                     },
-                    method : 'DELETE',
-                    signal : AbortSignal.timeout(timeoutMs)
+                    method  : 'DELETE',
+                    redirect: 'error',
+                    signal  : AbortSignal.timeout(timeoutMs)
                 }).then(res => res?.body?.cancel?.().catch(() => {})).catch(() => {})
             }
         } else if (status === 401 && !token && /\bbearer\b/i.test(wwwAuth) && /\berror="invalid_token"/i.test(wwwAuth) && contentType.includes('json')) {
@@ -1951,16 +2019,22 @@ export async function resolveAttachLocalPlaneBase({
 
         try {
             nonMcpResponse = await fetchFn(`${base}/__neo-attach-probe-non-mcp__`, {
-                body   : initBody,
-                headers: {
+                body    : initBody,
+                headers : {
                     accept        : 'application/json, text/event-stream',
                     'content-type': 'application/json'
                 },
-                method : 'POST',
-                signal : AbortSignal.timeout(timeoutMs)
+                method  : 'POST',
+                redirect: 'error',
+                signal  : AbortSignal.timeout(timeoutMs)
             })
         } catch (error) {
             throw new Error(`attach-mode local plane ingress probe on ${base} failed: ${error?.message ?? error}`)
+        }
+
+        if (nonMcpResponse?.redirected) {
+            await nonMcpResponse?.body?.cancel?.().catch(() => {});
+            throw new Error(`attach-mode local plane ingress probe on ${base} redirected off the validated loopback origin`)
         }
 
         const nonMcpStatus = nonMcpResponse?.status;
