@@ -92,6 +92,22 @@ test.describe('AgentCard avatar keeper — a faceless record shows a monogram, a
         expect(monogram.cls.some(cls => /^fm-family-(claude|gpt|gemini|human|kimi)$/.test(cls)), 'no real family class').toBe(false)
     });
 
+    test('an unclassified plane family falls back to single-vendor harness ink on the monogram without mutating record.family', () => {
+        const record = {...faceless(), family: 'unknown', harnessType: 'codex-desktop'};
+
+        card = Neo.create(AgentCard, {appName, record});
+
+        const monogram = card.getReference('card-monogram');
+
+        expect(monogram.cls).toContain('fm-family-gpt');
+        expect(monogram.cls).not.toContain('fm-family-unclassified');
+        expect(record.family, 'DTO family stays untouched for plane authority surfaces').toBe('unknown');
+
+        card.record = {...faceless(), family: 'unknown', harnessType: 'opencode'};
+        expect(monogram.cls).toContain('fm-family-unclassified');
+        expect(monogram.cls.some(cls => /^fm-family-(claude|gpt|gemini|human|kimi)$/.test(cls))).toBe(false)
+    });
+
     test('the monogram reads two initials, a lone word\'s first two letters, or nothing', () => {
         expect(AgentCard.monogramFor('Alexander Constantine Maximilianus')).toBe('AC');
         expect(AgentCard.monogramFor('Eulalia Fontaine-Marchbanks')).toBe('EF');

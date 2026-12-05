@@ -527,6 +527,25 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
         detail.destroy()
     });
 
+    test('single-vendor harnessType colors the detail FamilyRail when plane family is unknown, while plane family wins and multi-provider stays unclassified', () => {
+        const detail = createDetail({agentId: 'outside-seat', family: 'unknown', harnessType: 'claude-desktop', state: 'ok'}),
+              rail   = () => detail.down({ntype: 'fm-family-rail'});
+
+        expect(rail().family).toBe('claude');
+        expect(rail().cls).toContain('fm-family-claude');
+        expect(detail.record.family, 'plane DTO family stays unknown').toBe('unknown');
+
+        applySet(detail, {family: 'gpt'});
+        expect(rail().family).toBe('gpt');
+        expect(rail().cls).toContain('fm-family-gpt');
+
+        applySet(detail, {family: 'unknown', harnessType: 'native-neo'});
+        expect(rail().family).toBeNull();
+        expect(rail().cls).toContain('fm-family-unclassified');
+
+        detail.destroy()
+    });
+
     test('a null displayName falls back to the durable id, never a blank name slot', () => {
         const detail = createDetail({agentId: 'neo-gpt-emmy', displayName: null, state: 'ok'});
 

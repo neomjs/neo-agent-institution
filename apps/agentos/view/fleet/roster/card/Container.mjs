@@ -687,9 +687,10 @@ class AgentCard extends Container {
             // severity = weight: the exceptional resolved states take ink + weight on the word
             hot           = displayState === 'wedged' || displayState === 'limited',
             // a confirmed preparation keeps the toggle open as Cancel start; it closes while a cancel is in flight
-            disabled      = (Boolean(pendingAction) && !(preparation && pendingAction !== 'stop')) || !runtimeWired || controlReason?.kind === 'unauthorized';
+            disabled      = (Boolean(pendingAction) && !(preparation && pendingAction !== 'stop')) || !runtimeWired || controlReason?.kind === 'unauthorized',
+            displayFamily = FamilyTokens.resolveDisplayFamily(record.family, record.harnessType);
 
-        me.getReference('family-rail').family = record.family ?? null;
+        me.getReference('family-rail').family = displayFamily;
 
         me.getReference('state-dot').set({
             // a pulse means a first-hand observation: an ok state pulses only when the runtime fact is
@@ -853,7 +854,7 @@ class AgentCard extends Container {
         const
             face        = record.avatarUrl || null,
             monogram    = me.getReference('card-monogram'),
-            familyClass = FamilyTokens.familyClass(record.family) ?? 'fm-family-unclassified';
+            familyClass = FamilyTokens.familyClass(displayFamily) ?? 'fm-family-unclassified';
 
         me.getReference('card-avatar').set({
             alt   : record.displayName ?? '',

@@ -17,6 +17,7 @@ import TabContainer                         from '../../../../../node_modules/ne
 import ThoughtStreamBodyContainer           from './ThoughtStreamBodyContainer.mjs';
 import AgentFreshness                       from '../../../util/AgentFreshness.mjs';
 import Controller                           from './Controller.mjs';
+import FamilyTokens                         from '../../../util/FamilyTokens.mjs';
 import HarnessChoice                        from '../../../util/HarnessChoice.mjs';
 import HeldPullRequests                     from '../../../store/HeldPullRequests.mjs';
 import OpenWorkSeat                         from '../../../util/OpenWorkSeat.mjs';
@@ -675,7 +676,7 @@ class AgentDetail extends Container {
             display = SourceHealth.resolveFleetDisplayState(record),
             agentId = record.agentId ?? '';
 
-        me.getReference('family-rail').family = record.family ?? null;
+        me.getReference('family-rail').family = FamilyTokens.resolveDisplayFamily(record.family, record.harnessType);
 
         me.getReference('state-dot').set({
             live : display.state === 'ok' && runtime.confidence === 'observed',
