@@ -217,6 +217,19 @@ class FleetAgent extends Model {
             name        : 'nextRuntimeGeneration',
             defaultValue: null
         }, {
+            // The running seat's pinned harness generation ({generationId, shortVersion, buildVersion}); null when stopped or omitted by an older Brain.
+            name        : 'harnessGeneration',
+            defaultValue: null
+        }, {
+            // The family's admitted harness generation selected for the next managed Start; null when not using admitted generations or omitted.
+            name        : 'selectedHarnessGeneration',
+            defaultValue: null
+        }, {
+            // True when the running seat's pinned harness generation lags its family's selected generation.
+            name        : 'harnessUpdateAvailable',
+            type        : 'Boolean',
+            defaultValue: false
+        }, {
             // Current public MCP intent from the same roster DTO; null means not read, while
             // mcpServers:null inside a present snapshot follows the canonical catalog defaults.
             name        : 'mcpSettings',

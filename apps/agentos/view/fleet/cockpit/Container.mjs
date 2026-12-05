@@ -127,6 +127,7 @@ class FleetCockpit extends VesselContainer {
                 bind     : {
                     adapterState      : data => data.gridAdapterState,
                     daemonFault       : data => data.daemonFault,
+                    harnessGenerations: data => data.harnessGenerations,
                     openWork          : data => data.openWork,
                     planeAdmission    : data => data.planeAdmission,
                     stageOutcome      : data => data.stageLaunch,
@@ -218,7 +219,7 @@ class FleetCockpit extends VesselContainer {
                 reference : 'agent-detail',
                 autoHidden: true,
                 listeners : {lifecycleIntent: 'onAgentLifecycleIntent', seatRenamed: 'onSeatRenamed'},
-                bind      : {...boundAgentOsBind}
+                bind      : {...boundAgentOsBind, rosterState: data => data.gridAdapterState}
             },
             perspectives: {
                 module    : () => import('../perspectives/Container.mjs'),
@@ -912,6 +913,7 @@ class FleetCockpit extends VesselContainer {
                     // the roster admission instant the owner holds: a pane projected after the
                     // roster landed ages its roster-read panes from the real observation
                     rosterObservedAt: controller.rosterObservedAt,
+                    rosterState     : me.getStateProvider?.()?.getData?.('gridAdapterState') ?? null,
                     // the owner-held recent-turns answer: a pane projected after the read landed shows
                     // the seat's stream at once instead of waiting for the next cadence pass
                     recentTurns     : controller.recentTurnsReader?.snapshot ?? null,

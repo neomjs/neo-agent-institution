@@ -1,6 +1,7 @@
 import BrainHealthRead     from '../../../util/BrainHealthRead.mjs';
 import FleetActivityEvents from '../../../store/FleetActivityEvents.mjs';
 import FleetAdmission      from '../../../util/FleetAdmission.mjs';
+import HarnessGenerations  from '../../../util/HarnessGenerations.mjs';
 import Provider            from '../../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 import SpineBanner         from '../../../util/SpineBanner.mjs';
 import ViewerWakeFeed      from '../../../store/ViewerWakeFeed.mjs';
@@ -106,6 +107,13 @@ class StateProvider extends Provider {
             /* The ROSTER surface's truths (`gridAdapterState`, `gridConnection`,
                `gridDegradedReason`) are the Viewport provider's: a re-declaration here would shadow
                that owner, and setData's closest-owner walk reaches it on its own. */
+            /**
+             * Managed harness family generation state from the latest admitted roster snapshot
+             * (`{entries, state: 'cold' | 'live' | 'unsupported'}`). Leaf-complete so StateProvider
+             * drills and updates both leaves cleanly across profile retirements and older Brains.
+             * @member {Object} harnessGenerations
+             */
+            harnessGenerations: HarnessGenerations.blankEnvelope(),
             /**
              * The cockpit's projected perspective list — the declared duties, then every capture,
              * and the latest verdicts — written by the cockpit's `publishPerspectives`; the

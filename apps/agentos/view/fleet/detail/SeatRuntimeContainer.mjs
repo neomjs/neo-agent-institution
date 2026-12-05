@@ -1,8 +1,9 @@
-import Button         from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Container      from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import SeatCredential from '../../../util/SeatCredential.mjs';
-import SeatExitReason from '../../../util/SeatExitReason.mjs';
-import SourceHealth   from '../../../util/SourceHealth.mjs';
+import Button             from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Container          from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import HarnessGenerations from '../../../util/HarnessGenerations.mjs';
+import SeatCredential     from '../../../util/SeatCredential.mjs';
+import SeatExitReason     from '../../../util/SeatExitReason.mjs';
+import SourceHealth       from '../../../util/SourceHealth.mjs';
 
 /**
  * @class AgentOS.view.fleet.detail.SeatRuntimeContainer
@@ -22,6 +23,8 @@ class SeatRuntimeContainer extends Container {
         record_: null,
         /** @member {Number|null} now_=null @reactive */
         now_: null,
+        /** @member {String|null} rosterState_=null @reactive */
+        rosterState_: null,
         /** @member {Boolean} detailsVisible_=false @reactive */
         detailsVisible_: false,
         /** @member {Object} layout @reactive */
@@ -35,6 +38,8 @@ class SeatRuntimeContainer extends Container {
             ntype: 'component', reference: 'next-runtime', flex: 'none'
         }, {
             ntype: 'component', reference: 'installed-runtime', flex: 'none'
+        }, {
+            ntype: 'component', cls: ['fm-runtime-harness'], reference: 'harness-runtime', flex: 'none', hidden: true
         }, {
             ntype: 'container', cls: ['fm-runtime-actions'], flex: 'none', layout: {ntype: 'hbox', wrap: 'wrap'},
             items: [{
@@ -88,9 +93,15 @@ class SeatRuntimeContainer extends Container {
         this.isConstructed && this.applyRecord();
     }
 
-    /** @summary Repaints same-record Store updates as well as selection changes. @param {Object|null} record @param {Number|null} [now=this.now] */
-    updateRecord(record, now = this.now) {
+    /** @summary Re-qualifies retained harness and restart readiness when roster freshness changes. */
+    afterSetRosterState() {
+        this.isConstructed && this.applyRecord();
+    }
+
+    /** @summary Repaints same-record Store updates as well as selection changes. @param {Object|null} record @param {Number|null} [now=this.now] @param {String|null} [rosterState=this.rosterState] */
+    updateRecord(record, now = this.now, rosterState = this.rosterState) {
         if (now !== this.now) this.now = now;
+        if (rosterState !== this.rosterState) this.rosterState = rosterState;
         if (this.record === record) this.applyRecord();
         else this.record = record;
     }
@@ -124,9 +135,16 @@ class SeatRuntimeContainer extends Container {
         installedLine.text = installedId ? `Installed${wired ? '' : ' (last reported)'}: ${installedId.slice(0, 12)}.${nextId ? ' Next Start differs from this package.' : ''}`
             : installed ? 'The installed package could not be verified.' : 'Installed generation not reported.';
 
+        const harness = HarnessGenerations.seatSummary(record, {rosterState: this.rosterState, wired});
+        this.getReference('harness-runtime').set({
+            cls   : ['fm-runtime-harness', ...(harness.drifted ? ['is-drifted'] : []), ...(harness.stale ? ['is-stale'] : [])],
+            hidden: harness.hidden,
+            text  : harness.text
+        });
+
         const restart = this.getReference('restart-runtime');
         restart.set({hidden: !matched || record.state === 'off' || current?.pin === 'released' || currentId === nextId && current?.pin === 'held',
-            disabled: !wired || !record.agentId || Boolean(record.pendingAction) || record.controlReason?.kind === 'unauthorized' ||
+            disabled: !wired || this.rosterState === 'stale' || !record.agentId || Boolean(record.pendingAction) || record.controlReason?.kind === 'unauthorized' ||
                 record.launchable === false || Boolean(record.launchRefusal)});
         const capability = record.nativeWakeSetup, family = record.harnessType;
         const eligible = wired && record.state === 'ok' && !record.launchRefusal &&

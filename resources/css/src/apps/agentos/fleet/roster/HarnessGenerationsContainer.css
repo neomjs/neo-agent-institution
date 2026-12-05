@@ -1,0 +1,302 @@
+/* Fleet roster Harness Generations panel — compact per-family summary bar over expandable
+   Store-backed family cards. Uses only --fm-* design tokens (TOKENS.md §04) so dark and light
+   themes stay AA-compliant and long refusal codes wrap cleanly inside their card at every width. */
+.fm-harness-generations {
+    container-type: inline-size;
+    flex          : none;
+    gap           : var(--fm-space-2);
+    padding       : var(--fm-space-2) var(--fm-space-3);
+    background    : var(--fm-panel-2);
+    border        : 1px solid var(--fm-line-soft);
+    border-radius : 8px;
+    color         : var(--fm-ink);
+
+    &.is-degraded {
+        border-color     : color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line-soft));
+        border-left-width: var(--fm-chip-mark-w);
+        border-left-color: var(--fm-state-wedged);
+        background       : color-mix(in srgb, var(--fm-state-wedged) 6%, var(--fm-panel-2));
+    }
+
+    &.is-unsupported {
+        padding   : var(--fm-space-1) var(--fm-space-3);
+        background: transparent;
+        border    : 1px dashed var(--fm-line-soft);
+    }
+
+    &.is-stale {
+        background  : transparent;
+        border-style: dashed;
+    }
+
+    .fm-harness-bar {
+        column-gap: var(--fm-space-2);
+        row-gap   : var(--fm-space-1);
+        min-width : 0;
+    }
+
+    .fm-harness-eyebrow {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking);
+        text-transform: uppercase;
+        white-space   : nowrap;
+    }
+
+    .fm-harness-stale {
+        border       : 1px dashed var(--fm-line-soft);
+        border-radius: 999px;
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-micro);
+        padding      : var(--fm-chip-pad-y) var(--fm-chip-pad-x);
+        white-space  : nowrap;
+    }
+
+    .fm-harness-chips {
+        display    : flex;
+        flex-wrap  : wrap;
+        align-items: center;
+        gap        : var(--fm-space-1);
+        min-width  : 0;
+    }
+
+    .fm-harness-chip {
+        --fm-harness-mark: var(--fm-state-off);
+
+        display      : inline-flex;
+        align-items  : center;
+        gap          : var(--fm-space-1);
+        padding      : var(--fm-chip-pad-y) var(--fm-chip-pad-x);
+        border       : 1px solid var(--fm-line-soft);
+        border-radius: 999px;
+        background   : var(--fm-panel);
+        color        : var(--fm-ink);
+        font         : var(--fm-text-micro);
+        max-width    : 100%;
+        overflow-wrap: break-word;
+
+        &::before {
+            content      : "";
+            flex         : none;
+            width        : 6px;
+            height       : 6px;
+            border-radius: 50%;
+            background   : var(--fm-harness-mark);
+        }
+
+        &.is-ok {
+            --fm-harness-mark: var(--fm-state-ok);
+        }
+
+        &.is-warn {
+            --fm-harness-mark: var(--fm-state-idle);
+            border-color     : color-mix(in srgb, var(--fm-state-idle) 55%, var(--fm-line-soft));
+        }
+
+        &.is-bad {
+            --fm-harness-mark: var(--fm-state-wedged);
+            border-color     : color-mix(in srgb, var(--fm-state-wedged) 65%, var(--fm-line-soft));
+            background       : color-mix(in srgb, var(--fm-state-wedged) 12%, var(--fm-panel));
+            font-weight      : 600;
+        }
+
+        &.is-quiet {
+            color: var(--fm-ink-dim);
+        }
+    }
+
+    .fm-harness-unsupported,
+    .fm-harness-empty {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-micro);
+        overflow-wrap: anywhere;
+    }
+
+    .fm-harness-toggle {
+        font       : var(--fm-text-micro);
+        margin-left: auto;
+    }
+
+    .fm-harness-callout {
+        padding      : var(--fm-space-1) var(--fm-space-2);
+        border-left  : var(--fm-chip-mark-w) solid var(--fm-state-wedged);
+        background   : color-mix(in srgb, var(--fm-state-wedged) 10%, var(--fm-panel));
+        color        : var(--fm-ink);
+        font         : var(--fm-text-detail);
+        overflow-wrap: anywhere;
+    }
+
+    .fm-harness-details {
+        gap        : var(--fm-space-2);
+        border-top : 1px solid var(--fm-line-soft);
+        padding-top: var(--fm-space-2);
+        min-width  : 0;
+    }
+
+    .fm-harness-hint {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-detail);
+        overflow-wrap: anywhere;
+    }
+}
+
+.fm-harness-generation-list.neo-list {
+    --neo-list-container-list-color        : var(--fm-ink);
+    --neo-list-item-background-color       : var(--fm-panel);
+    --neo-list-item-background-color-active: var(--fm-panel);
+    --neo-list-item-background-color-hover : var(--fm-panel);
+    --neo-list-item-padding                : var(--fm-space-2) var(--fm-space-3);
+
+    background           : transparent;
+    display              : grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap                  : var(--fm-space-2);
+    list-style           : none;
+    margin               : 0;
+    max-height           : 24vh;
+    overflow-y           : auto;
+    padding              : 0;
+    min-width            : 0;
+
+    .neo-list-item.fm-harness-card {
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--fm-space-2);
+        border        : 1px solid var(--fm-line-soft);
+        border-radius : var(--fm-chip-radius);
+        color         : var(--fm-ink);
+        cursor        : default;
+        min-width     : 0;
+        overflow-wrap : anywhere;
+        white-space   : normal;
+
+        &.is-bad {
+            border-color: color-mix(in srgb, var(--fm-state-wedged) 55%, var(--fm-line-soft));
+        }
+
+        &.is-warn {
+            border-color: color-mix(in srgb, var(--fm-state-idle) 50%, var(--fm-line-soft));
+        }
+    }
+
+    .fm-harness-card-head {
+        display        : flex;
+        align-items    : center;
+        justify-content: space-between;
+        flex-wrap      : wrap;
+        gap            : var(--fm-space-1);
+    }
+
+    .fm-harness-card-family {
+        color: var(--fm-ink);
+        font : var(--fm-text-display);
+    }
+
+    .fm-harness-card-badge {
+        --fm-badge-mark: var(--fm-state-off);
+
+        display      : inline-flex;
+        align-items  : center;
+        gap          : var(--fm-space-1);
+        padding      : var(--fm-chip-pad-y) var(--fm-chip-pad-x);
+        border       : 1px solid var(--fm-line-soft);
+        border-radius: 999px;
+        font         : var(--fm-text-micro);
+        color        : var(--fm-ink-dim);
+        white-space  : nowrap;
+
+        &::before {
+            content      : "";
+            flex         : none;
+            width        : 6px;
+            height       : 6px;
+            border-radius: 50%;
+            background   : var(--fm-badge-mark);
+        }
+
+        &.is-ok {
+            --fm-badge-mark: var(--fm-state-ok);
+            border-color   : color-mix(in srgb, var(--fm-state-ok) 45%, var(--fm-line-soft));
+            color          : var(--fm-ink);
+        }
+
+        &.is-warn {
+            --fm-badge-mark: var(--fm-state-idle);
+            border-color   : color-mix(in srgb, var(--fm-state-idle) 55%, var(--fm-line-soft));
+            color          : var(--fm-ink);
+        }
+
+        &.is-bad {
+            --fm-badge-mark: var(--fm-state-wedged);
+            border-color   : color-mix(in srgb, var(--fm-state-wedged) 60%, var(--fm-line-soft));
+            background     : color-mix(in srgb, var(--fm-state-wedged) 14%, transparent);
+            color          : var(--fm-ink);
+            font-weight    : 600;
+        }
+    }
+
+    .fm-harness-card-facts {
+        display              : grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        column-gap           : var(--fm-space-2);
+        row-gap              : var(--fm-space-1);
+        margin               : 0;
+        font                 : var(--fm-text-micro);
+
+        dt {
+            color: var(--fm-ink-dim);
+        }
+
+        dd {
+            margin       : 0;
+            color        : var(--fm-ink);
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .fm-harness-card-optin {
+        margin       : 0;
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-detail);
+        overflow-wrap: anywhere;
+    }
+
+    .fm-harness-card-alert {
+        margin       : 0;
+        padding      : var(--fm-space-1) var(--fm-space-2);
+        border-left  : var(--fm-chip-mark-w) solid var(--fm-state-wedged);
+        background   : color-mix(in srgb, var(--fm-state-wedged) 10%, transparent);
+        color        : var(--fm-ink);
+        font         : var(--fm-text-micro);
+        overflow-wrap: anywhere;
+    }
+
+    .fm-harness-card-rejections {
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--fm-space-1);
+        border-top    : 1px solid var(--fm-line-soft);
+        padding-top   : var(--fm-space-1);
+    }
+
+    .fm-harness-card-rejections-label {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking);
+        text-transform: uppercase;
+    }
+
+    .fm-harness-card-rejections-list {
+        margin        : 0;
+        padding-left  : var(--fm-space-3);
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--fm-space-1);
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-micro);
+    }
+
+    .fm-harness-card-rejection-item {
+        overflow-wrap: anywhere;
+    }
+}

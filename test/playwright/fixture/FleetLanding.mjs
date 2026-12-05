@@ -30,6 +30,11 @@ class FleetLanding extends Base {
          */
         roster_: {[isDescriptor]: true, value: null, isEqual: () => false},
         /**
+         * Same-profile roster refresh failure to push through `degradeWiredSurface('grid', ...)`, `{message}`.
+         * @member {Object|null} rosterError_=null
+         */
+        rosterError_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
          * The activity to land, `{events}` shaped like the stream's snapshot.
          * @member {Object|null} activity_=null
          */
@@ -195,7 +200,17 @@ class FleetLanding extends Base {
      * @param {Object|null} value
      */
     afterSetRoster(value) {
-        value && this.landRoster(value.rows)
+        value && this.landRoster(value.rows, value.harnessGenerations)
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetRosterError(value) {
+        if (value) {
+            const {owner} = this;
+            owner.degradeWiredSurface('grid', new Error(value.message || 'roster refresh failed'), owner.getReference('fleet-grid'))
+        }
     }
 
     /**
@@ -231,13 +246,14 @@ class FleetLanding extends Base {
     }
 
     /**
-     * The rows, admitted as an answer of the bridge in hand.
+     * The rows (and optional harnessGenerations), admitted as an answer of the bridge in hand.
      * @param {Object[]} rows
+     * @param {Object[]|null} [harnessGenerations]
      */
-    landRoster(rows) {
+    landRoster(rows, harnessGenerations) {
         const {owner} = this;
 
-        owner.admitRoster({profileId: owner.bridge?.profileId ?? null, rows})
+        owner.admitRoster({harnessGenerations, profileId: owner.bridge?.profileId ?? null, rows})
     }
 
     /**

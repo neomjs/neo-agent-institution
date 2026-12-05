@@ -122,8 +122,19 @@ export async function landFleetActivity(page, events) {
  * @param {Object[]} rows The roster store's record shape.
  * @returns {Promise<void>}
  */
-export async function landFleetRoster(page, rows) {
-    await landFleet(page, {roster: {rows}})
+export async function landFleetRoster(page, rows, harnessGenerations) {
+    await landFleet(page, {roster: {harnessGenerations, rows}})
+}
+
+/**
+ * @summary Degrades the live roster surface in the mounted cockpit through the same-profile
+ * `LivenessController#degradeWiredSurface('grid', ...)` failure path so stale retention can be tested.
+ * @param {Object} page The Playwright page.
+ * @param {String} [message='roster refresh failed']
+ * @returns {Promise<void>}
+ */
+export async function degradeFleetRoster(page, message = 'roster refresh failed') {
+    await landFleet(page, {rosterError: {message}})
 }
 
 /**

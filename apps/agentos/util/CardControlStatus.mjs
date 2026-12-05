@@ -1,4 +1,5 @@
 import Base                from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import HarnessGenerations  from './HarnessGenerations.mjs';
 import SeatCredential      from './SeatCredential.mjs';
 import SeatDependencies    from './SeatDependencies.mjs';
 import SeatGitIdentity     from './SeatGitIdentity.mjs';
@@ -105,10 +106,17 @@ class CardControlStatus extends Base {
                 !(pendingAction || controlReason || wrongFolder || modelRefusal || credentialPassive || admissionLine || sessionLine)
                 ? SeatDependencies.cardLine(record.dependencyOutcomes, record.repoSlug)
                 : null,
+            // a running seat whose pinned harness lags the family's selected generation surfaces a
+            // quiet update-ready line and restart tooltip without auto-restarting the seat; when the
+            // roster is stale or runtime is unwired, qualify the retained reading and withhold restart readiness
+            harnessDriftLine   = resolved.state !== 'off' &&
+                !(pendingAction || controlReason || wrongFolder || modelRefusal || credentialPassive || admissionLine || sessionLine || skillsLine)
+                ? HarnessGenerations.seatDrift(record, {rosterState, runtime: sources.runtime})
+                : null,
             winningCredential  = credentialStart ?? credentialBlocking ?? (!exitLine && !admissionLine ? credentialExpiring : null),
             live               = Boolean(
                 pendingAction || controlReason || preparation || sessionLine || modelRefusal ||
-                credentialPassive || admissionLine || skillsLine || exitLine
+                credentialPassive || admissionLine || skillsLine || harnessDriftLine || exitLine
             ),
             // the runtime-source gating is already shown by the disabled controls + the source strip
             // ("RUN not nominal"), so the status line never duplicates it; pending takes visual priority
@@ -127,7 +135,7 @@ class CardControlStatus extends Base {
                                 : credentialStart
                                     ? credentialStart.text
                                     : !controlReason
-                                        ? credentialBlocking?.text ?? exitLine?.text ?? admissionLine?.text ?? credentialExpiring?.text ?? sessionLine?.text ?? skillsLine?.text ?? ''
+                                        ? credentialBlocking?.text ?? exitLine?.text ?? admissionLine?.text ?? credentialExpiring?.text ?? sessionLine?.text ?? skillsLine?.text ?? harnessDriftLine?.text ?? ''
                                         : controlReason.kind === 'timeout'
                                             ? `${controlReason.action}… no answer yet`
                                             : controlReason.kind === 'cleanup'
@@ -162,18 +170,20 @@ class CardControlStatus extends Base {
                               (!controlReason ? credentialExpiring?.title : null) ??
                               sessionLine?.title ??
                               skillsLine?.title ??
+                              harnessDriftLine?.title ??
                               (text ? text + identityNote : null)),
             cls                = [
                 'fm-card-control-status',
                 ...(sessionLine ? [`is-session-${record.sessionFolder.state}`] : []),
                 ...(modelRefusal ? ['is-model-refused'] : []),
                 ...(winningCredential ? [`is-credential-${winningCredential.state}`] : []),
-                ...(exitLine && !controlReason && !wrongFolder && !modelRefusal && !credentialBlocking ? [`is-exit-${exitLine.state}`] : [])
+                ...(exitLine && !controlReason && !wrongFolder && !modelRefusal && !credentialBlocking ? [`is-exit-${exitLine.state}`] : []),
+                ...(harnessDriftLine ? ['is-harness-drift', ...(harnessDriftLine.stale ? ['is-stale'] : [])] : [])
             ];
 
         return {
             admissionUntil: admissionLine?.until ?? null,
-            restartTitle  : admissionLine?.restart ? admissionLine.title : null,
+            restartTitle  : admissionLine?.restart ? admissionLine.title : (harnessDriftLine?.restartTitle ?? null),
             live,
             cls,
             hidden        : !live,
