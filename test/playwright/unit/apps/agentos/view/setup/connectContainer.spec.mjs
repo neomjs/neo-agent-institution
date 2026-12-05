@@ -53,6 +53,26 @@ test.describe('AgentOS.view.setup.ConnectContainer — the setup card\'s connect
         host.destroy()
     });
 
+    test('an unreachable plane gives a next step and preserves the address for another attempt', async () => {
+        const address      = 'http://127.0.0.1:49152',
+              requests     = stubAttachPlane({ok: false, reason: 'unreachable', relaunching: false}),
+              {host, door} = createDoor(),
+              field        = door.getReference('plane-base-field');
+
+        try {
+            field.value = address;
+            await door.onConnectClick();
+
+            expect(door.getReference('status-line').text)
+                .toBe('No plane answered at that address. Bring the plane back or enter another address, then select Connect again.');
+            expect(field.value).toBe(address);
+            expect(door.getReference('connect-button').disabled).toBe(false);
+            expect(requests).toEqual([{planeBase: address, windowId: 7}]);
+        } finally {
+            host.destroy()
+        }
+    });
+
     test('without a shell Connect answers instead of throwing', async () => {
         const {host, door} = createDoor();
 
@@ -130,8 +150,7 @@ test.describe('AgentOS.view.setup.ConnectContainer — the setup card\'s connect
         expect(ConnectContainer.reasonText).toMatchObject({
             'no-identity': 'The plane accepted that PAT but named no identity for it. Nothing was stored.',
             'not-a-plane': 'That address is not a Neo plane. Nothing was stored.',
-            rejected     : 'The plane refused that PAT. Nothing was stored.',
-            unreachable  : 'No plane answered at that address.'
+            rejected     : 'The plane refused that PAT. Nothing was stored.'
         });
 
         for (const [verdict, sentence] of Object.entries(PlaneVerdict.sentences)) {

@@ -29,7 +29,7 @@ class ConnectContainer extends Container {
         'no-shell'              : 'Connecting a plane needs the installed Fleet Manager; in a browser, add the plane through the instance switcher.',
         'not-a-plane'           : 'That address is not a Neo plane. Nothing was stored.',
         rejected                : 'The plane refused that PAT. Nothing was stored.',
-        unreachable             : 'No plane answered at that address.'
+        unreachable             : 'No plane answered at that address. Bring the plane back or enter another address, then select Connect again.'
     }
 
     /**
