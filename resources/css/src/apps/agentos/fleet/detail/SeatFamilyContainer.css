@@ -1,0 +1,27 @@
+.fm-seat-family {
+    background: var(--fm-panel);
+    border: 1px solid var(--fm-line);
+    border-radius: 8px;
+    color: var(--fm-ink);
+    font: var(--fm-text-body);
+    gap: var(--fm-space-2);
+    overflow-wrap: anywhere;
+    padding: var(--fm-space-3);
+}
+
+.fm-seat-family .fm-seat-family-heading {
+    color: var(--fm-ink-dim);
+    font: var(--fm-text-chrome);
+    letter-spacing: var(--fm-text-chrome-tracking);
+    text-transform: uppercase;
+}
+
+.fm-seat-family .neo-container {
+    gap: var(--fm-space-2);
+}
+
+.fm-seat-family .fm-seat-family-actions .neo-button {
+    height: auto;
+    max-width: 100%;
+    white-space: normal;
+}

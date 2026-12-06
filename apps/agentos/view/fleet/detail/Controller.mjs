@@ -7,6 +7,9 @@ import SeatGitIdentity       from '../../../util/SeatGitIdentity.mjs';
 import SeatModel             from '../../../util/SeatModel.mjs';
 import SourceHealth          from '../../../util/SourceHealth.mjs';
 
+const FAMILY_ACCEPTED  = new Set(['accepted', 'already-accepted', 'idempotent']),
+      FAMILY_RETRYABLE = new Set(['ambiguous', 'pending', 'reconcile-required', 'unavailable']);
+
 /**
  * @class AgentOS.view.fleet.detail.Controller
  * @extends Neo.controller.Component
@@ -49,6 +52,30 @@ class Controller extends ComponentController {
      */
     seatRequest = 0
     /**
+     * The bound seat, Store and bridge currently represented by the admitted family panel.
+     * @member {Object|null} familyBinding=null
+     * @protected
+     */
+    familyBinding = null
+    /**
+     * Only the latest request for this binding can paint the family panel.
+     * @member {Number} familyRequest=0
+     * @protected
+     */
+    familyRequest = 0
+    /**
+     * One immutable intent retained so the current panel can retry it after an uncertain reply.
+     * @member {Object|null} pendingFamilyAct=null
+     * @protected
+     */
+    pendingFamilyAct = null
+    /**
+     * Exact model options read under the current selection and bridge.
+     * @member {Object|null} familyModelOffer=null
+     * @protected
+     */
+    familyModelOffer = null
+    /**
      * The latest Publishing-switch read request fence.
      * @member {Number} publishSwitchRequest=0
      * @protected
@@ -88,6 +115,7 @@ class Controller extends ComponentController {
         me.getReference('identity-row').on({declareGitIdentity: me.onDeclareGitIdentity, readGitIdentity: me.readGitIdentity, scope: me});
         me.getReference('seat-model').on({declareSeatModel: me.onDeclareSeatModel, readSeatCatalog: me.readSeatCatalog, scope: me});
         me.getReference('seat-memory').on({declareSeatMemory: me.onDeclareSeatMemory, readSeatMemory: me.readSeatMemory, scope: me});
+        me.getReference('seat-family').on(me.getSeatFamilyListeners());
         // a roster refresh re-seats the same definition: only another seat is read again
         me.observeConfig(card, 'record', (value, oldValue) => {
             value?.id !== oldValue?.id && me.readGitIdentity()
@@ -138,6 +166,9 @@ class Controller extends ComponentController {
         me.getReference('identity-row')?.un({declareGitIdentity: me.onDeclareGitIdentity, readGitIdentity: me.readGitIdentity, scope: me});
         me.getReference('seat-model')?.un({declareSeatModel: me.onDeclareSeatModel, readSeatCatalog: me.readSeatCatalog, scope: me});
         me.getReference('seat-memory')?.un({declareSeatMemory: me.onDeclareSeatMemory, readSeatMemory: me.readSeatMemory, scope: me});
+        me.getReference('seat-family')?.un(me.getSeatFamilyListeners());
+        me.familyRequest++;
+        me.pendingFamilyAct = null;
         // a reply still on its way finds no request of its own
         me.identityRequest++;
         me.memoryRequest++;
@@ -316,8 +347,43 @@ class Controller extends ComponentController {
 
         if (card.record && data.record?.id === card.record.id) {
             card.refresh();
-            this.component.applySeatModel()
+            this.syncSeatConfiguration()
         }
+    }
+
+    /** @summary Sync both seat panels from the existing configuration join. */
+    syncSeatConfiguration() {
+        this.applySeatModel();
+        this.syncSeatFamily()
+    }
+
+    /**
+     * @summary Seat the Seat group from the joined definition (what is declared, the memory consent included) and the
+     * roster record (what the harness's config is set to, and why the Fleet refused its latest start, if it did). No
+     * definition, no group.
+     */
+    applySeatModel() {
+        const
+            me         = this,
+            row        = me.getReference('seat-model'),
+            definition = me.getReference('config-pane')?.record ?? null,
+            record     = me.component.record;
+
+        if (!row) return;
+
+        row.set({
+            configured: record?.harnessSettings ?? null,
+            hidden    : !definition,
+            refusal   : SeatModel.refusedReason(record?.seatModel ?? null, definition),
+            seat      : definition && {
+                harnessType    : definition.harnessType,
+                id             : definition.id,
+                model          : definition.model ?? null,
+                reasoningEffort: definition.reasoningEffort ?? null
+            }
+        });
+
+        me.getReference('seat-memory').seat = definition && {id: definition.id, memoryImport: definition.memoryImport ?? null}
     }
 
     /**
@@ -341,6 +407,210 @@ class Controller extends ComponentController {
         const current = this.seatBinding();
 
         return !!binding && !!current && binding.id === current.id && binding.harnessType === current.harnessType && binding.store === current.store
+    }
+
+    /** @summary The family panel emits intents for the selected Detail owner. @protected */
+    getSeatFamilyListeners() {
+        return {
+            readSeatFamily      : this.readSeatFamily,
+            readSeatFamilyModels: this.readSeatFamilyModels,
+            retrySeatFamily     : this.retrySeatFamily,
+            submitSeatFamily    : this.submitSeatFamily,
+            scope               : this
+        }
+    }
+
+    /** @summary Captures the selected definition and its provider and connection identities. @protected */
+    readFamilyBinding() {
+        let me = this;
+        const record = me.getReference('config-pane')?.record;
+
+        return record?.id ? {
+            seatId     : record.id,
+            incarnation: record.bindingIncarnation ?? null,
+            store      : me.component.agentDefinitions,
+            profile    : me.component.boundProfileId,
+            endpoint   : me.component.shellPlaneBase,
+            bridge     : globalThis.AgentOS?.fleet?.registryBridge ?? null
+        } : null
+    }
+
+    /** @summary Compares the exact local binding without borrowing authority from a model declaration. @protected */
+    holdsFamilyBinding(binding) {
+        const current = this.readFamilyBinding();
+
+        return !!binding && !!current && Object.keys(binding).every(key => binding[key] === current[key])
+    }
+
+    /** @summary Retires a previous selection and reads the new seat only when its binding changes. */
+    syncSeatFamily() {
+        let me = this;
+        const row = me.getReference('seat-family');
+
+        if (!row || me.holdsFamilyBinding(me.familyBinding)) return;
+
+        me.familyBinding = me.readFamilyBinding();
+        me.familyRequest++;
+        me.pendingFamilyAct = null;
+        me.familyModelOffer = null;
+        row.resetFamily();
+        row.hidden = !me.familyBinding;
+
+        if (me.familyBinding) me.readSeatFamily()
+    }
+
+    /**
+     * @summary Reads canonical family facts. A superseded response cannot repaint the inspector.
+     * @returns {Promise<Object|null>}
+     */
+    async readSeatFamily() {
+        let me = this;
+        const {familyBinding: binding} = me,
+              row = me.getReference('seat-family');
+
+        if (!row || !me.holdsFamilyBinding(binding) || row.feedback?.busy) return null;
+
+        const request = ++me.familyRequest;
+        let detail = null;
+        try {
+            const query = {seatId: binding.seatId};
+            detail = await binding.bridge?.fleetSeatFamilyDetail?.({...query, includeKnownFamilies: true});
+            if (detail?.code === 'invalid-family-detail-query') {
+                detail = await binding.bridge.fleetSeatFamilyDetail(query)
+            }
+        } catch {
+            // A disconnected or older Fleet is reported by the empty canonical read below.
+        }
+
+        if (request !== me.familyRequest || me.isDestroyed || row.isDestroyed || !me.holdsFamilyBinding(binding)) return null;
+
+        const pending = me.pendingFamilyAct?.params,
+              previous = row.detail,
+              incarnation = pending?.selection.incarnation ?? previous?.incarnation,
+              target = pending?.target ?? previous?.target;
+        row.detail = detail?.seatId === binding.seatId ? detail : null;
+        me.familyModelOffer = null;
+        row.set({modelOptions: [], proposedModel: null});
+        if (incarnation && row.detail?.incarnation && (incarnation !== row.detail.incarnation ||
+            target?.planeId !== row.detail.target?.planeId || target?.dataRoot !== row.detail.target?.dataRoot)) {
+            me.pendingFamilyAct = null;
+            row.set({correction: null, feedback: {message: 'The seat binding changed. Review the current declaration before submitting.'}});
+        }
+        return row.detail
+    }
+
+    /**
+     * @summary Offers exact model IDs from the current seat's supported harness catalog.
+     * A catalog option becomes an attestation only through the operator's explicit family act.
+     * @returns {Promise<void>}
+     */
+    async readSeatFamilyModels() {
+        let me = this;
+        const {familyBinding: binding, familyRequest: request} = me,
+              row = me.getReference('seat-family'),
+              detail = row?.detail;
+
+        if (!detail?.canConfirm || !detail.selection || !me.holdsFamilyBinding(binding) || me.pendingFamilyAct) return;
+
+        const catalog = await SeatModel.readCatalog(binding.bridge, binding.seatId);
+        if (request !== me.familyRequest || me.isDestroyed || row.isDestroyed ||
+            row.detail !== detail || !me.holdsFamilyBinding(binding) || me.pendingFamilyAct) return;
+
+        const models = catalog?.state === 'complete' && Array.isArray(catalog.models)
+            ? catalog.models.map(entry => entry?.id).filter(id => typeof id === 'string' && id.trim()) : [];
+        me.familyModelOffer = {detail, models};
+        row.set({modelOptions: models, proposedModel: null, feedback: models.length ? null : {
+            message: 'This seat has no available model catalog. You can still confirm without attesting a model.'
+        }})
+    }
+
+    /**
+     * @summary Captures one explicit act against the currently read seat selection.
+     * @param {Object} intent Exact family, introduce flag and optional correction target.
+     * @returns {Promise<void>}
+     */
+    async submitSeatFamily({family, newFamily, model = null, reason, targetAdmissionId, unattestedReason} = {}) {
+        let me = this;
+        const {familyBinding: binding} = me,
+              row = me.getReference('seat-family'),
+              detail = row?.detail,
+              selection = detail?.selection,
+              target = detail?.target;
+
+        if (!me.holdsFamilyBinding(binding) || me.pendingFamilyAct || detail?.canConfirm !== true ||
+            !selection || !target || selection.incarnation !== detail.incarnation) return;
+
+        const canCorrect = !targetAdmissionId || detail.declarationHistory?.some(entry =>
+            entry.admissionId === targetAdmissionId && entry.canCorrect === true);
+        const correctionReason = typeof reason === 'string' ? reason.trim() : '',
+              modelReason = typeof unattestedReason === 'string' ? unattestedReason.trim() : '',
+              validModel = model === null ? !!modelReason
+                  : me.familyModelOffer?.detail === detail && me.familyModelOffer.models.includes(model);
+        if (!canCorrect || !validModel || typeof family !== 'string' || !family.trim() ||
+            (targetAdmissionId && !correctionReason)) {
+            row.feedback = {message: 'Enter the exact family name and the requested reasons before submitting.'};
+            return
+        }
+
+        me.pendingFamilyAct = {
+            binding,
+            method: targetAdmissionId ? 'correctSeatFamily' : 'confirmSeatFamily',
+            params: Object.freeze({
+                family, newFamily: newFamily === true, model, unattestedReason: model === null ? modelReason : null,
+                seatId: binding.seatId, target: Object.freeze({...target}), selection: Object.freeze({...selection}),
+                retryToken: globalThis.crypto.randomUUID(),
+                ...(targetAdmissionId ? {targetAdmissionId, reason: correctionReason} : {})
+            })
+        };
+        await me.retrySeatFamily()
+    }
+
+    /**
+     * @summary Sends or retries the same intent and refreshes the projection through the bound Fleet bridge.
+     * @returns {Promise<void>}
+     */
+    async retrySeatFamily() {
+        let me = this;
+        const act = me.pendingFamilyAct,
+              row = me.getReference('seat-family');
+
+        if (!act || !row || row.feedback?.busy || !me.holdsFamilyBinding(act.binding)) return;
+
+        const request = ++me.familyRequest;
+        row.feedback = {busy: true, message: 'Submitting the family declaration…'};
+
+        let result;
+        try {
+            result = await act.binding.bridge?.[act.method]?.(act.params)
+        } catch {
+            // A lost reply leaves the exact same act available for retry.
+        }
+
+        if (request !== me.familyRequest || me.isDestroyed || row.isDestroyed || !me.holdsFamilyBinding(act.binding)) return;
+
+        const status = result?.seatId === act.params.seatId ? result.status : 'unavailable';
+        if (!status || FAMILY_RETRYABLE.has(status)) {
+            row.feedback = {
+                retryable: true,
+                message  : status === 'pending' ? 'Fleet has the request. Retry the same request to check its outcome.'
+                    : 'Fleet could not confirm the outcome. Retry the same request before starting another.'
+            };
+            return
+        }
+
+        me.pendingFamilyAct = null;
+        if (FAMILY_ACCEPTED.has(status) && result.receipt) {
+            row.set({correction: null, editing: false, feedback: {message: 'Fleet admitted the declaration.'}})
+        } else if (status === 'conflict') {
+            row.set({correction: null, editing: false, feedback: {message: 'The seat changed. Check its current declaration before trying again.'}})
+        } else {
+            const credential = ['fleet-credential-refused', 'no-principal', 'other-operator', 'unowned',
+                'seat-credential-refused', 'correction-principal-mismatch'].includes(result.code);
+            row.feedback = {message: credential
+                ? 'Fleet refused this action for the current operator. Check who operates this seat.'
+                : 'Fleet refused the declaration. Check the family name and selected declaration, then try again.'}
+        }
+        await me.readSeatFamily()
     }
 
     /**

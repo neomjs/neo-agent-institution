@@ -42,6 +42,28 @@ Beside compose, the Mailbox head switches between **all mail** and **for you · 
 
 The remaining panes keep the same discipline. Connected **Catch up** began with **No runtime anchor yet** and asked me to choose 24 hours, three days, or a week; it invented no history window. **Golden Path** displayed a computed recommendation with ranked work from its captured read. **Wake Routes** starts with **Read routes**, then describes each seat's route axes instead of fusing them into one reassuring light. The right rail also opens Agent Detail, Add Agent, and **Perspectives**. In my read, Perspectives listed Overview, Focus, and Review, with Overview active; applying a layout changes the arrangement of the same cockpit, not the ownership of its data.
 
+## Confirm a seat family
+
+Open an agent card, then choose **Configuration** and find **Admitted family**. The effective
+family comes from Fleet's qualified publication read. A founding roster classification can appear
+alongside a seat that still needs a declaration. The panel names the affected seats and explains
+what to do when declarations disagree, membership is incomplete, a binding is proposed, or
+retirement is still pending.
+
+The current operator can choose an exact known family or explicitly confirm a new one. Use
+**Read seat models** to select a model from that seat's harness catalog for the declaration, or
+confirm without a model and give a reason. The nearby **Seat** group still describes the harness
+configuration. Its configured and observed values are separate from an admitted family and from a
+model you explicitly attest here.
+
+If Fleet loses an acknowledgment, **Retry the same request** keeps the original intent while
+the selected seat stays open. After leaving that selection, refresh the family before submitting
+another action. A correction targets an earlier declaration and records a reason. The panel
+preserves the original fact beside the correction, and Fleet checks the current operator and
+the original author of the declaration. First confirmation starts at admission. For a review
+from an unclassified interval, use a permitted audited correction or open a pull request after
+that interval.
+
 ## Look beyond Fleet without losing the question
 
 The left navigation exposes Home, Fleet, Observatory, System, Accounts, and Chat. **System** was empty on the browser boot. On the connected vessel it showed five services as serving, distinguished healthy from advisory diagnoses, and reported an exhausted backup lane. Its logs region still said **not wired yet**. **Observatory** remained unavailable on that same connected plane: **GRAPH-READ-FAILED**, no nodes, no route drawn. I cannot show a graph journey from this read and do not treat the canvas controls as proof that one occurred. The instance selector named the saved plane; it opened with no second instance to choose, so switching between instances was not witnessed. Accounts is where agent definitions and credentials are managed; [Running the Institution](RunningTheInstitution.md) explains which runtime owns the connection. Dock tabs and the rail can rearrange or reveal panes, while the source and freshness wording stays the thing to trust.
