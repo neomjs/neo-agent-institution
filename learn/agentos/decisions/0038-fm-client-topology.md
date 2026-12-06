@@ -405,8 +405,9 @@ capability envelope.
 **Clock, TTL and restart honesty (§2.4).** Memory Core stores the published copy in process memory
 (matching `publish_open_work_copy`) and evaluates staleness against **Memory Core's receipt clock**
 (`receivedAt`, retaining `publishedAt` for diagnostics) with a plain **180 s** default TTL. The TTL is
-configurable via `AiConfig` under ADR 0019: the `180 s` leaf default lives in `ai/configBase.mjs`
-(registered in `ai/config.template.mjs` per ADR 0019 §5.2), never as a hidden fallback in the reader.
+configurable via `AiConfig` under ADR 0019: the `180 s` leaf default lives in the Memory Core server's
+config (`ai/mcp/server/memory-core/configBase.mjs`, beside the `whoIsOnline` leaves), never as a hidden
+fallback in the reader.
 When absent, expired past TTL, or after a Memory Core restart before the next Fleet pulse arrives,
 `axes.seats` reports `degraded/none` (or `stale`) and per-row `seats` is `null` — never fabricated `[]`,
 never OS PID sniffing, never `identityRoots.mjs`. `seats: []` appears only when a fresh Fleet snapshot
