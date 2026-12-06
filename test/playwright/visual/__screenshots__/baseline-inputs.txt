@@ -378,7 +378,7 @@ apps/agentos/view/Viewport.mjs
     65e398409c29dd765ab0a0d70d06202abc1bb4b5
 
 apps/agentos/view/ViewportController.mjs
-    d4fabc263f16992b9dda5ed4d08c22c1c376bb21
+    d487c4169f259bc603187dc2dbec86faa4adbf4c
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -666,13 +666,13 @@ apps/agentos/view/home/Container.mjs
     171779faa814c63e04f3b9a1761dabb4c86fee9d
 
 apps/agentos/view/setup/ConnectContainer.mjs
-    10fe2eec8921628340f540bab727186317602280
+    8b8927356a891a9534384c870287d179af187a67
 
 apps/agentos/view/setup/CreateContainer.mjs
     7b112d53a178564c42090055226fd27b5a32b63c
 
 apps/agentos/view/setup/Panel.mjs
-    1fcea32c530c86079c351048ab9cd8c2e3c902ad
+    cc93139f9e13dd29f9014e741fb6343af2d0cba7
 
 apps/agentos/view/setup/PresetCardsContainer.mjs
     62afe91df0e43ed0767364ba2e0acecc530005fb
