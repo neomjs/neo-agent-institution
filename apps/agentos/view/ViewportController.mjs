@@ -167,12 +167,16 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary A PAT the shell put to use without a relaunch: the cockpit re-drives every seam, and a
-     * standing credential cause is asked about again, so the spine reads the new PAT at once. The card
-     * stays up with its confirmation until the operator dismisses it.
+     * @summary A PAT the shell put to use without a relaunch: the cockpit re-drives every seam, a
+     * standing credential cause is asked about again so the spine reads the new PAT at once, and the
+     * setup card hides from the primary slot while staying reachable from the rail, the banner, and
+     * Home's doors.
      */
     onSetupConnected() {
-        this.getReference('fleet-cockpit')?.reconnectFleet()
+        const card = this.getReference('plane-setup');
+
+        this.getReference('fleet-cockpit')?.reconnectFleet();
+        card && (card.hidden = true)
     }
 
     /**

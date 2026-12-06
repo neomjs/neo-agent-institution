@@ -91,7 +91,7 @@ class Panel extends BasePanel {
 
     /**
      * @summary Relays a PAT the Connect door put to use without a relaunch to the card's owner, which
-     * re-drives the cockpit.
+     * re-drives the cockpit and hides the card.
      * @param {Object} data
      */
     onConnected(data) {

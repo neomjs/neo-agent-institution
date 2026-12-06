@@ -9,14 +9,20 @@ setup({
 import {test, expect}         from '@playwright/test';
 import Neo                    from '../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core              from '../../../../../node_modules/neo.mjs/src/core/_export.mjs';
+import                             '../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
+import BaseContainer          from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Controller             from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import StateProvider          from '../../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 import AgentDefinitions       from '../../../../../apps/agentos/store/AgentDefinitions.mjs';
 import CockpitStateProvider   from '../../../../../apps/agentos/view/fleet/cockpit/StateProvider.mjs';
+import ConnectContainer       from '../../../../../apps/agentos/view/setup/ConnectContainer.mjs';
 import FleetAdmission         from '../../../../../apps/agentos/util/FleetAdmission.mjs';
 import FleetCockpit           from '../../../../../apps/agentos/view/fleet/cockpit/Container.mjs';
 import FleetRoster            from '../../../../../apps/agentos/store/FleetRoster.mjs';
 import FleetTenants           from '../../../../../apps/agentos/store/FleetTenants.mjs';
 import {deriveFleetProfileId} from '../../../../../apps/agentos/fleet/connectionProfiles.mjs';
 import SetupPanel             from '../../../../../apps/agentos/view/setup/Panel.mjs';
+import SpineAction            from '../../../../../apps/agentos/util/SpineAction.mjs';
 import Viewport               from '../../../../../apps/agentos/view/Viewport.mjs';
 import ViewportController     from '../../../../../apps/agentos/view/ViewportController.mjs';
 
@@ -299,6 +305,140 @@ test.describe('AgentOS.view.ViewportController — the plane-setup card mounts o
     })
 });
 
+test.describe('AgentOS.view.ViewportController — setup card lifecycle across Connect and the banner', () => {
+    test.afterEach(() => {
+        delete Neo.main?.addon?.ShellPlane
+    });
+
+    /**
+     * @summary Mounts a real ViewportController host with the real SetupPanel (Create + Connect
+     * doors), a FleetCockpit stand-in, and a child controller wired through `SpineAction.run`.
+     * @param {Object} [options]
+     * @param {Function} [options.attachPlane] Mock implementation for `ShellPlane.attachPlane`.
+     * @param {String} [options.door='connect'] Initial door on the mounted setup card.
+     * @returns {Promise<Object>}
+     */
+    async function createSetupFlowHost({attachPlane, door = 'connect'} = {}) {
+        const
+            calls         = [],
+            originalFleet = globalThis.AgentOS?.fleet;
+
+        Neo.ns('AgentOS', true).fleet = {registryBridge: {credentialIngress: 'shell', profileId: null}};
+
+        let host;
+
+        try {
+            host = Neo.create(BaseContainer, {
+                controller   : ViewportController,
+                stateProvider: {
+                    module: StateProvider,
+                    data  : {
+                        shellCustody        : true,
+                        shellPlaneBase      : null,
+                        shellPlaneConfigured: null,
+                        spineBanner         : {action: 'connect-plane'}
+                    }
+                },
+                windowId: 7,
+                items   : [{
+                    module   : BaseContainer,
+                    reference: 'shell',
+                    items    : [{
+                        module    : BaseContainer,
+                        controller: Controller,
+                        reference : 'fleet-cockpit',
+                        reconnectFleet() {
+                            calls.push('reconnectFleet')
+                        }
+                    }]
+                }]
+            });
+
+            await Promise.resolve();
+            await Promise.resolve();
+
+            Neo.ns('Neo.main.addon', true).ShellPlane = {
+                attachPlane,
+                planeStatus: async () => ({available: true, configured: false, packaged: true})
+            };
+
+            const controller = host.getController();
+
+            await controller.mountPlaneSetup({door});
+
+            const cockpit = controller.getReference('fleet-cockpit');
+
+            cockpit.getController().onSpineAction = function () {
+                return SpineAction.run(this)
+            };
+
+            return {
+                calls,
+                card      : controller.getReference('plane-setup'),
+                cockpit,
+                controller,
+                host,
+                cleanup   : () => {
+                    host.destroy();
+
+                    if (originalFleet === undefined) {
+                        delete globalThis.AgentOS.fleet
+                    } else {
+                        globalThis.AgentOS.fleet = originalFleet
+                    }
+                }
+            }
+        } catch (error) {
+            host?.destroy();
+
+            if (originalFleet === undefined) {
+                delete globalThis.AgentOS.fleet
+            } else {
+                globalThis.AgentOS.fleet = originalFleet
+            }
+
+            throw error
+        }
+    }
+
+    test('a successful Connect without relaunch hides the setup card, reconnects the fleet, and the banner Connect reopens it', async () => {
+        let reply = {ok: false, reason: 'rejected', relaunching: false};
+
+        const {calls, card, cockpit, cleanup} = await createSetupFlowHost({
+            attachPlane: async () => reply
+        });
+
+        try {
+            const connectDoor = card.getReference('connect-door');
+
+            expect(card.hidden).toBe(false);
+            expect(card.activeDoor).toBe('connect');
+
+            // Failed Connect keeps the card open, shows the refusal reason, and does not reconnect.
+            await connectDoor.onConnectClick();
+
+            expect(card.hidden).toBe(false);
+            expect(connectDoor.getReference('status-line').text).toBe(ConnectContainer.reasonText.rejected);
+            expect(calls).toEqual([]);
+
+            // Successful Connect without relaunch hides the card and reconnects the fleet.
+            reply = {ok: true, reason: null, relaunching: false};
+            await connectDoor.onConnectClick();
+
+            expect(card.hidden).toBe(true);
+            expect(calls).toEqual(['reconnectFleet']);
+
+            // The banner's Connect action reopens the hidden card on the Connect door.
+            await cockpit.getController().onSpineAction();
+
+            expect(card.hidden).toBe(false);
+            expect(card.activeDoor).toBe('connect')
+        } finally {
+            cleanup()
+        }
+    })
+});
+
 test.describe('AgentOS.view.Viewport — accepted-definition composition boundary', () => {
     test('hosts the exact shared definition and public-tenant Stores at the Viewport provider root', () => {
         const stores = Viewport.config.stateProvider.stores;
@@ -567,16 +707,26 @@ test.describe('AgentOS.view.Viewport — accepted-definition composition boundar
         expect(calls).toEqual(['reconnectFleet'])
     });
 
-    test('a PAT the shell put to use without a relaunch re-drives the cockpit, and the card stays with its confirmation (#843)', () => {
+    test('a PAT the shell put to use without a relaunch re-drives the cockpit and hides a mounted setup card', () => {
         const
             calls      = [],
             writes     = [],
-            controller = createControllerOverRealCockpit({calls, writes});
+            card       = {hidden: false},
+            controller = createControllerOverRealCockpit({calls, writes}),
+            baseGetRef = controller.getReference;
+
+        controller.getReference = reference => reference === 'plane-setup' ? card : baseGetRef.call(controller, reference);
 
         controller.onSetupConnected();
 
         expect(calls).toEqual(['reconnectFleet']);
-        expect(writes).toEqual([])
+        expect(card.hidden).toBe(true);
+        expect(writes).toEqual([]);
+
+        controller.getReference = baseGetRef;
+        controller.onSetupConnected();
+
+        expect(calls).toEqual(['reconnectFleet', 'reconnectFleet'])
     });
 
     test('every method the Viewport and its controller call on the cockpit exists on the real class', () => {
