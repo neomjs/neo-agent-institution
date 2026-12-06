@@ -429,7 +429,8 @@ class FleetAdmission extends Base {
     static admitRoster(owner, {capabilities = null, harnessGenerations = null, operatorPresence = null, profileId = null, rows, startGate = null}) {
         const
             gate          = FleetAdmission.startGateOf(owner, startGate),
-            wasWired      =Boolean(owner.rosterWired) && (owner.rosterProfileId === profileId || owner.rosterProfileId === null),
+            previousGate  = owner.fleetStartGate,
+            wasWired      = Boolean(owner.rosterWired) && (owner.rosterProfileId === profileId || owner.rosterProfileId === null),
             presenceState = capabilities?.presence?.state ?? null,
             store         = owner.resolveFleetRosterStore(),
             grid          = owner.getReference('fleet-grid'),
@@ -442,10 +443,14 @@ class FleetAdmission extends Base {
         // stamped BEFORE the reconcile, so a re-seat it causes carries the clock in the same write
         owner.rosterObservedAt = Date.now();
         owner.fleetStartGate   = gate.state ? gate : null;
-        // a booting gate re-reads on the next pass, not after a full roster interval, so its line clears
-        // and Start opens within one pass of the Fleet finishing (LivenessCadence#intervalsFor keeps it there)
-        gate.state === 'booting' && owner.livenessSchedule &&
-            (owner.livenessSchedule = LivenessCadence.expedite(owner.livenessSchedule, 'roster', owner.rosterObservedAt));
+        // while booting, keep the roster due on the next pass; once the gate leaves booting, bring
+        // every liveness read forward so boot-window timeouts/partial reads retry within one pass
+        owner.livenessSchedule &&
+            (owner.livenessSchedule = LivenessCadence.reconcileStartGate(owner.livenessSchedule, {
+                previous: previousGate,
+                current : owner.fleetStartGate,
+                at      : owner.rosterObservedAt
+            }));
 
         if (owner.rosterWired) {
             owner.reconcileRoster(store, rows)

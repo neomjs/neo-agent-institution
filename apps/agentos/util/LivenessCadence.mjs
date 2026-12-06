@@ -53,11 +53,13 @@ class LivenessCadence extends Base {
      * Canonical mapping from `GET /fleet/events` production-emitted `fleet-topic` names
      * (`devFleetServer.mjs`: `open-work`, `roster`, `activity`, `questions`, `health`) to
      * {@link #READS} keys. Reads absent from this map (`tasks`, `goldenPath`) stay on their
-     * configured polling cadence even while the push stream is live.
+     * configured polling cadence even while the push stream is live. `open-work` also invalidates
+     * `activity` because `fleetActivity`'s `pr-lane` slot reads the open-work producer's state
+     * directly (cold-start coverage recovery and PR transitions).
      * @type {Object<String, Readonly<String[]>>}
      */
     static PUSH_TOPIC_READS = Object.freeze({
-        'open-work': Object.freeze(['openWork']),
+        'open-work': Object.freeze(['openWork', 'activity']),
         roster     : Object.freeze(['roster']),
         activity   : Object.freeze(['activity', 'recentTurns']),
         questions  : Object.freeze(['operatorInbox', 'openWork']),
@@ -164,6 +166,51 @@ class LivenessCadence extends Base {
      */
     static expedite(dueAt, key, at) {
         return {...dueAt, [key]: Math.min(dueAt[key], at)}
+    }
+
+    /**
+     * @summary Bring every read's next due time forward to `at`, never postponing a read that is
+     * already due earlier. Used when the Fleet's start gate leaves `booting` so any read that
+     * timed out or landed partial during boot retries on the very next pass.
+     * @param {Object<String, Number>} dueAt The current schedule.
+     * @param {Number} at Epoch ms.
+     * @returns {Object<String, Number>} The next schedule.
+     */
+    static expediteAll(dueAt, at) {
+        const next = {...dueAt};
+
+        Object.keys(LivenessCadence.READS).forEach(key => {
+            if (Number.isFinite(next[key])) {
+                next[key] = Math.min(next[key], at)
+            }
+        });
+
+        return next
+    }
+
+    /**
+     * @summary Reconcile the schedule against a Fleet start-gate observation: while booting,
+     * expedite `roster` so the gate clears within one pass; once the gate leaves `booting`,
+     * expedite every read so boot-window timeouts and partial feeds recover on the next pass
+     * (including under push-live safety-sweep widening). Steady non-booting admissions return
+     * `dueAt` unchanged.
+     * @param {Object<String, Number>} dueAt The current schedule.
+     * @param {Object} options
+     * @param {Object|null} [options.previous=null] Prior `fleetStartGate` (`{state, reason}` or null).
+     * @param {Object|null} [options.current=null] Admitted `fleetStartGate` (`{state, reason}` or null).
+     * @param {Number} options.at Observation instant (epoch ms).
+     * @returns {Object<String, Number>}
+     */
+    static reconcileStartGate(dueAt, {previous = null, current = null, at}) {
+        if (current?.state === 'booting') {
+            return LivenessCadence.expedite(dueAt, 'roster', at)
+        }
+
+        if (previous?.state === 'booting') {
+            return LivenessCadence.expediteAll(dueAt, at)
+        }
+
+        return dueAt
     }
 
     /**

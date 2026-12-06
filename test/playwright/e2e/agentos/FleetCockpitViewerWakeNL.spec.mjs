@@ -308,13 +308,18 @@ test.describe('FleetCockpit — viewer wake push journey (#17130 leg 2)', () => 
             livenessCadence     : {activity: 60000, roster: 60000, brainHealth: 120000, tasks: 120000, deploymentState: 120000, openWork: 60000, operatorInbox: 60000, recentTurns: 60000, goldenPath: 120000},
             livenessPollInterval: 300
         });
-        const openWorkCountBefore = fixture.fleetCalls.filter(method => method === 'fleetOpenWork').length;
+        const
+            openWorkCountBefore = fixture.fleetCalls.filter(method => method === 'fleetOpenWork').length,
+            activityCountBefore = fixture.fleetCalls.filter(method => method === 'fleetActivity').length;
 
         fixture.fanout.publishTopic(VIEWER_IDENTITY, {topic: 'open-work'});
 
         await expect.poll(() => fixture.fleetCalls.filter(method => method === 'fleetOpenWork').length, {
             message: 'fleet-topic open-work push must trigger fleetOpenWork without waiting for a 60 s poll', timeout: 5000, intervals: [100]
         }).toBeGreaterThan(openWorkCountBefore);
+        await expect.poll(() => fixture.fleetCalls.filter(method => method === 'fleetActivity').length, {
+            message: 'fleet-topic open-work push must also refresh fleetActivity so pr-lane leaves partial without waiting for a 60 s / 300 s poll (#919)', timeout: 5000, intervals: [100]
+        }).toBeGreaterThan(activityCountBefore);
 
         // ── transport KILLED: the consumer's own observation reaches Wake routes verbatim ────────
         await fixture.close();

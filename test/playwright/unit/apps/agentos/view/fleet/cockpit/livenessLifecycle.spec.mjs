@@ -227,7 +227,19 @@ test.describe('Fleet cockpit — the liveness owner lifecycle (start/stop, #1529
 
             expect(provider.data.fleetStartGate).toEqual({state: null, reason: null});
             expect(host.fleetStartGate).toBeNull();
-            expect(banner().hidden).toBe(true)
+            expect(banner().hidden).toBe(true);
+            // Leaving booting brings every liveness read forward so a read that timed out during boot
+            // retries on the very next pass instead of waiting out a full 60 s / 300 s cadence (#919)
+            Object.keys(LivenessCadence.READS).forEach(key => {
+                expect(host.livenessSchedule[key], `${key} must come due on boot exit`).toBeLessThanOrEqual(host.rosterObservedAt)
+            });
+
+            // Once boot has exited, a subsequent steady-state roster admission does not re-expedite future reads
+            const steadySchedule = LivenessCadence.create(host.rosterObservedAt, LivenessCadence.DEFAULT_INTERVALS);
+
+            host.livenessSchedule = steadySchedule;
+            await host.loadRoster();
+            expect(host.livenessSchedule).toBe(steadySchedule)
         });
 
         test('the roster carries the operator\'s presence to the product bar: unknown until answered, kept through a failed read, retired with its endpoint (#929)', async () => {
