@@ -8,7 +8,7 @@ import TextField from '../../../../node_modules/neo.mjs/src/form/field/Text.mjs'
  * Electron main then asks for the PAT in its own window, checks it against the plane and puts it to
  * use: a running Fleet adopts it with no restart, and only a shell that cannot (no plane yet, or
  * another one) relaunches. A PAT put to use without a relaunch fires `connected`, so the card's owner
- * re-drives the cockpit. No credential ever reaches this door, so every line it renders is plain `text`.
+ * re-drives the cockpit and hides the card. No credential ever reaches this door, so every line it renders is plain `text`.
  * @class AgentOS.view.setup.ConnectContainer
  * @extends Neo.container.Base
  */
