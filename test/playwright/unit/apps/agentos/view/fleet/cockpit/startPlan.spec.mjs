@@ -531,5 +531,78 @@ test.describe('fleetStartPlan — the staged fleet bring-up (pure half)', () => 
             'vega: stopping'
         ])
     });
+
+    test('degraded-presence split roster keeps wired running seats counted and stoppable while offline unread seats stay UNKNOWN and start-blocked', () => {
+        const
+            participationRead = {state: 'unread', reason: 'presence read still pending after 4000 ms'},
+            runningIds        = ['ada', 'grace', 'vega', 'euclid', 'emmy', 'sophie'],
+            offlineIds        = ['clio', 'mnemosyne', 'maryam', 'julia', 'codex', 'fable', 'aurora'],
+            records           = [
+                ...runningIds.map(agentId => ({agentId, state: 'ok',  sources: wiredRuntime(), participationStatus: null, participationRead})),
+                ...offlineIds.map(agentId => ({agentId, state: 'off', sources: wiredRuntime(), participationStatus: null, participationRead}))
+            ];
+
+        const state = FleetStartPlan.renderFleetState(records);
+
+        expect(state.text).toBe('6\u00a0started · 7\u00a0UNKNOWN');
+        const detailLines = state.detail.split('\n');
+        expect(detailLines).toHaveLength(7);
+        expect(detailLines).toEqual(
+            offlineIds.map(agentId => `${agentId}: unobserved — the participation read did not answer: presence read still pending after 4000 ms`)
+        );
+        runningIds.forEach(agentId => expect(state.detail).not.toContain(`${agentId}:`));
+
+        expect(FleetStartPlan.partitionFleetStart(records).eligible).toEqual([]);
+        expect(FleetStartPlan.partitionFleetStop(records).eligible.map(record => record.agentId)).toEqual(runningIds);
+        expect(FleetStartPlan.describeFleetButtons(records)).toEqual({
+            start: {action: null,   count: 0, hidden: true,  text: 'Start fleet',    title: null},
+            stop : {action: 'stop', count: 6, hidden: false, text: 'Stop fleet · 6', title: null}
+        })
+    });
+
+    test('unwired runtime with unread participation reports all seats UNKNOWN, disables Stop, and names the missing wired runtime on Start', () => {
+        const
+            participationRead = {state: 'unread', reason: 'presence read still pending after 4000 ms'},
+            runningIds        = ['ada', 'grace', 'vega', 'euclid', 'emmy', 'sophie'],
+            offlineIds        = ['clio', 'mnemosyne', 'maryam', 'julia', 'codex', 'fable', 'aurora'],
+            records           = [
+                ...runningIds.map(agentId => ({agentId, state: 'ok',  participationStatus: null, participationRead})),
+                ...offlineIds.map(agentId => ({agentId, state: 'off', participationStatus: null, participationRead}))
+            ];
+
+        expect(FleetStartPlan.renderFleetState(records).text).toBe('0\u00a0started · 13\u00a0UNKNOWN');
+        expect(FleetStartPlan.partitionFleetStop(records).eligible).toEqual([]);
+
+        const buttons = FleetStartPlan.describeFleetButtons(records);
+        expect(buttons.start).toEqual({
+            action: null,
+            count : 0,
+            hidden: false,
+            text  : 'Start fleet',
+            title : expect.stringContaining('wired')
+        });
+        expect(buttons.stop.hidden).toBe(true)
+    });
+
+    test('known non-active participationStatus stays excluded on running seats, and stop pending/timeout keeps its stop reason when participation is unread', () => {
+        const
+            participationRead = {state: 'unread', reason: 'presence read still pending after 4000 ms'},
+            benchedRunning    = {agentId: 'benched-up', state: 'ok', sources: wiredRuntime(), participationStatus: 'operator_benched'},
+            pendingStop       = {agentId: 'pending-up', state: 'ok', sources: wiredRuntime(), participationStatus: null, participationRead, pendingAction: 'stop'},
+            timeoutStop       = {agentId: 'timeout-up', state: 'ok', sources: wiredRuntime(), participationStatus: null, participationRead, controlReason: {kind: 'timeout', action: 'stop'}};
+
+        expect(FleetStartPlan.partitionFleetStop([benchedRunning]).eligible).toEqual([]);
+        const benchedState = FleetStartPlan.renderFleetState([benchedRunning]);
+        expect(benchedState.text).toBe('0\u00a0started · 1\u00a0excluded');
+        expect(benchedState.detail).toContain("not active — authoritative participation status 'operator_benched'");
+
+        const pendingState = FleetStartPlan.renderFleetState([pendingStop]);
+        expect(pendingState.text).toBe('0\u00a0started · 1\u00a0pending');
+        expect(pendingState.detail).toContain("'stop' round-trip already in flight");
+
+        const timeoutState = FleetStartPlan.renderFleetState([timeoutStop]);
+        expect(timeoutState.text).toBe('0\u00a0started · 1\u00a0UNKNOWN');
+        expect(timeoutState.detail).toContain("'stop' outcome unknown after timeout")
+    });
 });
 

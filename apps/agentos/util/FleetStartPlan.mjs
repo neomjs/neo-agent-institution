@@ -203,12 +203,14 @@ class FleetStartPlan extends Base {
     }
 
     /**
-     * @summary The mirror partition for a fleet-wide stop: the UP eligible fleet. The same authority
-     * and evidence rules as {@link partitionFleetStart}, first match wins — a guest without
-     * `agentId`, a known non-active or unobserved `participationStatus`, a `pendingAction` in flight,
+     * @summary The mirror partition for a fleet-wide stop: the UP eligible fleet. First match wins —
+     * a guest without `agentId`, a known non-active `participationStatus`, a `pendingAction` in flight,
      * an unwired runtime source (a projected state over an unusable source is no proof of a running
-     * seat either), a prior timeout — and then the direction flips: a session state of `off` is
-     * "already down", everything else is up and stoppable.
+     * seat either), or a prior timeout — and then the direction flips: a session state of `off` is
+     * "already down", everything else is up and stoppable. A wired running seat whose participation
+     * read did not answer (`participationStatus == null && participationRead?.state === 'unread'`)
+     * stays stoppable because stopping an already-running harness cannot violate a bench prohibition
+     * and keeps header counts consistent with wired runtime observation.
      * @param {Object[]} records FleetAgent records (or plain field bags in tests).
      * @returns {{eligible: Object[], excluded: Object[]}} `excluded` entries are `{record, agentId, reason}`.
      */
@@ -229,8 +231,6 @@ class FleetStartPlan extends Base {
                 exclude('guest — no fleet definition to stop')
             } else if (record.participationStatus != null && record.participationStatus !== 'active') {
                 exclude(`not active — authoritative participation status '${record.participationStatus}'`)
-            } else if (record.participationStatus == null && record.participationRead?.state === 'unread') {
-                exclude(`unobserved — the participation read did not answer${record.participationRead.reason ? `: ${record.participationRead.reason}` : ''}`)
             } else if (record.pendingAction) {
                 exclude(`'${record.pendingAction}' round-trip already in flight`)
             } else if (runtime.state !== 'wired') {
@@ -304,8 +304,9 @@ class FleetStartPlan extends Base {
 
     /**
      * @summary Project the current roster cohorts, independently of a previous batch's results.
-     * Eligibility remains owned by the start/stop partitions. A ready stopped seat is not excluded;
-     * pending and unknown evidence keep their own buckets instead of becoming stopped or running.
+     * Eligibility remains owned by the start/stop partitions: wired running seats count as `started`
+     * even when the participation read is unread, ready stopped seats list in detail, and pending or
+     * unknown evidence (including offline wired seats with unread participation) keeps its own bucket.
      * @param {Object[]|null} records Admitted FleetAgent records.
      * @returns {{text: String, detail: String}|null} Current counts and member reasons, or no observed roster.
      */
@@ -348,9 +349,10 @@ class FleetStartPlan extends Base {
                 summary.excluded.push(startEntry)
             } else if (record.pendingAction) {
                 summary.pending.push(stopEntry)
-            } else if ((record.participationStatus == null && record.participationRead?.state === 'unread') || record.controlReason?.kind === 'timeout' ||
-                       SourceHealth.normalizeFleetSources(record.sources).runtime.state !== 'wired') {
+            } else if (record.controlReason?.kind === 'timeout' || SourceHealth.normalizeFleetSources(record.sources).runtime.state !== 'wired') {
                 summary.unknown.push(stopEntry)
+            } else if (record.participationStatus == null && record.participationRead?.state === 'unread') {
+                summary.unknown.push(startEntry)
             } else {
                 summary.excluded.push(startEntry)
             }
