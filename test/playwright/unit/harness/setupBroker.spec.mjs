@@ -12,7 +12,7 @@ import {
     loadSetupModules,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
-import {BRAIN_ROOT, TRUSTED, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
+import {BRAIN_ROOT, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 
 const tempDir = () => mkdtempSync(path.join(tmpdir(), 'setup-broker-'));
 
@@ -792,8 +792,6 @@ test.describe('harness/setupBroker over the Brain\'s own modules — every opera
 });
 
 const rowOf = (reply, id) => reply.evaluation?.steps.find(step => step.id === id) ?? null;
-// the primary-store probes (`docker volume ls`) only read the host; these are the commands that change it
-const hostChanges = commands => commands.filter(command => !command.startsWith('docker volume ls '));
 
 /**
  * Runs the three host effects, so the witness row is the next to act on.

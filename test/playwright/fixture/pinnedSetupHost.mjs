@@ -23,6 +23,13 @@ export const GiB = 1073741824;
 export const BRAIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../node_modules/neo-agent-brain');
 
 /**
+ * @summary The recorded host commands that change the host. The primary-store probes (`docker volume ls`) only read it.
+ * @param {String[]} commands The world's recorded commands
+ * @returns {String[]}
+ */
+export const hostChanges = commands => commands.filter(command => !command.startsWith('docker volume ls '));
+
+/**
  * The one sender the broker trusts in a test process.
  * @type {Object}
  */
