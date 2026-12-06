@@ -542,10 +542,12 @@ class Controller extends ComponentController {
 
         const canCorrect = !targetAdmissionId || detail.declarationHistory?.some(entry =>
             entry.admissionId === targetAdmissionId && entry.canCorrect === true);
-        const validModel = model === null ? typeof unattestedReason === 'string' && !!unattestedReason.trim()
-            : me.familyModelOffer?.detail === detail && me.familyModelOffer.models.includes(model);
+        const correctionReason = typeof reason === 'string' ? reason.trim() : '',
+              modelReason = typeof unattestedReason === 'string' ? unattestedReason.trim() : '',
+              validModel = model === null ? !!modelReason
+                  : me.familyModelOffer?.detail === detail && me.familyModelOffer.models.includes(model);
         if (!canCorrect || !validModel || typeof family !== 'string' || !family.trim() ||
-            (targetAdmissionId && (typeof reason !== 'string' || !reason.trim()))) {
+            (targetAdmissionId && !correctionReason)) {
             row.feedback = {message: 'Enter the exact family name and the requested reasons before submitting.'};
             return
         }
@@ -554,10 +556,10 @@ class Controller extends ComponentController {
             binding,
             method: targetAdmissionId ? 'correctSeatFamily' : 'confirmSeatFamily',
             params: Object.freeze({
-                family, newFamily: newFamily === true, model, unattestedReason: model === null ? unattestedReason : null,
+                family, newFamily: newFamily === true, model, unattestedReason: model === null ? modelReason : null,
                 seatId: binding.seatId, target: Object.freeze({...target}), selection: Object.freeze({...selection}),
                 retryToken: globalThis.crypto.randomUUID(),
-                ...(targetAdmissionId ? {targetAdmissionId, reason} : {})
+                ...(targetAdmissionId ? {targetAdmissionId, reason: correctionReason} : {})
             })
         };
         await me.retrySeatFamily()
@@ -598,9 +600,9 @@ class Controller extends ComponentController {
 
         me.pendingFamilyAct = null;
         if (FAMILY_ACCEPTED.has(status) && result.receipt) {
-            row.set({correction: null, feedback: {message: 'Fleet admitted the declaration.'}})
+            row.set({correction: null, editing: false, feedback: {message: 'Fleet admitted the declaration.'}})
         } else if (status === 'conflict') {
-            row.set({correction: null, feedback: {message: 'The seat changed. Check its current declaration before trying again.'}})
+            row.set({correction: null, editing: false, feedback: {message: 'The seat changed. Check its current declaration before trying again.'}})
         } else {
             const credential = ['fleet-credential-refused', 'no-principal', 'other-operator', 'unowned',
                 'seat-credential-refused', 'correction-principal-mismatch'].includes(result.code);

@@ -103,6 +103,17 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
         stores.length = 0
     });
 
+    const familyProjection = (seatId, extra = {}) => ({
+        seatId,
+        state: 'classified',
+        canConfirm: true,
+        incarnation: `plane-${seatId}`,
+        target: {planeId: 'fixture-plane', dataRoot: '/test/fixture-plane'},
+        selection: {incarnation: `plane-${seatId}`, admissionRevision: 1, membershipRevision: 1},
+        declarationHistory: [{admissionId: 'admission-1', family: 'gpt', since: NOW, canCorrect: true}],
+        ...extra
+    });
+
     test('admitted family retries identical wire intent and reads back the accepted declaration', async () => {
         const {installFleetBridge} = await import('../../../../../../../../apps/agentos/fleet/installFleetBridge.mjs');
         const {createFleetWireResponse, FLEET_WIRE_RESPONSE_STATES} = await import('../../../../../../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs');
@@ -154,21 +165,23 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
             const group = detail.getReference('seat-family');
             await expect.poll(() => group.detail?.state).toBe('unconfirmed-seat');
             expect(group.getReference('classification').text).toContain('gpt (founding roster)');
+            expect(group.getReference('form').hidden).toBe(true);
+            expect(group.getReference('open-family-form').hidden).toBe(false);
             expect(group.getReference('family-choices').items.map(item => item.text)).toEqual(['claude', 'gemini', 'gpt']);
 
-            await detail.controller.submitSeatFamily({family: 'gpt', newFamily: false, unattestedReason: 'No bound proposal'});
+            await detail.controller.submitSeatFamily({family: 'gpt', newFamily: false, unattestedReason: '  No bound proposal  '});
             expect(group.feedback.retryable).toBe(true);
             expect(group.detail.activeDeclaration).toBeNull();
 
             await detail.controller.retrySeatFamily();
             expect(intents).toHaveLength(2);
             expect(intents[0]).toEqual(intents[1]);
-            expect(intents[0]).toMatchObject({seatId: 'ada', target, selection, model: null, retryToken: expect.any(String)});
+            expect(intents[0]).toMatchObject({seatId: 'ada', target, selection, model: null, unattestedReason: 'No bound proposal', retryToken: expect.any(String)});
             expect(group.detail.activeDeclaration.family).toBe('gpt');
             expect(group.feedback.message).toBe('Fleet admitted the declaration.');
 
             const correction = {family: 'claude', model: 'gpt-6-sol', targetAdmissionId: 'admission-1',
-                reason: 'Correct the original declaration'};
+                reason: '  Correct the original declaration  '};
             await detail.controller.submitSeatFamily(correction);
             expect(intents).toHaveLength(2);
 
@@ -181,7 +194,7 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
 
             await detail.controller.readSeatFamilyModels();
             await detail.controller.submitSeatFamily(correction);
-            expect(intents.at(-1)).toMatchObject({...correction, unattestedReason: null,
+            expect(intents.at(-1)).toMatchObject({...correction, reason: 'Correct the original declaration', unattestedReason: null,
                 selection: {...selection, admissionRevision: 1}});
             expect(group.detail.activeDeclaration.correction.family).toBe('claude');
             expect(definitions.get('ada').model).toBe('gpt-6-luna');
@@ -191,6 +204,171 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
             await detail.controller.submitSeatFamily({...correction, model: null, unattestedReason: 'No model attested'});
             expect(intents).toHaveLength(4);
             expect(group.getReference('form').hidden).toBe(true)
+        } finally {
+            detail?.destroy();
+            globalThis.AgentOS.fleet = priorFleet
+        }
+    });
+
+    test('canonical refresh rebinds a correction to the latest eligible declaration or clears it', async () => {
+        const definitions = Neo.create(Store, {model: AgentDefinition, data: [
+            {id: 'ada', harnessType: 'codex-desktop', bindingIncarnation: 'host-ada'}
+        ]});
+        stores.push(definitions);
+
+        const priorFleet = globalThis.AgentOS.fleet;
+        let current = familyProjection('ada'), detail;
+        globalThis.AgentOS.fleet = {registryBridge: {fleetSeatFamilyDetail: async () => current}};
+
+        try {
+            detail = createDetail({agentId: 'ada'}, {agentDefinitions: definitions});
+            const group = detail.getReference('seat-family');
+            await expect.poll(() => group.detail?.seatId).toBe('ada');
+            expect(group.getReference('family-authority').hidden).toBe(true);
+            expect(group.getReference('model-proposal').hidden).toBe(true);
+            expect(group.getReference('model-choices').hidden).toBe(true);
+            expect(group.getReference('feedback').hidden).toBe(true);
+
+            group.onChooseCorrection(group.detail.declarationHistory[0]);
+            const updated = {...current.declarationHistory[0], correction: {family: 'claude'}};
+            current = {...current, declarationHistory: [updated]};
+            await detail.controller.readSeatFamily();
+            expect(group.correction).toEqual(updated);
+
+            for (const replacement of [
+                {declarationHistory: []},
+                {declarationHistory: [{...updated, canCorrect: false}]},
+                {canConfirm: false}
+            ]) {
+                current = familyProjection('ada');
+                await detail.controller.readSeatFamily();
+                group.onChooseCorrection(group.detail.declarationHistory[0]);
+                current = {...current, ...replacement};
+                await detail.controller.readSeatFamily();
+                expect(group.correction).toBeNull();
+                expect(group.getReference('correction-reason').hidden).toBe(true);
+            }
+            expect(group.getReference('family-authority').hidden).toBe(false)
+        } finally {
+            detail?.destroy();
+            globalThis.AgentOS.fleet = priorFleet
+        }
+    });
+
+    test('family wire outcomes retain a token only for pending or unavailable acts', async () => {
+        const definitions = Neo.create(Store, {model: AgentDefinition, data: [
+            {id: 'ada', harnessType: 'codex-desktop', bindingIncarnation: 'host-ada'}
+        ]});
+        stores.push(definitions);
+
+        const priorFleet = globalThis.AgentOS.fleet, intents = [];
+        let result = {status: 'pending'}, detail;
+        const submit = async params => {
+            intents.push(params);
+            return {seatId: params.seatId, ...result}
+        };
+        globalThis.AgentOS.fleet = {registryBridge: {
+            fleetSeatFamilyDetail: async ({seatId}) => familyProjection(seatId),
+            confirmSeatFamily: submit,
+            correctSeatFamily: submit
+        }};
+
+        try {
+            detail = createDetail({agentId: 'ada'}, {agentDefinitions: definitions});
+            const controller = detail.controller, group = detail.getReference('seat-family'),
+                  intent = {family: 'Exact family ', newFamily: true, unattestedReason: 'Reason'};
+            await expect.poll(() => group.detail?.seatId).toBe('ada');
+
+            await controller.submitSeatFamily(intent);
+            expect(group.feedback).toMatchObject({retryable: true, message: expect.stringContaining('Fleet has the request')});
+            expect(intents[0].family).toBe(intent.family);
+
+            result = {status: 'unavailable', code: 'manual-family-publication-unavailable'};
+            await controller.retrySeatFamily();
+            expect(group.feedback).toMatchObject({retryable: true, message: expect.stringContaining('could not confirm')});
+            expect(intents[1]).toEqual(intents[0]);
+
+            result = {status: 'idempotent', receipt: {kind: 'confirm'}};
+            await controller.retrySeatFamily();
+            expect(intents[2]).toEqual(intents[0]);
+            expect(group.feedback.message).toBe('Fleet admitted the declaration.');
+            expect(controller.pendingFamilyAct).toBeNull();
+
+            result = {status: 'already-accepted', receipt: {kind: 'confirm'}};
+            await controller.submitSeatFamily(intent);
+            expect(intents[3].retryToken).not.toBe(intents[0].retryToken);
+            expect(group.feedback.message).toBe('Fleet admitted the declaration.');
+
+            result = {status: 'conflict', code: 'selection-changed'};
+            await controller.submitSeatFamily(intent);
+            expect(group.feedback.message).toContain('The seat changed');
+
+            for (const code of ['other-operator', 'correction-principal-mismatch']) {
+                result = {status: 'refused', code};
+                await controller.submitSeatFamily(code === 'other-operator' ? intent :
+                    {...intent, targetAdmissionId: 'admission-1', reason: 'Correct the record'});
+                expect(group.feedback.message).toContain('current operator');
+                expect(controller.pendingFamilyAct).toBeNull();
+                expect(group.getReference('retry-family').hidden).toBe(true)
+            }
+        } finally {
+            detail?.destroy();
+            globalThis.AgentOS.fleet = priorFleet
+        }
+    });
+
+    test('family retry responses are fenced after reselection and destruction', async () => {
+        const definitions = Neo.create(Store, {model: AgentDefinition, data: [
+            {id: 'ada', harnessType: 'codex-desktop', bindingIncarnation: 'host-ada'},
+            {id: 'grace', harnessType: 'claude-code', bindingIncarnation: 'host-grace'}
+        ]});
+        stores.push(definitions);
+
+        const priorFleet = globalThis.AgentOS.fleet, intents = [], reads = [],
+              firstRetry = deferred(), lastRetry = deferred();
+        let detail;
+        globalThis.AgentOS.fleet = {registryBridge: {
+            async fleetSeatFamilyDetail({seatId}) {
+                reads.push(seatId);
+                return familyProjection(seatId)
+            },
+            async confirmSeatFamily(params) {
+                intents.push(params);
+                if (intents.length === 2) return firstRetry.promise;
+                if (intents.length === 4) return lastRetry.promise;
+                return {seatId: params.seatId, status: 'pending'}
+            }
+        }};
+
+        try {
+            detail = createDetail({agentId: 'ada'}, {agentDefinitions: definitions});
+            const controller = detail.controller, group = detail.getReference('seat-family'),
+                  intent = {family: 'gpt', unattestedReason: 'No model attested'};
+            await expect.poll(() => group.detail?.seatId).toBe('ada');
+
+            await controller.submitSeatFamily(intent);
+            const first = controller.retrySeatFamily();
+            expect(intents[1]).toEqual(intents[0]);
+            detail.record = makeRecord({agentId: 'grace'});
+            await expect.poll(() => group.detail?.seatId).toBe('grace');
+            firstRetry.resolve({seatId: 'ada', status: 'accepted', receipt: {kind: 'confirm'}});
+            await first;
+            expect(group.feedback).toBeNull();
+            expect(group.detail.seatId).toBe('grace');
+            expect(reads).toEqual(['ada', 'grace']);
+
+            detail.record = makeRecord({agentId: 'ada'});
+            await expect.poll(() => group.detail?.seatId).toBe('ada');
+            await controller.submitSeatFamily(intent);
+            expect(intents[2].retryToken).not.toBe(intents[0].retryToken);
+
+            const last = controller.retrySeatFamily();
+            expect(intents[3]).toEqual(intents[2]);
+            detail.destroy();
+            detail = null;
+            lastRetry.resolve({seatId: 'ada', status: 'accepted', receipt: {kind: 'confirm'}});
+            await expect(last).resolves.toBeUndefined();
+            expect(reads).toEqual(['ada', 'grace', 'ada'])
         } finally {
             detail?.destroy();
             globalThis.AgentOS.fleet = priorFleet

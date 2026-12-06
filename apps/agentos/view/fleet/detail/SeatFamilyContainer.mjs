@@ -18,6 +18,11 @@ class SeatFamilyContainer extends Container {
          */
         className: 'AgentOS.view.fleet.detail.SeatFamilyContainer',
         /**
+         * @member {String} ntype='fm-seat-family'
+         * @protected
+         */
+        ntype: 'fm-seat-family',
+        /**
          * @member {String[]} baseCls=['fm-seat-family']
          */
         baseCls: ['fm-seat-family'],
@@ -37,6 +42,12 @@ class SeatFamilyContainer extends Container {
          * @reactive
          */
         correction_: null,
+        /**
+         * Whether the operator opened the confirmation or correction form.
+         * @member {Boolean} editing_=false
+         * @reactive
+         */
+        editing_: false,
         /**
          * The current operation and its bounded feedback.
          * @member {Object|null} feedback_=null
@@ -64,7 +75,14 @@ class SeatFamilyContainer extends Container {
          * @member {Object[]} items
          */
         items: [{
-            ntype: 'component', cls: ['fm-seat-family-heading'], flex: 'none', text: 'Admitted family'
+            ntype: 'container', cls: ['fm-seat-family-actions'], flex: 'none',
+            layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'},
+            items: [{
+                ntype: 'component', cls: ['fm-seat-family-heading'], flex: 1, text: 'Admitted family'
+            }, {
+                module: Button, cls: ['fm-chip'], flex: 'none', hidden: true, text: 'Confirm family',
+                reference: 'open-family-form', handler: 'up.onOpenFamilyForm'
+            }]
         }, {
             ntype: 'component', flex: 'none', reference: 'classification'
         }, {
@@ -72,11 +90,11 @@ class SeatFamilyContainer extends Container {
         }, {
             ntype: 'component', flex: 'none', reference: 'affected-seats'
         }, {
-            ntype: 'component', flex: 'none', reference: 'family-authority'
+            ntype: 'component', flex: 'none', hidden: true, reference: 'family-authority'
         }, {
             ntype: 'component', flex: 'none', hidden: true, reference: 'family-history-note'
         }, {
-            ntype: 'container', flex: 'none', layout: {ntype: 'vbox', align: 'stretch'}, reference: 'history'
+            ntype: 'container', flex: 'none', hidden: true, layout: {ntype: 'vbox', align: 'stretch'}, reference: 'history'
         }, {
             ntype: 'container', flex: 'none', hidden: true, layout: {ntype: 'vbox', align: 'stretch'}, reference: 'form',
             items: [{
@@ -84,13 +102,13 @@ class SeatFamilyContainer extends Container {
             }, {
                 ntype: 'component', flex: 'none', hidden: true, reference: 'vocabulary-count'
             }, {
-                ntype: 'container', flex: 'none', layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'}, reference: 'family-choices'
+                ntype: 'container', flex: 'none', hidden: true, layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'}, reference: 'family-choices'
             }, {
                 module: TextField, flex: 'none', labelPosition: 'top', labelText: 'Exact family name', reference: 'family-name'
             }, {
                 module: TextField, flex: 'none', labelPosition: 'top', labelText: 'Correction reason', reference: 'correction-reason', hidden: true
             }, {
-                ntype: 'component', flex: 'none', reference: 'model-proposal'
+                ntype: 'component', flex: 'none', hidden: true, reference: 'model-proposal'
             }, {
                 ntype: 'container', cls: ['fm-seat-family-actions'], flex: 'none',
                 layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'},
@@ -101,7 +119,7 @@ class SeatFamilyContainer extends Container {
                     reference: 'clear-model-proposal', hidden: true, handler: 'up.onClearModelProposal'
                 }]
             }, {
-                ntype: 'container', flex: 'none', layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'}, reference: 'model-choices'
+                ntype: 'container', flex: 'none', hidden: true, layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'}, reference: 'model-choices'
             }, {
                 module: TextField, flex: 'none', labelPosition: 'top', labelText: 'Why no model is attested', reference: 'unattested-reason',
                 value : 'No model attested'
@@ -115,8 +133,8 @@ class SeatFamilyContainer extends Container {
                     module: Button, cls: ['fm-chip'], flex: 'none', text: 'Confirm new family',
                     reference: 'introduce-family', handler: 'up.onIntroduceFamily'
                 }, {
-                    module: Button, cls: ['fm-chip'], flex: 'none', text: 'Cancel correction',
-                    reference: 'cancel-correction', hidden: true, handler: 'up.onCancelCorrection'
+                    module: Button, cls: ['fm-chip'], flex: 'none', text: 'Cancel',
+                    handler: 'up.onCancelCorrection'
                 }]
             }]
         }, {
@@ -130,7 +148,7 @@ class SeatFamilyContainer extends Container {
                 reference: 'retry-family', hidden: true, handler: 'up.onRetryFamily'
             }]
         }, {
-            ntype: 'component', flex: 'none', reference: 'feedback', vdom: {role: 'status', 'aria-live': 'polite'}
+            ntype: 'component', flex: 'none', hidden: true, reference: 'feedback', vdom: {role: 'status', 'aria-live': 'polite'}
         }]
     }
 
@@ -147,6 +165,11 @@ class SeatFamilyContainer extends Container {
 
     /** @param {Object|null} value @param {Object|null} oldValue */
     afterSetCorrection(value, oldValue) {
+        oldValue !== undefined && this.syncFamilyForm()
+    }
+
+    /** @param {Boolean} value @param {Boolean} oldValue */
+    afterSetEditing(value, oldValue) {
         oldValue !== undefined && this.syncFamilyForm()
     }
 
@@ -170,11 +193,22 @@ class SeatFamilyContainer extends Container {
         let me = this;
 
         const choices = me.getReference('model-choices');
+        choices.hidden = !me.modelOptions.length;
         choices.removeAll();
         choices.add(me.modelOptions.map(model => ({
             module: Button, cls: ['fm-chip'], flex: 'none', text: model,
             handler: () => {me.proposedModel = model}
         })))
+    }
+
+    /**
+     * @summary Shows a line only when it has content, leaving no gap for an empty sibling.
+     * @param {String} reference
+     * @param {String} text
+     * @protected
+     */
+    applyFamilyLine(reference, text) {
+        this.getReference(reference).set({text, hidden: !text})
     }
 
     /**
@@ -221,24 +255,30 @@ class SeatFamilyContainer extends Container {
             ? `Effective family: ${classification.family}${classification.origin === 'founding' ? ' (founding roster)' : ''}`
             : 'Effective family: unclassified';
         me.getReference('family-state').text = me.describeState(detail);
-        me.getReference('affected-seats').text = detail?.affectedSeats?.length
-            ? `Affected seats: ${detail.affectedSeats.map(seat => `${seat.seatId} (${seat.family ?? 'unconfirmed'})`).join(', ')}` : '';
-        me.getReference('family-authority').text = detail?.selection && detail.canConfirm !== true
-            ? 'Only the current seat operator can confirm a family here.' : '';
+        me.applyFamilyLine('affected-seats', detail?.affectedSeats?.length
+            ? `Affected seats: ${detail.affectedSeats.map(seat => `${seat.seatId} (${seat.family ?? 'unconfirmed'})`).join(', ')}` : '');
+        me.applyFamilyLine('family-authority', detail?.selection && detail.canConfirm !== true
+            ? 'Only the current seat operator can confirm a family here.' : '');
         const note = me.getReference('family-history-note');
-        note.hidden = !detail?.selection;
         note.text = detail?.selection
             ? 'A first confirmation starts a new record from its admission. For reviews from an unclassified interval, use a permitted audited correction or open a pull request after that interval.' : '';
         const count = me.getReference('vocabulary-count'), total = detail?.knownFamilyCount;
         count.hidden = !Number.isInteger(total) || total <= known.length;
         count.text = count.hidden ? '' : `Showing ${known.length} of ${total} known families. You can enter another exact name.`;
         const choices = me.getReference('family-choices');
+        choices.hidden = !known.length;
         choices.removeAll();
         choices.add(known.map(family => ({
             module: Button, cls: ['fm-chip'], flex: 'none', text: family,
             handler: () => {me.getReference('family-name').value = family}
         })));
         const declarations = detail?.declarationHistory ?? [];
+        if (me.correction) {
+            const fresh = detail?.canConfirm ? declarations.find(entry =>
+                entry.admissionId === me.correction.admissionId && entry.canCorrect === true) : null;
+            fresh ? (me.correction = fresh) : me.onCancelCorrection()
+        }
+
         const history = declarations.flatMap(entry => {
             const amendment = entry.correction ? ` · Corrected to ${entry.correction.family}` : '',
                   recorded = Number.isFinite(entry.since) ? new Date(entry.since).toLocaleString() : '';
@@ -252,11 +292,13 @@ class SeatFamilyContainer extends Container {
         });
         const list = me.getReference('history');
         list.removeAll();
-        list.add(history.concat((detail?.correctionHistory ?? []).map(entry => {
+        const rows = history.concat((detail?.correctionHistory ?? []).map(entry => {
             const original = declarations.find(row => row.admissionId === entry.targetAdmissionId);
             return {ntype: 'component', flex: 'none', text:
                 `Admitted correction: ${original?.family ?? 'earlier declaration'} → ${entry.family}${entry.model ? ` · ${entry.model}` : ' · model unattested'}`};
-        })));
+        }));
+        list.hidden = !rows.length;
+        list.add(rows);
         me.syncFamilyForm()
     }
 
@@ -266,37 +308,51 @@ class SeatFamilyContainer extends Container {
      */
     syncFamilyForm() {
         let me = this;
-        const {correction, detail, feedback} = me,
+        const {correction, detail, editing, feedback} = me,
               ready = detail?.canConfirm === true,
-              locked = feedback?.busy === true || feedback?.retryable === true;
+              locked = feedback?.busy === true || feedback?.retryable === true,
+              open = ready && editing && !locked,
+              action = me.getReference('open-family-form');
 
-        me.getReference('form').hidden = !ready || locked;
+        action.hidden = !ready || locked || editing;
+        action.changeVdomRootKey('aria-expanded', String(open));
+        me.getReference('form').hidden = !open;
+        me.getReference('family-history-note').hidden = !detail?.selection || (!open && !detail.declarationHistory?.length);
         me.getReference('form-heading').text = correction
             ? `Correct the ${correction.family} declaration from ${new Date(correction.since).toLocaleString()}`
             : 'Confirm the family for this seat';
         me.getReference('confirm-family').text = correction ? 'Correct to existing family' : 'Confirm existing family';
         me.getReference('introduce-family').text = correction ? 'Correct to new family' : 'Confirm new family';
         me.getReference('correction-reason').hidden = !correction;
-        me.getReference('cancel-correction').hidden = !correction;
         me.getReference('refresh-family').disabled = feedback?.busy === true;
         me.getReference('retry-family').hidden = feedback?.retryable !== true || feedback?.busy === true;
-        me.getReference('feedback').text = feedback?.message ?? '';
-        me.getReference('model-proposal').text = me.proposedModel ? `Model you will attest: ${me.proposedModel}` : '';
+        me.applyFamilyLine('feedback', feedback?.message ?? '');
+        me.applyFamilyLine('model-proposal', me.proposedModel ? `Model you will attest: ${me.proposedModel}` : '');
         me.getReference('unattested-reason').hidden = !!me.proposedModel;
         me.getReference('clear-model-proposal').hidden = !me.proposedModel;
+    }
+
+    /** @summary Opens the confirmation form without submitting an act. */
+    onOpenFamilyForm() {
+        let me = this;
+
+        me.editing = true;
+        me.getReference('family-name').focus()
     }
 
     /** @summary Selects an original declaration without submitting an act. */
     onChooseCorrection(entry) {
         if (this.feedback?.busy || this.feedback?.retryable) return;
-        this.correction = entry;
-        this.getReference('family-name').value = entry.correction?.family ?? entry.family;
-        this.getReference('correction-reason').value = ''
+        let me = this;
+
+        me.set({correction: entry, editing: true});
+        me.getReference('family-name').value = entry.correction?.family ?? entry.family;
+        me.getReference('correction-reason').value = ''
     }
 
-    /** @summary Leaves the correction form without making an act. */
+    /** @summary Closes the form and retires its correction target without making an act. */
     onCancelCorrection() {
-        this.correction = null;
+        this.set({correction: null, editing: false});
         this.getReference('correction-reason').value = ''
     }
 
@@ -351,7 +407,7 @@ class SeatFamilyContainer extends Container {
     resetFamily() {
         let me = this;
 
-        me.set({correction: null, detail: null, feedback: null, modelOptions: [], proposedModel: null});
+        me.set({correction: null, detail: null, editing: false, feedback: null, modelOptions: [], proposedModel: null});
         me.getReference('family-name').value = '';
         me.getReference('correction-reason').value = '';
         me.getReference('unattested-reason').value = 'No model attested'

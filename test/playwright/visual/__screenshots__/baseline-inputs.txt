@@ -447,7 +447,7 @@ apps/agentos/view/fleet/detail/Container.mjs
     fbf1046d07f9ed534ba0a0e5897dbd742156ff01
 
 apps/agentos/view/fleet/detail/Controller.mjs
-    f7d12c067864de619cfc682bfec0055b323280c5
+    c2427497a318a13661fad010c3b9af9211c19a24
 
 apps/agentos/view/fleet/detail/ParticipationContainer.mjs
     fe9568eec6dfeab5b1d751f906fac5986be28dd7
@@ -468,7 +468,7 @@ apps/agentos/view/fleet/detail/SeatCredentialContainer.mjs
     ca1118cda53c53e8cc519a5246ee8f4bf55544de
 
 apps/agentos/view/fleet/detail/SeatFamilyContainer.mjs
-    02fe99420e99ea7ce2b99301cc7fb9df93e0d303
+    9e020ecaaaba6acd8867c5c2a802e4e0a8cc7680
 
 apps/agentos/view/fleet/detail/SeatMemoryContainer.mjs
     75394bfe3f6850e8a2a51409766918888b2d3af1
