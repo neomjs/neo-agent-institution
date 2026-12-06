@@ -9,6 +9,7 @@ import PublishSwitchComponent               from './PublishSwitchComponent.mjs';
 import PullRequestList                      from './PullRequestList.mjs';
 import RepositoryBodyContainer              from './RepositoryBodyContainer.mjs';
 import SeatCredentialContainer              from './SeatCredentialContainer.mjs';
+import SeatFamilyContainer                    from './SeatFamilyContainer.mjs';
 import SeatModelContainer                   from './SeatModelContainer.mjs';
 import SeatRenameContainer                  from './SeatRenameContainer.mjs';
 import SeatRuntimeContainer                 from './SeatRuntimeContainer.mjs';
@@ -23,7 +24,6 @@ import HeldPullRequests                     from '../../../store/HeldPullRequest
 import OpenWorkSeat                         from '../../../util/OpenWorkSeat.mjs';
 import Participation                        from '../../../util/Participation.mjs';
 import SeatExitReason                       from '../../../util/SeatExitReason.mjs';
-import SeatModel                            from '../../../util/SeatModel.mjs';
 import SeatSessionFolder                    from '../../../util/SeatSessionFolder.mjs';
 import SourceHealth                         from '../../../util/SourceHealth.mjs';
 import Telltale                             from '../../../util/Telltale.mjs';
@@ -434,6 +434,11 @@ class AgentDetail extends Container {
                     hidden   : true,
                     reference: 'seat-model'
                 }, {
+                    module   : SeatFamilyContainer,
+                    flex     : 'none',
+                    hidden   : true,
+                    reference: 'seat-family'
+                }, {
                     // the seat's participation, as its identity node records it, and the plane-host command that changes it
                     module   : ParticipationContainer,
                     flex     : 'none',
@@ -479,7 +484,8 @@ class AgentDetail extends Container {
 
     /** @summary Forward the current bound profile to the configuration card. @protected */
     afterSetBoundProfileId(value) {
-        this.getReference?.('config-pane')?.set({boundProfileId: value})
+        this.getReference?.('config-pane')?.set({boundProfileId: value});
+        this.isConstructed && this.controller?.syncSeatFamily()
     }
     /** @summary Forward instance roster changes to the configuration card. @protected */
     afterSetInstanceStore(value) {
@@ -492,7 +498,8 @@ class AgentDetail extends Container {
     /** @summary Forward bound plane endpoint changes to the configuration card and the Participation group. @protected */
     afterSetShellPlaneBase(value) {
         this.getReference?.('config-pane')?.set({shellPlaneBase: value});
-        this.getReference?.('participation')?.set({planeBase: value})
+        this.getReference?.('participation')?.set({planeBase: value});
+        this.isConstructed && this.controller?.syncSeatFamily()
     }
 
     /**
@@ -585,36 +592,7 @@ class AgentDetail extends Container {
             card.record = (me.record?.agentId && me.agentDefinitions?.get(me.record.agentId)) || null
         }
 
-        me.applySeatModel()
-    }
-
-    /**
-     * @summary Seat the Seat group from the joined definition (what is declared, the memory consent included) and the
-     * roster record (what the harness's config is set to, and why the Fleet refused its latest start, if it did). No
-     * definition, no group.
-     */
-    applySeatModel() {
-        const
-            me         = this,
-            row        = me.getReference('seat-model'),
-            definition = me.getReference('config-pane')?.record ?? null,
-            record     = me.record;
-
-        if (!row) return;
-
-        row.set({
-            configured: record?.harnessSettings ?? null,
-            hidden    : !definition,
-            refusal   : SeatModel.refusedReason(record?.seatModel ?? null, definition),
-            seat      : definition && {
-                harnessType    : definition.harnessType,
-                id             : definition.id,
-                model          : definition.model ?? null,
-                reasoningEffort: definition.reasoningEffort ?? null
-            }
-        });
-
-        me.getReference('seat-memory').seat = definition && {id: definition.id, memoryImport: definition.memoryImport ?? null}
+        me.controller?.syncSeatConfiguration()
     }
 
     /**

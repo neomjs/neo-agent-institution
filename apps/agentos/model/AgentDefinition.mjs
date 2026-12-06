@@ -29,6 +29,11 @@ class AgentDefinition extends Model {
             name: 'id',
             type: 'String'
         }, {
+            // The local definition's birth fences reads across removal and recreation of the same seat id.
+            name        : 'bindingIncarnation',
+            type        : 'String',
+            defaultValue: null
+        }, {
             name: 'githubUsername',
             type: 'String'
         }, {

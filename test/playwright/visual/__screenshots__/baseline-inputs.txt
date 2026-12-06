@@ -66,7 +66,7 @@ apps/agentos/index.html
     9ab6324cf458c8002667cd12b4ba1dd928ee33b6
 
 apps/agentos/model/AgentDefinition.mjs
-    a7498414966de133702d74811addfe39a943e291
+    621d4a44cd6fc5e2291e7c7ebf31230498e06f09
 
 apps/agentos/model/CatchUpEntry.mjs
     29fd958061be44385f2c1fcd6548a40d619b0533
@@ -444,10 +444,10 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     ce7ebf7a5e861f453d5da6ec558bcfb147aac314
 
 apps/agentos/view/fleet/detail/Container.mjs
-    ffd8ee8a7c07eb7324cfcd9ed0327f5a3c0f79d7
+    fbf1046d07f9ed534ba0a0e5897dbd742156ff01
 
 apps/agentos/view/fleet/detail/Controller.mjs
-    a433025e5b8e3681c524ac7856d62d49bf743585
+    f7d12c067864de619cfc682bfec0055b323280c5
 
 apps/agentos/view/fleet/detail/ParticipationContainer.mjs
     fe9568eec6dfeab5b1d751f906fac5986be28dd7
@@ -466,6 +466,9 @@ apps/agentos/view/fleet/detail/RepositoryList.mjs
 
 apps/agentos/view/fleet/detail/SeatCredentialContainer.mjs
     ca1118cda53c53e8cc519a5246ee8f4bf55544de
+
+apps/agentos/view/fleet/detail/SeatFamilyContainer.mjs
+    02fe99420e99ea7ce2b99301cc7fb9df93e0d303
 
 apps/agentos/view/fleet/detail/SeatMemoryContainer.mjs
     75394bfe3f6850e8a2a51409766918888b2d3af1
@@ -745,6 +748,9 @@ resources/css/src/apps/agentos/fleet/detail/RepositoryList.css
 
 resources/css/src/apps/agentos/fleet/detail/SeatCredentialContainer.css
     c898d2fbd6d280c800532595e5550964153a5bfc
+
+resources/css/src/apps/agentos/fleet/detail/SeatFamilyContainer.css
+    c107e75d5a0deaf1beee18b0bafa6017c34da3d9
 
 resources/css/src/apps/agentos/fleet/detail/SeatMemoryContainer.css
     3e605dbae7eebc8f9c866c04f08ee83aaea115da

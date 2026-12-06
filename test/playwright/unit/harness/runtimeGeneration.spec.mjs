@@ -33,7 +33,7 @@ import {
     readRuntimeGeneration,
     runtimeGenerationIdentity
 } from 'neo-agent-brain/runtime-generation';
-import {isAdmissionSnapshot, isRuntimeReferenceSnapshot, RUNTIME_REFERENCE_SNAPSHOT_VERSION} from 'neo-agent-brain/launch-admission-journal';
+import {isAdmissionSnapshot, isRuntimeReferenceSnapshot, ADMISSION_SNAPSHOT_VERSION} from 'neo-agent-brain/launch-admission-journal';
 
 /** @summary Keeps disposable package fixtures independent of the host's running Fleet processes. */
 const executePlan = (steps, options = {}) => executePlanImpl(steps, {
@@ -274,10 +274,10 @@ test.describe('harness/runtimeGeneration — retention evidence', () => {
     const admission = (state = 'active', runtime = pin()) => ({id: 'grant-generation', agentId: 'seat',
         identity          : 'neo-gpt-sophie', state, reason: null, reservedAt: '2026-10-15T09:00:00.000Z',
         activatedAt       : null, revokedAt: null, definitionHash: 'f'.repeat(64), runtime,
-        credentialBindings: {}, residentBindings: {}, servers: []});
+        credentialBindings: {}, residentBindings: {}, servers: [], admittedBinding: null, admittedBindingFloor: null});
     /** @summary Requires real codec acceptance before asking the host decision to classify a fixture. */
     const evaluate = ({seats = [], generations = [], ...overrides} = {}) => {
-        const snapshot = {version: RUNTIME_REFERENCE_SNAPSHOT_VERSION, seats, generations};
+        const snapshot = {version: ADMISSION_SNAPSHOT_VERSION, seats, generations};
         expect(isAdmissionSnapshot(snapshot)).toBe(true);
         return classifyRuntimeGenerationRetention({generation: pin(), protectedIds: [other], snapshot,
             census            : {state: 'observed', reason: null, processes: []}, verifier: runtimeVerifier,
@@ -1398,7 +1398,10 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
         const candidate = {runtimeRoot: input.runtimeRoot, executable: process.execPath};
         await expect(probeRuntimeRecoveryImpl(candidate, snapshot)).rejects.toThrow(/trusted source snapshot codec is required/);
         await expect(probeRuntimeRecovery(candidate, snapshot)).resolves.toBe(true);
-        await expect(probeRuntimeRecovery(candidate, {...snapshot, version: RUNTIME_REFERENCE_SNAPSHOT_VERSION}))
+        const currentSnapshot = {...snapshot, version: ADMISSION_SNAPSHOT_VERSION,
+            generations: snapshot.generations.map(row => ({...row, admittedBinding: null, admittedBindingFloor: null}))};
+        expect(isAdmissionSnapshot(currentSnapshot)).toBe(true);
+        await expect(probeRuntimeRecovery(candidate, currentSnapshot))
             .rejects.toMatchObject({code: 'runtime-recovery-incompatible'});
         await fs.writeFile(codec, 'export function isAdmissionSnapshot(value) { return value.version === 999; }');
         await expect(probeRuntimeRecovery(candidate, snapshot)).rejects.toMatchObject({code: 'runtime-recovery-incompatible'});

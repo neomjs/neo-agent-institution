@@ -41,7 +41,7 @@ function seat(runtime, state = 'running', flags = {}) {
 
 test.describe('harness/runtimeMaintenance — actual guarded retirement', () => {
     let root, directory, current, rollback, unused, owner, journalDirectory;
-    const snapshot      = (seats = [], generations = []) => ({version: journal.RUNTIME_REFERENCE_SNAPSHOT_VERSION, seats, generations});
+    const snapshot      = (seats = [], generations = []) => ({version: journal.ADMISSION_SNAPSHOT_VERSION, seats, generations});
     const transactionFn = () => holdPackageTransaction({directory: path.join(root, 'installer'), acquireLease: leases.holdFileLease});
     const options       = () => ({directory, currentGeneration: current.value, journalDirectory, verifier, references, journal, leases});
     const emptyCensus   = async () => ({state: 'observed', reason: null, processes: []});
@@ -121,7 +121,8 @@ test.describe('harness/runtimeMaintenance — actual guarded retirement', () => 
     test('an unrevoked admission protects the original runtime even without a roster seat', async () => {
         owner.write(snapshot([], [{id: 'orphan', agentId: 'seat', identity: 'neo-gpt-sophie', state: 'active', reason: null,
             reservedAt: '2026-10-15T09:00:00Z', activatedAt: null, revokedAt: null, definitionHash: 'f'.repeat(64),
-            runtime   : verifier.runtimeGenerationPin(unused.value), credentialBindings: {}, residentBindings: {}, servers: []}]));
+            runtime   : verifier.runtimeGenerationPin(unused.value), credentialBindings: {}, residentBindings: {}, servers: [],
+            admittedBinding: null, admittedBindingFloor: null}]));
         const result = await maintain();
         expect(result.generations.find(row => row.id === unused.value.id).reasons).toContainEqual({code: 'admission-reference-held', subject: 'seat'});
     });
