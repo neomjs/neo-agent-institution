@@ -192,8 +192,9 @@ test.describe('AgentOS.util.LivenessCadence', () => {
         expect(afterDrop.openWork).toBe(20000 + intervals.openWork);
         expect(afterDrop.brainHealth).toBe(20000 + intervals.brainHealth);
 
-        // Topic mapping matches Brain's 5 production-emitted topics exactly
-        expect(LivenessCadence.readsForTopic('open-work')).toEqual(['openWork']);
+        // Topic mapping matches Brain's 5 production-emitted topics exactly (open-work transitions
+        // and cold-start coverage recovery also feed fleetActivity's pr-lane slot)
+        expect(LivenessCadence.readsForTopic('open-work')).toEqual(['openWork', 'activity']);
         expect(LivenessCadence.readsForTopic('questions')).toEqual(['operatorInbox', 'openWork']);
         expect(LivenessCadence.readsForTopic('roster')).toEqual(['roster']);
         expect(LivenessCadence.readsForTopic('activity')).toEqual(['activity', 'recentTurns']);
@@ -201,5 +202,50 @@ test.describe('AgentOS.util.LivenessCadence', () => {
         expect(LivenessCadence.readsForTopic('recent-turns')).toEqual([]);
         expect(LivenessCadence.readsForTopic('deployment')).toEqual([]);
         expect(LivenessCadence.readsForTopic('unknown-topic')).toEqual([])
+    });
+
+    test('when the start gate leaves booting, every read comes due within one pass — including under push-live safety sweep (#919)', () => {
+        const
+            pass    = LivenessCadence.DEFAULT_PASS,
+            booting = {state: 'booting', reason: 'the Fleet is verifying its runtime: Start opens when it finishes'},
+            widened = LivenessCadence.intervalsFor(intervals, {pass, pushLive: true, startGate: null}),
+            initial = LivenessCadence.retargetSchedule(LivenessCadence.create(0, intervals), {
+                intervals: widened,
+                now      : 1000,
+                widen    : true
+            });
+
+        // While booting, only roster is brought forward; activity stays widened at 5 min
+        const duringBoot = LivenessCadence.reconcileStartGate(initial, {previous: null, current: booting, at: 4000});
+
+        expect(duringBoot.roster).toBe(4000);
+        expect(duringBoot.activity).toBe(1000 + LivenessCadence.PUSH_LIVE_SWEEP_MS);
+        expect(duringBoot.tasks).toBe(1000 + intervals.tasks);
+
+        // Once the start gate leaves booting, every read comes due at or before the transition instant
+        // without postponing any read that was already due earlier
+        const withEarlierTask = {...duringBoot, tasks: 2000};
+        const afterBoot       = LivenessCadence.reconcileStartGate(withEarlierTask, {previous: booting, current: null, at: 16000});
+
+        expect(afterBoot).not.toBe(withEarlierTask);
+        expect(afterBoot.tasks, 'expediteAll never postpones an already-earlier due time').toBe(2000);
+        Object.keys(LivenessCadence.READS).forEach(key => {
+            expect(afterBoot[key], `${key} must be due by the boot-exit transition`).toBeLessThanOrEqual(16000)
+        });
+
+        // The very next cadence pass launches every read even while push-live widening is active
+        const nextPass = LivenessCadence.plan(afterBoot, {
+            cap      : 2,
+            inFlight : idle,
+            intervals: widened,
+            now      : 2 * pass
+        });
+
+        expect(nextPass.launch).toEqual(Object.keys(LivenessCadence.READS));
+
+        // Steady-state open -> open leaves the schedule untouched (no extra reads)
+        const steady = LivenessCadence.reconcileStartGate(nextPass.dueAt, {previous: null, current: null, at: 45000});
+
+        expect(steady).toBe(nextPass.dueAt)
     })
 });

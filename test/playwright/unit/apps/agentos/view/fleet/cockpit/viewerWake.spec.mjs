@@ -469,13 +469,14 @@ test.describe('FleetCockpit — viewer wake stream wiring (#17130 leg 2)', () =>
         await expect.poll(() => called.length).toBeGreaterThan(0);
         called.length = 0;
 
-        // 2. burst of topics coalesces into targeted surface refreshes
+        // 2. burst of topics coalesces into targeted surface refreshes (open-work also refreshes
+        // activity because fleetActivity's pr-lane slot reads openWork.producer.getState())
         onTopic({topic: 'open-work', revision: 1});
         onTopic({topic: 'open-work', revision: 2});
         onTopic({topic: 'roster', revision: 3});
 
-        await expect.poll(() => called.length).toBe(3);
-        expect(called).toEqual(['openWork', 'roster', 'planeAdmission']);
+        await expect.poll(() => called.length).toBe(4);
+        expect(called).toEqual(['openWork', 'activity', 'roster', 'planeAdmission']);
         called.length = 0;
 
         // 3. hidden window suppresses all push HTTP reads and flushes buffered dirty topics once on unhide

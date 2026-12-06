@@ -252,7 +252,7 @@ apps/agentos/util/FamilyTokens.mjs
     9e5a1527095f73872311066053db21cf3fc6bcbd
 
 apps/agentos/util/FleetAdmission.mjs
-    644b8d9c81d8917e1185c80554ed621e5d623af2
+    9aeebab26313556fc92d8492eb62fabffc43a591
 
 apps/agentos/util/FleetLifecycleIntentAdapter.mjs
     4664fef8a3e1b577cad0bd2b3fc3c6989eb5fd07
@@ -282,7 +282,7 @@ apps/agentos/util/KindRegistry.mjs
     3dbea1568b0061dd900a2b354270e2509a730d1b
 
 apps/agentos/util/LivenessCadence.mjs
-    871890f95905c4cd25b1c80e7932282dbad8e21e
+    5170daaec545d0d6457b9eca2e948fb83388eb80
 
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
