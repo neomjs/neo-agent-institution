@@ -193,7 +193,7 @@ test.describe('AgentOS.util.LivenessCadence', () => {
         expect(afterDrop.brainHealth).toBe(20000 + intervals.brainHealth);
 
         // Topic mapping matches Brain's 5 production-emitted topics exactly (open-work transitions
-        // and cold-start coverage recovery also feed fleetActivity's pr-lane slot, #919)
+        // and cold-start coverage recovery also feed fleetActivity's pr-lane slot)
         expect(LivenessCadence.readsForTopic('open-work')).toEqual(['openWork', 'activity']);
         expect(LivenessCadence.readsForTopic('questions')).toEqual(['operatorInbox', 'openWork']);
         expect(LivenessCadence.readsForTopic('roster')).toEqual(['roster']);

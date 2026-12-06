@@ -470,7 +470,7 @@ test.describe('FleetCockpit — viewer wake stream wiring (#17130 leg 2)', () =>
         called.length = 0;
 
         // 2. burst of topics coalesces into targeted surface refreshes (open-work also refreshes
-        // activity because fleetActivity's pr-lane slot reads openWork.producer.getState(), #919)
+        // activity because fleetActivity's pr-lane slot reads openWork.producer.getState())
         onTopic({topic: 'open-work', revision: 1});
         onTopic({topic: 'open-work', revision: 2});
         onTopic({topic: 'roster', revision: 3});

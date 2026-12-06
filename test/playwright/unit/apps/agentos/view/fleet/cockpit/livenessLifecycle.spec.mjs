@@ -229,7 +229,7 @@ test.describe('Fleet cockpit — the liveness owner lifecycle (start/stop, #1529
             expect(host.fleetStartGate).toBeNull();
             expect(banner().hidden).toBe(true);
             // Leaving booting brings every liveness read forward so a read that timed out during boot
-            // retries on the very next pass instead of waiting out a full 60 s / 300 s cadence (#919)
+            // retries on the very next pass instead of waiting out a full 60 s / 300 s cadence
             Object.keys(LivenessCadence.READS).forEach(key => {
                 expect(host.livenessSchedule[key], `${key} must come due on boot exit`).toBeLessThanOrEqual(host.rosterObservedAt)
             });
