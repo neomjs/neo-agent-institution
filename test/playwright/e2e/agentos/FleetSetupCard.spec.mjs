@@ -1,8 +1,8 @@
-import {readFileSync, rmSync, writeFileSync}             from 'node:fs';
-import path                                              from 'node:path';
-import {expect, readSetupRun, test}                       from '../../fixtures.mjs';
-import {MACHINES, installPinnedSetupShell, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
-import {RECIPE_STEPS}                                      from '../../../../node_modules/neo-agent-brain/ai/services/fleet/firstRunRecipe.mjs';
+import {readFileSync, rmSync, writeFileSync}                             from 'node:fs';
+import path                                                              from 'node:path';
+import {expect, readSetupRun, test}                                      from '../../fixtures.mjs';
+import {MACHINES, hostChanges, installPinnedSetupShell, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
+import {RECIPE_STEPS}                                                    from '../../../../node_modules/neo-agent-brain/ai/services/fleet/firstRunRecipe.mjs';
 
 // the progress line counts the recipe's own rows: the total and the place of a named next step are the
 // Brain's to state (a row added there moves them), only the scenario's ok counts are this spec's own
@@ -145,7 +145,7 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(row('write-secrets').locator('.fm-setup-step-reason')).toHaveText('observed; matches the accepted receipt');
 
         expect(await page.evaluate(() => document.body.innerHTML.includes('ghp_') || document.body.innerHTML.includes('glpat-')), 'no credential string in the DOM').toBe(false);
-        expect(run.world.commands, 'nothing was asked of the host yet').toEqual([]);
+        expect(hostChanges(run.world.commands), 'nothing that changes the host was asked yet').toEqual([]);
 
         // the env file names the plane the profile declares: the card sent no target, the broker bound it
         await card.locator('.fm-setup-start-button').click();
@@ -177,7 +177,7 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         expect(calls.filter(([name]) => name === 'setupCredential')).toEqual([['setupCredential', {stepId: 'plane-credential'}], ['setupCredential', {stepId: 'provider-key'}]]);
         expect(calls.filter(([name]) => name === 'setupEffect').map(([, request]) => request.effectId), 'one consent per effect, in the recipe\'s order').toEqual(['write-secrets', 'write-env', 'compose-up', 'register-forge', 'start-wake-receiver', 'verify']);
         expect(calls.filter(([name]) => name === 'setupEvaluate').every(([, request]) => !request?.target), 'the card never names a target').toBe(true);
-        expect(run.world.commands, 'initial compose-up, two-phase publication provisioning, and wake-receiver bootstrap reached the runner').toHaveLength(4);
+        expect(hostChanges(run.world.commands), 'initial compose-up, two-phase publication provisioning, and wake-receiver bootstrap reached the runner').toHaveLength(4);
         expect(run.world.journalCalls, 'family publication journal initialized custody').toEqual(['init']);
         expect(run.world.rows, 'one witness row').toHaveLength(1);
 

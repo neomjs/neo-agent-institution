@@ -23,6 +23,13 @@ export const GiB = 1073741824;
 export const BRAIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../node_modules/neo-agent-brain');
 
 /**
+ * @summary The recorded host commands that change the host. The primary-store probes (`docker volume ls`) only read it.
+ * @param {String[]} commands The world's recorded commands
+ * @returns {String[]}
+ */
+export const hostChanges = commands => commands.filter(command => !command.startsWith('docker volume ls '));
+
+/**
  * The one sender the broker trusts in a test process.
  * @type {Object}
  */
@@ -77,7 +84,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
         {parseLaunchAgentPlist}                                                    = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
         {expectedLineageHead}                                                      = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/familyPublicationProvisioning.mjs')).href),
         {initializeFamilyPublicationJournal, verifyFamilyPublicationJournalCustody} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/familyPublicationJournalCustody.mjs')).href),
-        world                                                                      = {commands: [], dropWrite: false, failCompose: false, forgeCalls: [], journalCalls: [], journalRefusalCode: null, lineageCalls: [], publicationLineage: null, recallLands: false, refuseWrite: false, rows: []},
+        world                                                                      = {commands: [], dropWrite: false, failCompose: false, forgeCalls: [], journalCalls: [], journalRefusalCode: null, lineageCalls: [], publicationLineage: null, publicationSnapshot: null, recallLands: false, refuseWrite: false, rows: []},
         layout                                                                     = real.cli.hostLayout({stateRoot, homeDir}),
         journalDir                                                                 = path.join(realpathSync(stateRoot), 'family-publication'),
         wakeService                                                                = {loaded: false, plistPath: null, running: false},
@@ -99,8 +106,17 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                 return null
             }
         },
+        envPublicationFounding                                                     = () => {
+            try {
+                const match = readFileSync(layout.envFile, 'utf8').match(/^NEO_IDENTITY_PUBLICATION_FOUNDING=(.+)$/m);
+
+                return match ? JSON.parse(match[1].trim()) : null
+            } catch {
+                return null
+            }
+        },
         plane   = {
-            addMemory  : async content => {
+            addMemory          : async content => {
                 if (world.refuseWrite) {
                     throw Object.assign(new Error('403 the seat token is not admitted'), {refused: true})
                 }
@@ -115,9 +131,21 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
 
                 return row
             },
-            close      : async () => {},
-            recall     : async () => ({results: world.recallLands ? world.rows : []}),
-            recentTurns: async () => ({turns: world.rows, count: world.rows.length, nextCursor: null})
+            close              : async () => {},
+            // as a plane answers before the Fleet publisher's baseline: the founding the run wrote, membership unknown
+            publicationSnapshot: async () => {
+                if (world.publicationSnapshot !== null) {
+                    return world.publicationSnapshot
+                }
+
+                const digest = envPublicationFounding()?.seed?.digest;
+
+                return digest ?
+                    {code: 'membership-unknown', publicationObservation: {founding: {digest}}, state: 'unavailable'} :
+                    {code: 'publication-not-provisioned', state: 'unavailable'}
+            },
+            recall             : async () => ({results: world.recallLands ? world.rows : []}),
+            recentTurns        : async () => ({turns: world.rows, count: world.rows.length, nextCursor: null})
         },
         // the plane's forge-connection registry, as its CLI answers inside the Fleet service: the canonical
         // `status` shape the recipe's `register-forge` row reads, and the two mutations a run performs

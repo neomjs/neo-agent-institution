@@ -3,6 +3,7 @@ import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import fsPromises                from 'node:fs/promises';
 import {tmpdir}                  from 'node:os';
 import path                      from 'node:path';
+import {pathToFileURL}           from 'node:url';
 import {
     CONFIG_SOURCE_PATH,
     SETUP_CHANNELS,
@@ -11,7 +12,7 @@ import {
     loadSetupModules,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
-import {BRAIN_ROOT, TRUSTED, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
+import {BRAIN_ROOT, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 
 const tempDir = () => mkdtempSync(path.join(tmpdir(), 'setup-broker-'));
 
@@ -987,9 +988,11 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         // bound by hand to another id, the run reads the profile's plane as a different one
         expect(rowOf(await run.broker.evaluate(trusted, {}), 'served-plane')).toMatchObject({status: 'failed', reason: "served plane id is 'neo-local-canonical', expected 'plane-a': a different plane is answering"});
         expect((await run.broker.effect(trusted, {effectId: 'start-wake-receiver'})).ok, 'receiver waits behind mismatched served-plane').toBe(false);
-        expect(run.world.commands).toHaveLength(1);
-        expect(run.world.commands[0]).toMatch(/^docker compose -p neo-local-agent-os --env-file .+ up -d --wait$/);
-        expect(run.world.commands[0]).toContain(path.join(run.stateRoot, 'config', 'local-agent-os.env'));
+        const changing = hostChanges(run.world.commands);
+
+        expect(changing).toHaveLength(1);
+        expect(changing[0]).toMatch(/^docker compose -p neo-local-agent-os --env-file .+ up -d --wait$/);
+        expect(changing[0]).toContain(path.join(run.stateRoot, 'config', 'local-agent-os.env'));
         expect(readdirSync(path.join(run.stateRoot, 'secrets')).length, 'the secret files are in the temp state root').toBeGreaterThan(0);
         expect(readdirSync(run.setupRoot).some(name => name.endsWith('.json')), 'the record is in the temp setup root').toBe(true);
 
@@ -1104,6 +1107,27 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
             {closed: true, credential: secret, endpoint: 'http://127.0.0.1:3102'},
             {closed: true, credential: secret, endpoint: 'http://127.0.0.1:3102'}
         ])
+    });
+
+    test('a plane whose snapshot already shows another founding stops class 9 before the journal opens', async () => {
+        const {EMPTY_FOUNDING_TEXT} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/familyPublicationProvisioning.mjs')).href);
+
+        test.skip(!EMPTY_FOUNDING_TEXT, 'the Brain this runs on predates the founding protocol');
+
+        const
+            run             = await pinnedSetupHost(),
+            {broker, world} = run,
+            recordPath      = await consented(run, null);
+
+        world.publicationSnapshot = {code: 'membership-unknown', publicationObservation: {founding: {digest: 'sha256:another-founding'}}, state: 'unavailable'};
+
+        expect(rowOf(await broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
+        expect(rowOf(await broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
+
+        await broker.effect(trusted, {effectId: 'compose-up'});
+
+        expect(JSON.parse(readFileSync(recordPath, 'utf8')).class9?.failure?.code).toBe('founding-source-conflict');
+        expect(world.journalCalls, 'the installed founding is immutable: nothing is written over it').toEqual([])
     });
 
     test('cold setup compose-up provisions verifier-first class-9 trust and settles write-env and compose-up to ok; a fresh-run update preserves existing bound trust without clearing or re-minting it', async () => {
@@ -1223,7 +1247,7 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         const early = await blocked.broker.effect(trusted, {effectId: 'compose-up'});
 
         expect(early.ok).toBe(false);
-        expect(blocked.world.commands).toEqual([]);
+        expect(hostChanges(blocked.world.commands)).toEqual([]);
         expect(blocked.world.lineageCalls).toEqual([]);
         expect(blocked.world.journalCalls).toEqual([]);
         expect(existsSync(signerPath(blocked))).toBe(false);
@@ -1242,7 +1266,7 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
 
         expect(composeFailed.ok, 'failed compose-up moved its receipt and answers the evaluated run').toBe(true);
         expect(rowOf(composeFailed, 'compose-up')).toMatchObject({status: 'failed'});
-        expect(failed.world.commands).toHaveLength(1);
+        expect(hostChanges(failed.world.commands)).toHaveLength(1);
         expect(failed.world.journalCalls).toEqual([]);
         expect(failed.world.lineageCalls.every(entry => entry.hasCredential && entry.closed)).toBe(true);
         expect(existsSync(signerPath(failed))).toBe(false);
