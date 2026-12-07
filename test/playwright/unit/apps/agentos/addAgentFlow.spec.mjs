@@ -1436,4 +1436,106 @@ test.describe('AgentOS.view.fleet.instances.AddAgentForm — plane admission rea
             "docker compose --env-file .env -f deploy/cloud/docker-compose.yml -f deploy/cloud/docker-compose.local-agent-os.yml --profile fleet exec fleet-server node ai/scripts/fleet/forgeConnections.mjs register --provider gitlab --endpoint <the forge's API base> --apply # see ai/scripts/lifecycle/local-agent-os/README.md"
         )
     });
+
+    test('Brain canonical opaque string ownerPrincipal classifies as admitted across inspect, lineFor, and AddAgentForm submit (#1161)', async () => {
+        const
+            envelope = {
+                ok    : true,
+                result: {
+                    identity: {
+                        authProvider   : 'github',
+                        providerBaseUrl: 'https://api.github.com',
+                        ownerPrincipal : 'owner:conn-1:4242'
+                    },
+                    fleetDataDir: '/app/.neo-ai-data/fleet',
+                    pid         : 4210,
+                    startedAt   : '2026-12-06T20:00:00.000Z'
+                }
+            },
+            inspected = PlaneAdmission.inspect(envelope);
+
+        expect(inspected).toEqual({
+            commands       : null,
+            fleetDataDir   : '/app/.neo-ai-data/fleet',
+            line           : '',
+            pid            : 4210,
+            reason         : null,
+            resolutionState: null,
+            startedAt      : '2026-12-06T20:00:00.000Z',
+            state          : 'admitted',
+            status         : null
+        });
+        expect(PlaneAdmission.lineFor(envelope)).toEqual({state: 'admitted', line: '', hidden: true});
+        expect(PlaneAdmission.lineFor(inspected)).toEqual({state: 'admitted', line: '', hidden: true});
+
+        const
+            defined = [],
+            form    = Neo.create(AddAgentForm, {
+                appName       : 'AgentOSAddAgentFlowTest',
+                bridgeResolver: () => ({
+                    credentialIngress    : 'shell',
+                    defineAgent          : async payload => { defined.push(payload); return cleanReadback() },
+                    fleetMemoryCandidates: NO_MEMORY,
+                    probePlane           : async () => envelope
+                })
+            });
+
+        await form.readMemory();
+        (await form.getField('githubUsername')).value = 'neo-kimi-phoebe';
+        form.harnessType                              = 'opencode';
+
+        await form.onSubmitClick();
+
+        expect(defined).toHaveLength(1);
+        expect(form.flowStatus.state).toBe('readback-confirmed');
+        expect(form.getReference('plane-commands').hidden).toBe(true);
+        expect(form.getReference('plane-admission-line').hidden).toBe(true);
+        expect(form.getReference('plane-admission-line').text).toBe('');
+
+        form.destroy()
+    });
+
+    test('invalid or empty ownerPrincipal values never classify as admitted (#1161)', () => {
+        for (const ownerPrincipal of ['', '   ', [], true, 123, null]) {
+            const inspected = PlaneAdmission.inspect({
+                ok    : true,
+                result: {
+                    identity: {
+                        authProvider   : 'github',
+                        providerBaseUrl: 'https://api.github.com',
+                        ownerPrincipal
+                    },
+                    fleetDataDir: '/app/.neo-ai-data/fleet',
+                    pid         : 4210,
+                    startedAt   : '2026-12-06T20:00:00.000Z'
+                }
+            });
+
+            expect(inspected.state).toBe('unknown');
+            expect(inspected.line).toBe('plane admission unknown')
+        }
+
+        const unresolved = PlaneAdmission.inspect({
+            ok    : true,
+            result: {
+                identity: {
+                    authProvider   : 'github',
+                    providerBaseUrl: 'https://api.github.com',
+                    ownerPrincipal : '',
+                    ownerResolution: {
+                        state : 'uninitialized',
+                        reason: UNINITIALIZED_REASON
+                    }
+                },
+                fleetDataDir: '/app/.neo-ai-data/fleet',
+                pid         : 4210,
+                startedAt   : '2026-12-06T20:00:00.000Z'
+            }
+        });
+
+        expect(unresolved.state).toBe('unresolved');
+        expect(unresolved.line).toBe('cannot own seats yet · register-forge');
+        expect(unresolved.resolutionState).toBe('uninitialized');
+        expect(unresolved.reason).toBe(UNINITIALIZED_REASON)
+    });
 });
