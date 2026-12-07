@@ -1,11 +1,9 @@
-import Button                      from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Container                   from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import FleetLifecycleIntentAdapter from '../../../util/FleetLifecycleIntentAdapter.mjs';
-import HarnessGenerations          from '../../../util/HarnessGenerations.mjs';
-import SeatCodexHooks              from '../../../util/SeatCodexHooks.mjs';
-import SeatCredential              from '../../../util/SeatCredential.mjs';
-import SeatExitReason              from '../../../util/SeatExitReason.mjs';
-import SourceHealth                from '../../../util/SourceHealth.mjs';
+import Button             from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Container          from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import HarnessGenerations from '../../../util/HarnessGenerations.mjs';
+import SeatCredential     from '../../../util/SeatCredential.mjs';
+import SeatExitReason     from '../../../util/SeatExitReason.mjs';
+import SourceHealth       from '../../../util/SourceHealth.mjs';
 
 /**
  * @class AgentOS.view.fleet.detail.SeatRuntimeContainer
@@ -61,12 +59,6 @@ class SeatRuntimeContainer extends Container {
         }, {
             ntype: 'component', reference: 'runtime-control-feedback', cls: ['fm-runtime-feedback'], flex: 'none', hidden: true,
             vdom : {'aria-live': 'polite'}
-        }, {
-            ntype: 'component', reference: 'runtime-codex-hooks-summary', cls: ['fm-runtime-codex-hooks'], flex: 'none', hidden: true,
-            vdom : {'aria-live': 'polite'}
-        }, {
-            module: Button, reference: 'runtime-approve-codex-hooks', cls: ['fm-chip'], flex: 'none', hidden: true,
-            text  : SeatCodexHooks.ACTION_LABEL, handler: 'up.onApproveCodexHooksClick'
         }, {
             module: Button, reference: 'runtime-replace-token', cls: ['fm-chip'], flex: 'none', hidden: true,
             text  : SeatCredential.ACTION_LABEL, handler: 'up.onReplaceTokenClick'
@@ -196,11 +188,7 @@ class SeatRuntimeContainer extends Container {
         const feedback = record.pendingAction
             ? 'Lifecycle request in progress…'
             : record.controlReason?.reason || record.launchRefusal || credentialBlocking?.reason || stateOrExpiry || '';
-        const codexHooks = !record.pendingAction ? SeatCodexHooks.detailSummary(record.controlReason) : null;
-        const canApproveHooks = Boolean(codexHooks && SeatCodexHooks.approvalsPayload(record.controlReason) && FleetLifecycleIntentAdapter.canApproveCodexHooks());
-        this.getReference('runtime-codex-hooks-summary').set({hidden: !codexHooks, text: codexHooks?.summaryText || ''});
-        this.getReference('runtime-approve-codex-hooks').set({hidden: !canApproveHooks, disabled: Boolean(record.pendingAction)});
-        this.getReference('runtime-control-feedback').set({hidden: !feedback || Boolean(codexHooks), text: feedback});
+        this.getReference('runtime-control-feedback').set({hidden: !feedback, text: feedback});
         this.getReference('runtime-replace-token').set({hidden: !showReplace, disabled: Boolean(record.pendingAction)});
         const hasIdentities = Boolean(currentId || nextId || installedId);
         this.getReference('show-runtime-ids').set({hidden: !hasIdentities,
@@ -235,16 +223,6 @@ class SeatRuntimeContainer extends Container {
         if (button.hidden || button.disabled) return;
         this.fire('lifecycleIntent', {action: 'restart', agentId: this.record.agentId,
             expectedRuntimeGeneration: this.record.nextRuntimeGeneration.id});
-    }
-
-    /** @summary Emits the operator's explicit Codex Fleet hook approval for the displayed fingerprints. */
-    onApproveCodexHooksClick() {
-        if (!this.record) return;
-        this.applyRecord();
-        const button    = this.getReference('runtime-approve-codex-hooks'),
-              approvals = SeatCodexHooks.approvalsPayload(this.record.controlReason);
-        if (button.hidden || button.disabled || !approvals) return;
-        this.fire('lifecycleIntent', {action: 'approveCodexHooks', agentId: this.record.agentId, approvals})
     }
 
     /** @summary Routes the Status-tab `"Replace token"` next step to Configuration's token group. */

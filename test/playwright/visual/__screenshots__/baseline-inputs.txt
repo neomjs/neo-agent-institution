@@ -323,9 +323,6 @@ apps/agentos/util/RecentTurnsRead.mjs
 apps/agentos/util/RosterRow.mjs
     6ef9e770a624d0fb2a4319c59e32edf30ba827cc
 
-apps/agentos/util/SeatCodexHooks.mjs
-    1e50506c7374f3860157e1425d5c60f810fabeeb
-
 apps/agentos/util/SeatCredential.mjs
     06b5df76fe54a915182c0baf763ce1486f006add
 

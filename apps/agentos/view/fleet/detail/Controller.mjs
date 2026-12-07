@@ -178,12 +178,12 @@ class Controller extends ComponentController {
     }
 
     /** @summary Relays a matching selected-seat intent without replacing its displayed target. */
-    onRuntimeLifecycleIntent({action='restart', agentId, expectedRuntimeGeneration, expectedStartedAt, approvals}) {
+    onRuntimeLifecycleIntent({action='restart', agentId, expectedRuntimeGeneration, expectedStartedAt}) {
         const record = this.component.record;
         if (!agentId || agentId !== record?.agentId) return;
         if (action === 'setupNativeWake' && expectedStartedAt !== record.nativeWakeSetup?.expectedStartedAt) return;
-        if (!['restart', 'setupNativeWake', 'approveCodexHooks'].includes(action)) return;
-        this.component.fire('lifecycleIntent', {action, agentId, expectedRuntimeGeneration, expectedStartedAt, approvals});
+        if (!['restart', 'setupNativeWake'].includes(action)) return;
+        this.component.fire('lifecycleIntent', {action, agentId, expectedRuntimeGeneration, expectedStartedAt});
     }
 
     /**

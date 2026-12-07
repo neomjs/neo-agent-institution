@@ -21,7 +21,7 @@
 | **Platform amendment** | 2026-10-16 (#19818, operator decision in session; no Discussion — the v1 scope is a product boundary, the seam rule design-seat substrate, this amendment's cross-family review the challenge path): §2.7 narrows §2.5.1's artifact set for v1 to macOS on Apple Silicon, fixes the post-v1 order (Linux arm64 in a container → x64 macOS → Windows; each demand-gated, its own leaf with a native smoke and receipt) and names the OS seam — the shell carries no platform branches; seat launch/wake OS specifics live in the Brain's launch/wake layer, keyed by harness kind × platform. |
 | **Refusal-scope amendment** | 2026-10-19 (#19857, the operator's 2026-10-18 directive on [Institution #732](https://github.com/neomjs/neo-agent-institution/issues/732); no Discussion — it narrows D19723's refusal to the seat it concerns, this amendment's cross-family review the challenge path): §2.5 item 4 refuses the continuity handoff only when the issuer itself cannot proceed; an unproved fact about one surviving seat revokes that seat's or server's admission instead. Implemented by [Brain #1143](https://github.com/neomjs/neo-agent-brain/issues/1143). |
 | **Codex hook-launcher amendment** | 2026-12-05 ([Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126), operator product invariant in session; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 replaces content-addressed `wake-artifacts-v1/<sha256>` command paths in Codex `hooks.json` with a permanently stable, version-free host launcher at `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir / `0500` non-symlink file) supporting `wake` (`UserPromptSubmit`) and `helper-guard` (`PreToolUse`), preserving both one-time Codex approval ("approve once, never re-approve") and bundle-use isolation across signed and unsigned updates (reconciling [Institution #1007](https://github.com/neomjs/neo-agent-institution/issues/1007)). Brain consumer migration: [Brain #2107](https://github.com/neomjs/neo-agent-brain/issues/2107). |
-| **In-app Codex Fleet hook approval amendment** | 2026-12-07 ([Institution #1163](https://github.com/neomjs/neo-agent-institution/issues/1163), operator product invariant in session; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 resolves the pre-Start Catch-22 (`FLEET_CODEX_HELPER_TRUST_REQUIRED` blocking Codex Desktop launch while `codex` is absent from `$PATH` and Codex Desktop silently skips `modified` hooks). Background Start never silently writes `trusted_hash`; instead, Start fails closed with `FLEET_CODEX_HOOK_APPROVAL_REQUIRED` and Fleet Manager provides an explicit in-app human review & approval control strictly scoped to Fleet's custody-verified (`0700`/`0500` non-symlink) `codex-hook-launcher` user hooks (`helper-guard` + `wake-admission`) through Codex's native `app-server` `config/batchWrite` RPC (`approveCodexFleetHooks`). Repository `.codex/hooks.json` project hooks and third-party user hooks stay strictly out of scope. Brain consumer: [Brain #2171](https://github.com/neomjs/neo-agent-brain/issues/2171). |
+| **Direct Codex Fleet hook trust amendment** | 2026-12-07 ([Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169), operator directive in session superseding `#1163`; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 removes the in-app Codex hook approval UI and two-step refusal ceremony. Because Fleet itself materializes both `codex-hook-launcher` user hooks (`helper-guard` + `wake-admission`) into `<codex-home>/hooks.json` targeting the custody-verified (`0700`/`0500` non-symlink) host launcher, Start directly reconciles and records Codex native trust (`trusted_hash` + `enabled = true`) strictly for those exact Fleet launcher entries through Codex's `app-server` `config/batchWrite` RPC and re-verifies them via `hooks/list`. Repository `.codex/hooks.json` project hooks and third-party user hooks stay strictly untouched. Brain consumer: [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197). |
 | **Vendor-generation amendment** | 2026-12-05 (#1142, the Decision Record impact [Brain #1531](https://github.com/neomjs/neo-agent-brain/issues/1531) declared; no Discussion — the epic's shipped subs and their cross-family reviews carry the decision, this amendment records it): §2.8 adds vendor harness generations, and §2.5's vendor exclusion now points there. |
 | **Resolves** | #14786 — the #13377 gate leaf: settle the shared shell questions ONCE, decision-record tier, before the E-leaves multiply incoherently (the ADR-0029 settle-shared-questions pattern). |
 | **Parent epic** | #13377 (*Electron shell — package + host the Agent OS*) under #13012 (Agent Harness). |
@@ -538,27 +538,18 @@ The bundle-use guard correctly refused replacement while seat processes used its
    at `<userData>/brain/hooks/codex-hook-launcher` (`0700` parent directory, `0500` regular
    non-symlink file, outside `/Applications/Neo Harness.app` and outside every workspace).
 
-   **Operator-initiated in-app approval boundary (2026-12-07, [Institution #1163](https://github.com/neomjs/neo-agent-institution/issues/1163)).**
-   Background Start and workspace preparation NEVER silently write `trusted_hash` into Codex's
-   `config.toml`. Instead, when any Fleet-owned `codex-hook-launcher` user hook (`helper-guard`
-   `PreToolUse` and/or `wake-admission` `UserPromptSubmit`) in `<codex-home>/hooks.json` is
-   `untrusted`, `modified`, or `disabled`, Start fails closed before spawning Codex Desktop with
-   a path-free `FLEET_CODEX_HOOK_APPROVAL_REQUIRED` refusal carrying each pending hook's closed
-   slot, label, state, and live `sha256` fingerprint. Fleet Manager — as the operator's native
-   desktop control plane — presents those hooks in-app for explicit human approval (`Approve hooks
-   & Start`) and, only on that operator-admitted action (`approveCodexFleetHooks`), re-verifies
-   `codex-hook-launcher` `0500` custody, matches every approved `(slot, currentHash)` byte-for-byte
-   against live `codex app-server` `hooks/list` (`source: "user"`, `<codex-home>/hooks.json`,
-   exact canonical launcher command), writes `hooks.state."<key>".{trusted_hash,enabled}` via
-   Codex's own `config/batchWrite` RPC (`expectedVersion`, `reloadUserConfig: true`), re-verifies
-   `enabled === true && trustStatus ∈ ['trusted', 'managed']` via `hooks/list`, and chains `Start`.
-   Repository `.codex/hooks.json` project hooks and arbitrary third-party user hooks remain
-   strictly outside Fleet's approval scope and continue to require native Codex review. Combined
-   with the fixed `<userData>/brain/hooks/codex-hook-launcher` command contract below, operator
-   approval is strictly one-time per seat (initial setup or legacy migration) and never re-prompts
-   or locks out seats across future Fleet, Brain, Electron, launcher-body, helper-model, or
-   signed/unsigned package updates. No operator is ever asked to paste terminal commands to boot
-   a Fleet-managed Codex seat.
+   **Direct Start trust for custody-verified Fleet hooks (2026-12-07, [Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169) / [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197)).**
+   When the operator starts a managed Codex seat, Start verifies `codex-hook-launcher` `0700`/`0500`
+   non-symlink custody, matches ONLY Fleet's exact `codex-hook-launcher` user hooks (`helper-guard`
+   `PreToolUse` and/or `wake-admission` `UserPromptSubmit`) in `<codex-home>/hooks.json` against
+   live `codex app-server` `hooks/list` (`source: "user"`, exact `<codex-home>/hooks.json` path,
+   exact canonical launcher command), and when any of those Fleet hooks is `untrusted`, `modified`,
+   or `disabled`, writes `hooks.state."<key>".{trusted_hash,enabled}` via Codex's own
+   `config/batchWrite` RPC (`expectedVersion`, `reloadUserConfig: true`) and re-verifies
+   `enabled === true && trustStatus ∈ ['trusted', 'managed']` via `hooks/list` before spawning
+   Codex Desktop. Repository `.codex/hooks.json` project hooks and arbitrary third-party user hooks
+   remain strictly outside Fleet's scope and are never modified or trusted. No separate hook-approval
+   UI in Fleet Manager and no terminal commands are required to boot a Fleet-managed Codex seat.
 
    The launcher exposes one version-free CLI contract for both Fleet-managed Codex user hooks:
    - `wake --manifest <manifest> --state-dir <stateDir> --agent-id <agentId>` (`UserPromptSubmit`):
