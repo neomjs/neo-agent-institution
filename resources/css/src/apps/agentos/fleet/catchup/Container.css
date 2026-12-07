@@ -7,8 +7,9 @@
    source-card gap 7 + pad 10, citations pad-top 3 — recorded here, deferred to the #17268
    pane-composition pass. */
 .fm-catch-up-pane {
-    gap     : var(--fm-space-2);
-    overflow: auto;
+    gap       : var(--fm-space-2);
+    min-height: 0;
+    overflow  : hidden;
 
     .fm-catch-up-first-use,
     .fm-catch-up-partitions {
@@ -30,7 +31,9 @@
     }
 
     .fm-catch-up-sources {
-        gap: 10px;
+        gap       : 10px;
+        min-height: 0;
+        overflow-y: auto;
     }
 
     .fm-catch-up-source {
