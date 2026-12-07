@@ -375,10 +375,10 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    65e398409c29dd765ab0a0d70d06202abc1bb4b5
+    6897dd0f21d7fca3eebe71e5a0877ba7e3ab0128
 
 apps/agentos/view/ViewportController.mjs
-    d487c4169f259bc603187dc2dbec86faa4adbf4c
+    efc242f2a30f11bdd90820597aa3136636db7494
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -699,7 +699,7 @@ resources/css/src/apps/agentos/NightshiftButton.css
     3198096d08673b6d92b296f6486df3b59cb9828d
 
 resources/css/src/apps/agentos/Viewport.css
-    ff45bc58263135a2ac84251ab9c2c017bb059941
+    27e5a7d9168246b7d27b90268fbeaf2acae5dd68
 
 resources/css/src/apps/agentos/accounts/List.css
     332909126c83b0a9e90897d0a7f28d8bd45fb893
@@ -990,7 +990,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs
     e3e5e4ed7d1c7b3e8229cbaf686684f429c292bd
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-keeper-chromium-darwin.png
-    7cb34b2788a8ca9b8ef78f58f470518b5a7447c3
+    27a11371b43759e3be0d3f5ab1fccba24a34bbd9
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-rail-chromium-darwin.png
     4f22a72903c5bc351c74f6193d3b3f392f418548
@@ -999,7 +999,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark
     d99fc7edc3a0add5c28be897f2e648fbdb893d5d
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-keeper-chromium-darwin.png
-    c0fea33882ae513452f28084fe5c4ca404d3b4d1
+    21c5d9a6daf95d6da774507a11ee0969e1403f9c
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-rail-chromium-darwin.png
     b2ad3e56b7dd6b974bbf48182b471ee1122a794a
@@ -1008,7 +1008,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     7efe9494bcba4891a28cf8b803a139a20479d0df
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    d200d476ef996e97bbce877a68ec337d14826f8b
+    be16afd1a01da09bfee80c56b21c80aaadbdeb49
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089

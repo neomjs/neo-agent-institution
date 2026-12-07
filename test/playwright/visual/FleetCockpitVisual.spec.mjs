@@ -2496,9 +2496,11 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
 
         const
             nav    = page.locator('.agent-shell > .neo-tab-header-toolbar'),
-            labels = ['Home', 'Fleet', 'Observatory', 'System', 'Accounts', 'Chat'],
+            labels = ['Home', 'Fleet', 'Observatory', 'System', 'Accounts'],
             tabs   = labels.map(label => nav.getByRole('tab', {name: label, exact: true})),
             tip    = page.locator('.neo-tooltip');
+
+        await expect(nav.getByRole('tab'), 'the rail carries exactly five doors').toHaveCount(5);
 
         for (const [index, tab] of tabs.entries()) {
             await expect(tab, `${labels[index]} keeps its accessible name`).toHaveCount(1);
@@ -2506,6 +2508,12 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
             await expect(tab.locator('.neo-button-text')).toHaveCSS('position', 'absolute');
             await expect(tab.locator('.neo-button-text')).not.toHaveCSS('display', 'none')
         }
+
+        // Opening #/chat behaves like any unknown hash: no Chat door, active view stays unchanged (Fleet)
+        await page.evaluate(() => { location.hash = '#/chat' });
+        await expect(nav.getByRole('tab', {name: 'Fleet', exact: true})).toHaveAttribute('aria-selected', 'true');
+        await page.evaluate(() => { location.hash = '#/unknown' });
+        await expect(nav.getByRole('tab', {name: 'Fleet', exact: true})).toHaveAttribute('aria-selected', 'true');
 
         const boxes = await Promise.all(tabs.map(tab => tab.boundingBox()));
 

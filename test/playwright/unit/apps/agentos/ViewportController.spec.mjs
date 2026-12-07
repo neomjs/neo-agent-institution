@@ -33,8 +33,7 @@ test.describe('AgentOS.view.ViewportController — route → keeper-view tab', (
             {route: '/fleet',       index: 1},
             {route: '/observatory', index: 2},
             {route: '/system',      index: 3},
-            {route: '/accounts',    index: 4},
-            {route: '/chat',        index: 5}
+            {route: '/accounts',    index: 4}
         ];
 
         const shell = {
@@ -52,7 +51,6 @@ test.describe('AgentOS.view.ViewportController — route → keeper-view tab', (
     test('declares routes for each left-rail keeper-view', () => {
         expect(ViewportController.config.routes).toEqual({
             '/accounts'   : 'onAccountsRoute',
-            '/chat'       : 'onChatRoute',
             '/fleet'      : 'onFleetRoute',
             '/home'       : 'onHomeRoute',
             '/observatory': 'onObservatoryRoute',
@@ -81,20 +79,39 @@ test.describe('AgentOS.view.ViewportController — route → keeper-view tab', (
         expect(shell.activeIndex).toBe(3);
 
         controller.onAccountsRoute();
-        expect(shell.activeIndex).toBe(4);
-
-        controller.onChatRoute();
-        expect(shell.activeIndex).toBe(5)
+        expect(shell.activeIndex).toBe(4)
     });
 
-    test('leaves the active shell view unchanged when the route has no tab match', () => {
-        const {controller, shell} = createController();
+    test('leaves the active shell view unchanged for /chat and any unknown route', async () => {
+        const {controller, shell} = createController(),
+              live                = Neo.create(ViewportController, {component: {parent: null, on() {}, un() {}}, windowId: 7});
 
-        shell.activeIndex = 1;
+        try {
+            live.getReference = reference => reference === 'shell' ? shell : null;
+            shell.activeIndex = 1;
 
-        controller.activateRoute('/unknown');
+            expect(ViewportController.config.routes['/chat']).toBeUndefined();
+            expect(typeof ViewportController.prototype.onChatRoute).toBe('undefined');
 
-        expect(shell.activeIndex).toBe(1)
+            // Control: a registered route moves the active shell tab on the same controller instance
+            await live.onHashChange({hashString: '/accounts', windowId: 7}, null);
+            expect(shell.activeIndex).toBe(4);
+
+            // Unregistered /chat matches no route and leaves the active view unchanged, same as /unknown
+            await live.onHashChange({hashString: '/chat', windowId: 7}, null);
+            expect(shell.activeIndex).toBe(4);
+
+            await live.onHashChange({hashString: '/unknown', windowId: 7}, null);
+            expect(shell.activeIndex).toBe(4);
+
+            controller.activateRoute('/chat');
+            expect(shell.activeIndex).toBe(4);
+
+            controller.activateRoute('/unknown');
+            expect(shell.activeIndex).toBe(4)
+        } finally {
+            live.destroy()
+        }
     });
 
     test('a visit signal survives the arrival at its route and aborts when the shell leaves it (#948)', () => {
@@ -123,7 +140,7 @@ test.describe('AgentOS.view.ViewportController — route → keeper-view tab', (
         const shellConfig = Viewport.config.items.find(item => item.reference === 'shell'),
               routes      = shellConfig.items.map(item => item.header.route);
 
-        expect(routes).toEqual(['/home', '/fleet', '/observatory', '/system', '/accounts', '/chat']);
+        expect(routes).toEqual(['/home', '/fleet', '/observatory', '/system', '/accounts']);
         expect(routes.sort()).toEqual(Object.keys(ViewportController.config.routes).sort())
     })
 });

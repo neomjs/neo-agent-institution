@@ -1,5 +1,5 @@
 /* The harness shell — everything scoped under the viewport root (its cls) for isolation:
-   top chrome, the left-rail keeper-view nav, the agent-button hierarchy, and the Home/Chat surfaces.
+   top chrome, the left-rail keeper-view nav, the agent-button hierarchy, and the Home surface.
    The instance, awaiting-merge and Nightshift menus are framework-floating document.body children, so
    they join this scope to inherit the SAME structural FM role/spacing/motion tokens without duplicating
    their definitions. Their feature sheets consume only the relevant vars; the shell selectors below
@@ -878,31 +878,6 @@
 .fm-awaiting-merge-menu .agent-shell > .neo-tab-body-container,
 .fm-nightshift-menu .agent-shell > .neo-tab-body-container {
     border: 0;
-}
-.agent-os-viewport.neo-viewport,
-.fm-instance-menu,
-.fm-awaiting-merge-menu,
-.fm-nightshift-menu {
-    /* Chat — the dockable work-area seam (placeholder until the live-pane lands). */
-}
-.agent-os-viewport.neo-viewport .agent-placeholder,
-.fm-instance-menu .agent-placeholder,
-.fm-awaiting-merge-menu .agent-placeholder,
-.fm-nightshift-menu .agent-placeholder {
-    display: grid;
-    place-items: center;
-    padding: 48px;
-    background: var(--fm-ground);
-}
-.agent-os-viewport.neo-viewport .agent-placeholder .agent-placeholder-inner,
-.fm-instance-menu .agent-placeholder .agent-placeholder-inner,
-.fm-awaiting-merge-menu .agent-placeholder .agent-placeholder-inner,
-.fm-nightshift-menu .agent-placeholder .agent-placeholder-inner {
-    max-width: 520px;
-    text-align: center;
-    font-size: 15px; /* §04 recorded exception: prose above the ladder (the placeholder's line) */
-    line-height: 1.6;
-    color: var(--fm-ink-dim);
 }
 
 /* The direct-paint owner — deliberately OUTSIDE the shared token group above (RA-1, PR #17544
