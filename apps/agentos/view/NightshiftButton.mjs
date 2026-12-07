@@ -9,6 +9,8 @@ import ViewerTime        from '../util/ViewerTime.mjs';
  */
 export const NIGHTSHIFT_SPANS = Object.freeze([
     Object.freeze({id: 'open', hours: null, text: 'Until I switch it off'}),
+    Object.freeze({id: '4h',   hours: 4,    text: 'For 4 hours'}),
+    Object.freeze({id: '6h',   hours: 6,    text: 'For 6 hours'}),
     Object.freeze({id: '8h',   hours: 8,    text: 'For 8 hours'}),
     Object.freeze({id: '12h',  hours: 12,   text: 'For 12 hours'})
 ]);
