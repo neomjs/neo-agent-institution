@@ -1469,4 +1469,38 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
         await fs.chmod(file, 0o400);
         await expect(readRuntimeGeneration({directory: result.directory})).rejects.toMatchObject({code: 'runtime-binding-invalid'});
     });
+
+    test('materializeRuntimeGeneration binds the materialized Codex hook launcher SHA-256 into the sealed generation record', async () => {
+        const input    = await fixture(root);
+        let   captured = null;
+        const verifier = {
+            ...input.verifier,
+            completeRuntimeGenerationRecord(record, compatibility, extras) {
+                captured = extras?.codexHookLauncherSha256 ?? null;
+                const completed = input.verifier.completeRuntimeGenerationRecord(record, compatibility, extras);
+                return captured ? {...completed, codexHookLauncherSha256: captured} : completed
+            },
+            runtimeGenerationDescriptor(directory, record) {
+                const desc = input.verifier.runtimeGenerationDescriptor(directory, record);
+                return record.codexHookLauncherSha256 ? Object.freeze({...desc, codexHookLauncherSha256: record.codexHookLauncherSha256}) : desc
+            }
+        };
+        const result       = await materializeRuntimeGeneration({...input, verifier});
+        const launcherPath = path.join(path.dirname(input.directory), 'hooks', 'codex-hook-launcher');
+        const actualSha    = createHash('sha256').update(await fs.readFile(launcherPath)).digest('hex');
+        const sealed       = JSON.parse(await fs.readFile(path.join(result.directory, 'generation.json'), 'utf8'));
+
+        expect(captured).toBe(actualSha);
+        expect(sealed.codexHookLauncherSha256).toBe(actualSha);
+
+        // Repeat publication with a mismatched existing launcher digest refuses fail-closed.
+        const driftedVerifier = {
+            ...verifier,
+            async readRuntimeGeneration(options) {
+                const existing = await input.verifier.readRuntimeGeneration(options);
+                return existing ? Object.freeze({...existing, codexHookLauncherSha256: '0'.repeat(64)}) : null
+            }
+        };
+        await expect(materializeRuntimeGeneration({...input, verifier: driftedVerifier})).rejects.toMatchObject({code: 'non-reproducible-build'});
+    });
 });

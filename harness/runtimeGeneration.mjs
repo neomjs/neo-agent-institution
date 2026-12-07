@@ -566,8 +566,11 @@ export async function materializeRuntimeGeneration({
             if (existing.payloadDigest !== expected.digest) throw refusal('non-reproducible-build', 'one package identity has different payload bytes, modes or links');
             await publishCodexWakeArtifact({directory,payload:path.join(target,PAYLOAD),entries:expected.entries,verifier,
                 assertCurrent:() => references.assertRuntimeGenerationReferences(guard,directory),removeTree:removeOwnedRuntimeTree});
-            await materializeCodexHookLauncher({directory, sourceRoot: source,
+            const launcher = await materializeCodexHookLauncher({directory, sourceRoot: source,
                 assertCurrent: () => references.assertRuntimeGenerationReferences(guard, directory)});
+            if (existing.codexHookLauncherSha256 && existing.codexHookLauncherSha256 !== launcher.sha256) {
+                throw refusal('non-reproducible-build', 'one package identity has a different Codex hook launcher digest')
+            }
             references.assertRuntimeGenerationReferences(guard, directory);
             return existing
         }
@@ -592,12 +595,12 @@ export async function materializeRuntimeGeneration({
                 observed?.electronVersion !== identity.identity[3] || observed?.launchProtocol !== verifier.LAUNCH_ADMISSION_PROTOCOL) {
                 throw refusal('runtime-compatibility-failed', 'copied runtime does not match the target platform, architecture, Electron or launch protocol')
             }
-            record = completeRuntimeGenerationRecord(record, observed);
-            if ((await inventory(payload)).digest !== copied.digest) throw refusal('runtime-integrity-failed', 'the probe changed the sealed payload');
             await publishCodexWakeArtifact({directory,payload,entries:copied.entries,verifier,
                 assertCurrent:() => references.assertRuntimeGenerationReferences(guard,directory),removeTree:removeOwnedRuntimeTree});
-            await materializeCodexHookLauncher({directory, sourceRoot: source,
+            const launcher = await materializeCodexHookLauncher({directory, sourceRoot: source,
                 assertCurrent: () => references.assertRuntimeGenerationReferences(guard, directory)});
+            record = completeRuntimeGenerationRecord(record, observed, {codexHookLauncherSha256: launcher.sha256});
+            if ((await inventory(payload)).digest !== copied.digest) throw refusal('runtime-integrity-failed', 'the probe changed the sealed payload');
             await fs.writeFile(path.join(stage, RECORD), JSON.stringify(record) + '\n', {mode: 0o400});
             await fs.chmod(stage, 0o500);
             references.assertRuntimeGenerationReferences(guard, directory);
