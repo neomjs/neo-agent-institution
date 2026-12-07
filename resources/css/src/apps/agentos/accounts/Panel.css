@@ -15,18 +15,23 @@
     }
 
     .fm-accounts-detail {
-        gap       : var(--fm-space-3);
-        min-width : 0;
-        overflow-y: auto;
-        padding   : var(--fm-space-3);
+        align-content: flex-start;
+        gap          : var(--fm-space-3);
+        min-width    : 0;
+        overflow-y   : auto;
+        padding      : var(--fm-space-3);
 
-        /* the two cards and the form take turns in this slot, so they share one readable measure:
-           no field spans the whole detail (the operator's 2026-09-28 ruling on full-width username
-           and repository fields) */
+        /* Each card and the add form share one readable measure: no field spans the whole detail
+           (the operator's 2026-09-28 ruling on full-width username and repository fields). With
+           row-wrap, config and repositories sit side by side once the detail holds two card widths
+           plus the gap, and stack cleanly below that; the add form keeps its single measure. */
         .fm-agent-config-card,
         .fm-agent-repos-card,
         .fm-add-agent-form {
+            flex     : 0 1 28rem;
             max-width: 28rem;
+            min-width: 0;
+            width    : 100%;
         }
     }
 
