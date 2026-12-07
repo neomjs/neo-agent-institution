@@ -129,7 +129,7 @@ apps/agentos/model/SessionSummary.mjs
     edaf3c4a61750535f3902f4db2c86e1b91e6a538
 
 apps/agentos/model/SessionTurn.mjs
-    0e3c68ad0de83087d747fa6019cb4937e2950e00
+    0d28c6cae46d823db0ca5badcb516a18a04eb65d
 
 apps/agentos/model/SetupStep.mjs
     3417e42896d34d691523ea5efd4222aabf6cb5a6

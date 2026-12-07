@@ -3,7 +3,7 @@ import {test, expect} from '@playwright/test';
 let paneId;
 
 /**
- * @summary The mounted memories seam witness (#44): the pane rendering through the REAL pipeline —
+ * @summary The mounted memories seam witness: the pane rendering through the REAL pipeline —
  * `Neo.grid.Container` → `grid.column.Component` → the pooled SummaryRowComponent/TurnRowComponent cells — in a
  * browser, across the worker boundary (the MailboxGridSeam pattern, applied from day one).
  *
@@ -116,8 +116,8 @@ test.describe('AgentOS.view.fleet.memories — the mounted grid registers seam',
 
         // the session's turns answer: the turn register renders through ITS grid
         await page.evaluate(([id, snap]) => Neo.worker.App.setConfigs({id, drillSnapshot: snap}), [paneId, drillEnvelope('s3-session', [
-            {id: 't1', sessionId: 's3-session', timestamp: '2026-08-28T10:30:00.000Z', prompt: 'map the debt', thought: null, response: 'Controllers and providers mapped.', agentIdentity: '@neo-fable-clio', amountToolCalls: 7},
-            {id: 't2', sessionId: 's3-session', timestamp: '2026-08-28T10:20:00.000Z', prompt: null, thought: null, response: 'Matrix drafted.', agentIdentity: '@neo-fable-clio', amountToolCalls: 3}
+            {id: 't1', sessionId: 's3-session', timestamp: '2026-08-28T10:30:00.000Z', prompt: 'map the debt', decisionContext: null, response: 'Controllers and providers mapped.', agentIdentity: '@neo-fable-clio', amountToolCalls: 7},
+            {id: 't2', sessionId: 's3-session', timestamp: '2026-08-28T10:20:00.000Z', prompt: null, decisionContext: null, response: 'Matrix drafted.', agentIdentity: '@neo-fable-clio', amountToolCalls: 3}
         ])]);
 
         await expect(page.locator('.fm-memories-turn-cell:visible')).toHaveCount(2);

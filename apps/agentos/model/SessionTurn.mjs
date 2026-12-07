@@ -54,12 +54,10 @@ class SessionTurn extends Model {
             defaultValue: null
         }, {
             /**
-             * The turn's authored decision context from `get_session_memories`, falling back to
-             * legacy `thought` via `mapping` when `decisionContext` is absent on the wire.
+             * The turn's authored decision context from `get_session_memories`.
              * @field
              */
             name        : 'decisionContext',
-            mapping     : 'thought',
             type        : 'String',
             convert     : value => typeof value === 'string' ? value : null,
             defaultValue: null
