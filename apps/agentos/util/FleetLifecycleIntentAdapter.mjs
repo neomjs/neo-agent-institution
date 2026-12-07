@@ -271,6 +271,10 @@ class FleetLifecycleIntentAdapter extends Base {
             return {accepted: false, action, method, ok: false, status: 'rejected', isCurrent};
         }
 
+        if (action === 'approveCodexHooks' && record.pendingAction === 'approveCodexHooks') {
+            return {accepted: false, action, method, ok: false, status: 'rejected', isCurrent};
+        }
+
         FleetLifecycleIntentAdapter.#attempts.set(record, attempt);
 
         if (!method) {
@@ -381,8 +385,8 @@ class FleetLifecycleIntentAdapter extends Base {
         } catch (error) {
             if (!error?.isFleetLifecycleTimeout) throw error;
 
-            // Setup may still be changing host state. Keep it busy until its actual answer arrives.
-            if (action === 'setupNativeWake' && !answer) {
+            // Setup and hook approval may still be changing host state or chaining Start. Keep busy until settled.
+            if ((action === 'setupNativeWake' || action === 'approveCodexHooks') && !answer) {
                 return {accepted: true, action, method, ok: false, status: 'timeout', settlement, isCurrent}
             }
 

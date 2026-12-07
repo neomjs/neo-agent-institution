@@ -180,6 +180,70 @@ test('FleetLifecycleIntentAdapter never chains startAgent when approveCodexFleet
     expect(unavail.status).toBe('unauthorized');
 });
 
+test('FleetLifecycleIntentAdapter keeps Approve hooks & Start pending across timeout until late approval settles or is superseded', async () => {
+    const record = createRecord();
+    let   resolveApproval, startCalls = 0;
+    const bridge = {
+        approveCodexFleetHooks: () => new Promise(resolve => { resolveApproval = resolve }),
+        startAgent            : async id => { startCalls += 1; return {id, state: 'running', running: true} },
+        stopAgent             : async id => ({id, state: 'stopped', running: false})
+    };
+
+    const timedOut = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({
+        action   : 'approveCodexHooks',
+        agentId  : 'neo-gpt-euclid',
+        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}]
+    }, record, {bridge, timeoutMs: 15});
+
+    expect(timedOut.status).toBe('timeout');
+    expect(record.pendingAction).toBe('approveCodexHooks');
+    expect(record.controlReason).toBeNull();
+    expect(startCalls).toBe(0);
+
+    // A duplicate approveCodexHooks intent is refused while the delayed approval is still in flight.
+    const duplicate = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({
+        action   : 'approveCodexHooks',
+        agentId  : 'neo-gpt-euclid',
+        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}]
+    }, record, {bridge, timeoutMs: 15});
+    expect(duplicate.accepted).toBe(false);
+    expect(duplicate.status).toBe('rejected');
+    expect(record.pendingAction).toBe('approveCodexHooks');
+    expect(startCalls).toBe(0);
+
+    resolveApproval({status: 'approved', agentId: 'neo-gpt-euclid', hooks: [{slot: 'helper-guard', enabled: true, trustStatus: 'trusted'}]});
+    const settled = await timedOut.settlement;
+    expect(settled.ok).toBe(true);
+    expect(settled.status).toBe('settled');
+    expect(startCalls).toBe(1);
+    expect(record.pendingAction).toBeNull();
+    expect(record.controlReason).toBeNull();
+
+    // A newer intent supersedes an in-flight delayed approval and fences the late Start.
+    startCalls = 0;
+    const secondTimedOut = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({
+        action   : 'approveCodexHooks',
+        agentId  : 'neo-gpt-euclid',
+        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}]
+    }, record, {bridge, timeoutMs: 15});
+
+    expect(secondTimedOut.status).toBe('timeout');
+    expect(record.pendingAction).toBe('approveCodexHooks');
+    expect(startCalls).toBe(0);
+
+    const stopResult = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({
+        action : 'stop',
+        agentId: 'neo-gpt-euclid'
+    }, record, {bridge, timeoutMs: -1});
+    expect(stopResult.ok).toBe(true);
+
+    resolveApproval({status: 'approved', agentId: 'neo-gpt-euclid', hooks: [{slot: 'helper-guard', enabled: true, trustStatus: 'trusted'}]});
+    const superseded = await secondTimedOut.settlement;
+    expect(superseded.status).toBe('superseded');
+    expect(startCalls).toBe(0);
+    expect(record.pendingAction).toBeNull();
+});
+
 test('AgentCard and Detail SeatRuntimeContainer render pending Fleet hooks and wire Approve hooks & Start through lifecycleIntent', async () => {
     const controlReason = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', dualApprovalRefusal.reason, dualApprovalRefusal);
     const record        = createRecord({controlReason});

@@ -255,7 +255,7 @@ apps/agentos/util/FleetAdmission.mjs
     9aeebab26313556fc92d8492eb62fabffc43a591
 
 apps/agentos/util/FleetLifecycleIntentAdapter.mjs
-    d32632ebf63192dcdb54e0c4c71d08ff3f009e9d
+    1fcea0068f9bfddf5382b7ea98128d948cf3f0ad
 
 apps/agentos/util/FleetStartPlan.mjs
     3bbfec3b83e10a6f614f69409569fbb8455118c4
