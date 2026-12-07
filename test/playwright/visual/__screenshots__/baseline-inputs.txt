@@ -372,7 +372,7 @@ apps/agentos/util/ViewerTime.mjs
     b0a16c6fa13ce2f786790c4d5ca9da88c8b1eb78
 
 apps/agentos/view/NightshiftButton.mjs
-    bf4efe1fbf237b925e49a555162e29d5b6e46f61
+    e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
     65e398409c29dd765ab0a0d70d06202abc1bb4b5
