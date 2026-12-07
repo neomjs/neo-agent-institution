@@ -556,6 +556,45 @@ test.describe('harness brain lifecycle', () => {
         expect(typed).toHaveLength(1)
     });
 
+    test('pinned neo-agent-brain classifies a refused HTTP 401 plane as credential refused and preserves that cause for main.log', async () => {
+        const
+            brainRoot  = process.env.NEO_AGENTOS_RUNTIME_ROOT
+                ? resolveAgentOsRuntimeRoot(process.env)
+                : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../node_modules/neo-agent-brain'),
+            {createPlaneMailboxClient} = await import(pathToFileURL(path.join(brainRoot, 'ai/services/fleet/planeMailboxClient.mjs')).href),
+            server     = http.createServer((req, res) => {
+                res.writeHead(401, {'content-type': 'application/json'});
+                res.end(JSON.stringify({error: 'revoked'}))
+            });
+
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+
+        const
+            {port}    = server.address(),
+            planeBase = `http://127.0.0.1:${port}`,
+            client    = createPlaneMailboxClient({baseUrl: planeBase, credential: 'revoked-pat'});
+
+        try {
+            const admission = await client.init({expectedIdentity: '@ada'});
+
+            expect(admission).toEqual({ok: false, cause: 'credential-refused', reason: 'credential refused'});
+
+            const line  = `[fleet] plane mode refused (${planeBase}): ${admission.reason} — the plane refused the stored PAT; Connect a current one.`,
+                  typed = await typePlaneRefusal(planeRefusal(line, ['revoked-pat']), {
+                      planeConfig: {bearer: 'revoked-pat', identity: '@ada', planeBase},
+                      probe      : async () => ({identity: null, verdict: 'rejected'})
+                  });
+
+            expect(typed).toMatchObject({code: 'plane-credential-refused', detail: planeBase});
+            expect(typed.message).toContain('credential refused');
+            expect(typed.message).not.toContain('plane unreachable');
+            expect(typed.message).not.toContain('fix fleet.planeBase')
+        } finally {
+            await client.close();
+            await new Promise(resolve => server.close(resolve))
+        }
+    });
+
     test('resolveProductBrainPlan: a declared plane outranks host liveness and can start only Fleet', () => {
         // Port 1 is intentionally unreachable. The classifier never probes it: declaration selects
         // topology, while the spawned Fleet transport owns authenticated readiness and refusal.
