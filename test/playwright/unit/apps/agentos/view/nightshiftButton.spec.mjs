@@ -174,7 +174,8 @@ test.describe('NightshiftButton — the product bar\'s operator presence toggle'
 
             const {store} = button.menuList;
 
-            expect(store.items.map(record => record.text)).toEqual(['Until I switch it off', 'For 8 hours', 'For 12 hours']);
+            expect(store.items.map(record => record.id)).toEqual(['open', '4h', '6h', '8h', '12h']);
+            expect(store.items.map(record => record.text)).toEqual(['Until I switch it off', 'For 4 hours', 'For 6 hours', 'For 8 hours', 'For 12 hours']);
             expect(button.menuList.cls).toContain('fm-nightshift-menu');
 
             // each row's handler is the span's own choice
@@ -183,6 +184,8 @@ test.describe('NightshiftButton — the product bar\'s operator presence toggle'
 
             expect(intents).toEqual([
                 {mode: 'away', until: undefined},
+                {mode: 'away', until: '2026-11-12T09:00:00.000Z'},
+                {mode: 'away', until: '2026-11-12T11:00:00.000Z'},
                 {mode: 'away', until: '2026-11-12T13:00:00.000Z'},
                 {mode: 'away', until: '2026-11-12T17:00:00.000Z'}
             ])
