@@ -1,6 +1,7 @@
 import Button         from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import Component      from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container      from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import {isDescriptor} from '../../../../../node_modules/neo.mjs/src/core/ConfigSymbols.mjs';
 import CatchUpEntries from '../../../store/CatchUpEntries.mjs';
 import ViewerTime     from '../../../util/ViewerTime.mjs';
 
@@ -79,17 +80,29 @@ class CatchUpPane extends Container {
          */
         partitionOptions_: [],
         /**
-         * Latest Fleet history response. `null` is unobserved, never empty.
+         * Latest Fleet history response. `null` is unobserved, never empty. Uses `isEqual: () => false`
+         * so a repeat read returning an identical envelope (such as a second `unavailable` or
+         * first-use answer) still runs `afterSetSnapshot` and clears the in-flight reading line.
          * @member {Object|null} snapshot_=null
          * @reactive
          */
-        snapshot_: null,
+        snapshot_: {
+            [isDescriptor]: true,
+            isEqual       : () => false,
+            value         : null
+        },
         /**
          * Explicit mark result written back by the owner.
          * @member {Object|null} markOutcome_=null
          * @reactive
          */
         markOutcome_: null,
+        /**
+         * True between a fired `historyRequest` and the next `snapshot` write.
+         * @member {Boolean} reading_=false
+         * @reactive
+         */
+        reading_: false,
         /**
          * @member {Object} layout={ntype:'vbox',align:'stretch'}
          * @reactive
@@ -138,6 +151,13 @@ class CatchUpPane extends Container {
                     handler  : 'up.onMarkClick'
                 }]
             }]
+        }, {
+            ntype    : 'component',
+            cls      : ['fm-pane-meta', 'fm-catch-up-reading'],
+            flex     : 'none',
+            hidden   : true,
+            reference: 'catch-up-reading',
+            text     : 'Reading history…'
         }, {
             ntype    : 'component',
             cls      : ['fm-pane-meta', 'fm-catch-up-window'],
@@ -211,7 +231,7 @@ class CatchUpPane extends Container {
         this.partitionStore = Neo.create(CatchUpEntries);
         this.refreshPartitions();
         this.applySnapshot();
-        this.fire('historyRequest', {partition: this.activePartition})
+        this.requestHistory({partition: this.activePartition})
     }
 
     /** @param {...*} args */
@@ -237,9 +257,19 @@ class CatchUpPane extends Container {
         this.isConstructed && this.refreshPartitions()
     }
 
+    /** @param {Boolean} value @param {Boolean} oldValue */
+    afterSetReading(value, oldValue) {
+        const target = this.contentStore && this.getReference('catch-up-reading');
+
+        target && (target.hidden = !value)
+    }
+
     /** @param {Object|null} value @param {Object|null} oldValue */
     afterSetSnapshot(value, oldValue) {
-        this.isConstructed && this.applySnapshot()
+        if (!this.contentStore) return;
+
+        this.reading = false;
+        this.applySnapshot()
     }
 
     /** @param {Object|null} value @param {Object|null} oldValue */
@@ -264,14 +294,23 @@ class CatchUpPane extends Container {
     /** @summary Request a weekly first-use window. */
     onWeeklyClick() { this.requestFirstUse('weekly') }
 
+    /**
+     * @summary Mark a read in flight and emit `historyRequest` for the owning controller.
+     * @param {Object} params
+     */
+    requestHistory(params) {
+        this.reading = true;
+        this.fire('historyRequest', params)
+    }
+
     /** @param {String} firstUsePreset */
     requestFirstUse(firstUsePreset) {
-        this.fire('historyRequest', {firstUsePreset, partition: this.activePartition})
+        this.requestHistory({firstUsePreset, partition: this.activePartition})
     }
 
     /** @summary Re-read from the source-owned viewer anchor. */
     onRefreshClick() {
-        this.fire('historyRequest', {partition: this.activePartition})
+        this.requestHistory({partition: this.activePartition})
     }
 
     /** @summary Explicitly advance through the exact rendered window end. */
@@ -291,7 +330,7 @@ class CatchUpPane extends Container {
         if (partition === this.activePartition) return;
 
         this.activePartition = partition;
-        this.fire('historyRequest', {partition})
+        this.requestHistory({partition})
     }
 
     /**
@@ -358,9 +397,9 @@ class CatchUpPane extends Container {
         target?.removeAll(true);
 
         if (firstUse) {
-            target?.add({module: Component, cls: ['fm-catch-up-empty'], text: 'Choose 24 hours, 3 days, or one week. No history window is invented.'})
+            target?.add({module: Component, cls: ['fm-catch-up-empty'], flex: 'none', text: 'Choose 24 hours, 3 days, or one week. No history window is invented.'})
         } else if (!snapshot?.sources) {
-            target?.add({module: Component, cls: ['fm-catch-up-empty'], text: 'Catch-up source unavailable.'})
+            target?.add({module: Component, cls: ['fm-catch-up-empty'], flex: 'none', text: 'Catch-up source unavailable.'})
         } else {
             target?.add(this.contentStore.items.map(record => this.sourceCardConfig(record)))
         }
@@ -373,35 +412,43 @@ class CatchUpPane extends Container {
      * @returns {Object}
      */
     sourceCardConfig(record) {
-        const slot      = record.payload || {},
-              envelope  = slot.envelope,
-              coverage  = envelope?.coverage || {},
-              citations = Array.isArray(envelope?.citations) ? envelope.citations : [],
-              visible   = citations.slice(0, this.citationLimit),
-              overflow  = Math.max(0, citations.length - visible.length),
-              sourceCls = `is-${slot.state || 'unavailable'}`;
+        const slot            = record.payload || {},
+              envelope        = slot.envelope,
+              coverage        = envelope?.coverage || {},
+              degradedReason  = coverage.degradedReason || '',
+              retrievalFailed = Boolean(degradedReason) && /\b(?:retrieval|local-corpus-read)-failed\b/i.test(degradedReason),
+              citations       = Array.isArray(envelope?.citations) ? envelope.citations : [],
+              visible         = citations.slice(0, this.citationLimit),
+              overflow        = Math.max(0, citations.length - visible.length),
+              sourceCls       = `is-${slot.state || 'unavailable'}`;
 
         let body;
 
         if (slot.state === 'unavailable' || !envelope) {
             body = slot.unavailableReason || 'source unavailable'
+        } else if (retrievalFailed && !coverage.totalResolved) {
+            body = degradedReason
         } else if (coverage.totalResolved === 0) {
             body = 'No source records in this window.'
         } else if (envelope.synthesisAvailable) {
             body = envelope.synthesis
         } else {
-            body = `Synthesis unavailable · ${envelope.synthesisUnavailableReason || coverage.degradedReason || 'no narrative'}`
+            body = `Synthesis unavailable · ${envelope.synthesisUnavailableReason || degradedReason || 'no narrative'}`
         }
 
         const items = [{
             module: Container,
             cls   : ['fm-catch-up-source-head'],
+            flex  : 'none',
             layout: {ntype: 'hbox', align: 'center'},
-            items : [{module: Component, flex: 1, cls: ['fm-catch-up-source-title'], text: record.label},
-                {module: Component, cls: ['fm-catch-up-source-state'], text: slot.state || 'unavailable'}]
+            items : [
+                {module: Component, flex: 1, cls: ['fm-catch-up-source-title'], text: record.label},
+                {module: Component, flex: 'none', cls: ['fm-catch-up-source-state'], text: slot.state || 'unavailable'}
+            ]
         }, {
             module: Component,
             cls   : ['fm-catch-up-source-meta'],
+            flex  : 'none',
             text  : envelope
                 ? `${envelope.notAuthority === true ? 'not authority' : 'authority unproven'} · generated ${this.formatStamp(envelope.generatedAt)} · coverage ${coverage.included ?? 0}/${coverage.totalResolved ?? '?'} · manifest ${envelope.sourceManifestHash || 'unavailable'}`
                 : 'No source envelope returned',
@@ -412,24 +459,26 @@ class CatchUpPane extends Container {
         }, {
             module: Component,
             cls   : ['fm-catch-up-source-body'],
+            flex  : 'none',
             text  : body
         }];
 
-        if (coverage.degradedReason) {
-            items.push({module: Component, cls: ['fm-catch-up-source-reason'], text: `Coverage degraded · ${coverage.degradedReason}`})
+        if (degradedReason && body !== degradedReason) {
+            items.push({module: Component, cls: ['fm-catch-up-source-reason'], flex: 'none', text: `Coverage degraded · ${degradedReason}`})
         }
 
         if (visible.length) {
             items.push({
                 module: Container,
                 cls   : ['fm-catch-up-citations'],
+                flex  : 'none',
                 layout: {ntype: 'vbox', align: 'stretch'},
                 items : visible.map(citation => this.citationConfig(citation))
             })
         }
 
         if (overflow) {
-            items.push({module: Component, cls: ['fm-catch-up-citation-overflow'], text: `${overflow} more citations in the source manifest`})
+            items.push({module: Component, cls: ['fm-catch-up-citation-overflow'], flex: 'none', text: `${overflow} more citations in the source manifest`})
         }
 
         return {module: Container, cls: ['fm-catch-up-source', sourceCls], flex: 'none', layout: {ntype: 'vbox', align: 'stretch'}, items}
@@ -447,10 +496,13 @@ class CatchUpPane extends Container {
         return target ? {
             module: Component,
             cls   : ['fm-catch-up-citation', 'is-link'],
-            vdom  : {tag: 'a', href: target, target: '_blank', rel: 'noopener noreferrer', text: label}
+            flex  : 'none',
+            text  : label,
+            vdom  : {tag: 'a', href: target, target: '_blank', rel: 'noopener noreferrer'}
         } : {
             module: Component,
             cls   : ['fm-catch-up-citation'],
+            flex  : 'none',
             text  : label
         }
     }

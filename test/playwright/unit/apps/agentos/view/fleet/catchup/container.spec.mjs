@@ -158,5 +158,115 @@ test.describe('AgentOS.view.fleet.catchup.Container — invoked source-owned his
         expect(resolveCitationTarget({id: 'pull:77'})).toBe('https://github.com/neomjs/neo/pull/77');
         expect(resolveCitationTarget({id: 'memory:77', sessionId: 's-1'})).toBeNull();
         expect(resolveCitationTarget({drillDown: {operation: 'open_session', arguments: {pr_number: 42}}})).toBeNull()
+    });
+
+    test('failed retrieval with totalResolved 0 prints the failure as body; succeeded empty window prints No source records', () => {
+        const failureReason = 'retrieval-failed: Could not authenticate with GitHub',
+              pane          = createPane({snapshot: snapshot({sources: {
+                  memory: {
+                      source           : 'memory',
+                      state            : 'available',
+                      unavailableReason: null,
+                      envelope         : envelope({
+                          coverage          : {totalResolved: 0, included: 0, degraded: false, degradedReason: null},
+                          synthesisAvailable: false,
+                          synthesis         : null
+                      })
+                  },
+                  pullRequests: {
+                      source           : 'pull-requests',
+                      state            : 'degraded',
+                      unavailableReason: null,
+                      envelope         : envelope({
+                          coverage                  : {totalResolved: 0, included: 0, degraded: true, degradedReason: failureReason},
+                          synthesisAvailable        : false,
+                          synthesisUnavailableReason: 'coverage-degraded',
+                          synthesis                 : null
+                      })
+                  }
+              }})});
+
+        const [memoryCard, pullCard] = pane.getReference('catch-up-sources').items;
+
+        expect(memoryCard.items[2].text).toBe('No source records in this window.');
+        expect(pullCard.items[2].text).toBe(failureReason);
+        expect(pullCard.items.some(item => item.text?.includes('No source records'))).toBe(false);
+        expect(pullCard.items.filter(item => item.cls?.includes('fm-catch-up-source-reason'))).toHaveLength(0);
+
+        pane.destroy()
+    });
+
+    test('source card children and citations opt out of flex-1 stretching', () => {
+        const citations = Array.from({length: 3}, (_, i) => ({type: 'pull-request', id: `pull:${100 + i}`})),
+              pane      = createPane({snapshot: snapshot({sources: {
+                  memory      : {source: 'memory', state: 'available', unavailableReason: null, envelope: envelope({citations})},
+                  pullRequests: {source: 'pull-requests', state: 'unavailable', unavailableReason: 'not wired', envelope: null}
+              }})});
+
+        const [memoryCard] = pane.getReference('catch-up-sources').items,
+              citationBox  = memoryCard.items.find(item => item.cls?.includes('fm-catch-up-citations'));
+
+        for (const child of memoryCard.items) {
+            expect(child.flex).toBe('none')
+        }
+        for (const row of citationBox.items) {
+            expect(row.flex).toBe('none')
+        }
+
+        pane.destroy()
+    });
+
+    test('shows one in-flight reading line between historyRequest and the next snapshot write, including unavailable answers', () => {
+        const pane    = createPane({partitionOptions: [{id: 'ada', label: 'Ada', partition: '@neo-opus-ada'}]}),
+              reading = pane.getReference('catch-up-reading');
+
+        // onConstructed fired the initial historyRequest; line stays visible until a snapshot lands
+        expect(pane.reading).toBe(true);
+        expect(reading.hidden).toBe(false);
+
+        // landing a normal snapshot clears the in-flight line
+        pane.snapshot = snapshot();
+        expect(pane.reading).toBe(false);
+        expect(reading.hidden).toBe(true);
+
+        // clicking Refresh shows the line again until an unavailable snapshot lands
+        pane.onRefreshClick();
+        expect(pane.reading).toBe(true);
+        expect(reading.hidden).toBe(false);
+
+        const unavailable = {
+            capability         : {state: 'unavailable', reason: 'fleet history read failed'},
+            needsFirstUseWindow: false,
+            partition          : 'unified',
+            viewerState        : {lastSeen: null, lastVisitAt: null},
+            window             : null,
+            sources            : null
+        };
+
+        pane.snapshot = unavailable;
+        expect(pane.reading).toBe(false);
+        expect(reading.hidden).toBe(true);
+
+        // a second refresh returning an identical unavailable envelope still clears reading
+        pane.onRefreshClick();
+        expect(pane.reading).toBe(true);
+        pane.snapshot = {...unavailable};
+        expect(pane.reading).toBe(false);
+        expect(reading.hidden).toBe(true);
+
+        // partition switch and first-use requests also raise the in-flight line
+        pane.onPartitionClick('@neo-opus-ada');
+        expect(pane.reading).toBe(true);
+        expect(reading.hidden).toBe(false);
+
+        pane.snapshot = snapshot({partition: '@neo-opus-ada'});
+        expect(pane.reading).toBe(false);
+        expect(reading.hidden).toBe(true);
+
+        pane.onDailyClick();
+        expect(pane.reading).toBe(true);
+        expect(reading.hidden).toBe(false);
+
+        pane.destroy()
     })
 });

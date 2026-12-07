@@ -405,7 +405,7 @@ apps/agentos/view/fleet/activity/SelectionModel.mjs
     bccf458eaa03ae2f4d576211589c0a649b64f93f
 
 apps/agentos/view/fleet/catchup/Container.mjs
-    6a1f0aeb8a0cf034cdf439a5394913a6093813b3
+    bbf70d56c9c320259c3f0592ae26bc84bdf67f01
 
 apps/agentos/view/fleet/cockpit/Container.mjs
     af4250e31da3a97080d806206224e971f0e0fc7c
@@ -720,7 +720,7 @@ resources/css/src/apps/agentos/fleet/activity/RowContainer.css
     b268c7947339b364fcec4ca6477ec0755e963a74
 
 resources/css/src/apps/agentos/fleet/catchup/Container.css
-    c57d51de384fbf03784cf82468271e1b967baeec
+    f14a122f7aec024acc8a9a2a70f9e2d3ff370b23
 
 resources/css/src/apps/agentos/fleet/cockpit/Container.css
     6b7657c2ba4cfd1758072107c02606e1dc22a9d9
