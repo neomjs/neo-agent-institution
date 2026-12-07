@@ -29,8 +29,9 @@ const LAUNCH_OWNERS = Object.freeze({
  * The registries (Brain's public Fleet contract) define the harness (offered as the add-agent form offers it — a
  * product, then App or Command line where the product ships both, via `HarnessChoice`; fail-closed
  * "Unknown harness" for unregistered types), the MCP-server matrix (catalog order, effective
- * enable-state via `resolveMcpMatrix` — null matrix = the bound forge's catalog defaults), and the operational
- * toggles with tri-state honesty (On / Off / "Not read back yet" — never an optimistic guess).
+ * enable-state via `resolveMcpMatrix` — null matrix = the bound forge's catalog defaults), and observed
+ * operational read-back toggles (On / Off — rendered only once read back; omitted when null so the card
+ * never promises an observation no producer performs).
  * Every label is operator product language; transport vocabulary never renders.
  *
  * **Two authorities render here, and each section names which one it speaks with.** The registry
@@ -479,7 +480,11 @@ class AgentConfigCard extends Component {
             targetChoices = me.connectionEditing ? me.createTargetChoices(record) : [],
             saveStatus    = me.saveStatus?.agentId === record.id
                 ? me.saveStatus
-                : {state: 'idle', reason: ''};
+                : {state: 'idle', reason: ''},
+            readBackRows  = [
+                typeof record.hooksActive             === 'boolean' ? me.createToggleRow('Hooks',              record.hooksActive)             : null,
+                typeof record.wakeSubscriptionsActive === 'boolean' ? me.createToggleRow('Wake subscriptions', record.wakeSubscriptionsActive) : null
+            ].filter(Boolean);
 
         return [{
             cls: ['fm-config-identity'],
@@ -540,14 +545,13 @@ class AgentConfigCard extends Component {
                     ]
                 }))
             ]
-        }, {
+        }, ...(readBackRows.length > 0 ? [{
             cls: ['fm-config-section'],
             cn : [
                 {tag: 'strong', cls: ['fm-config-heading'], text: 'Operations · read back'},
-                this.createToggleRow('Hooks',              record.hooksActive),
-                this.createToggleRow('Wake subscriptions', record.wakeSubscriptionsActive)
+                ...readBackRows
             ]
-        }, {
+        }] : []), {
             cls : ['fm-config-save-status', `is-${saveStatus.state}`],
             text: saveStatus.reason
         }]

@@ -186,20 +186,17 @@ class Accounts extends DashboardPanel {
             ntype    : 'container',
             cls      : ['fm-accounts-detail'],
             flex     : 1,
-            layout   : {ntype: 'vbox', align: 'stretch'},
+            layout   : {ntype: 'hbox', align: 'start', wrap: 'wrap'},
             reference: 'accounts-detail',
 
             items: [{
                 module   : AgentConfigCard,
-                flex     : 'none',
                 reference: 'agent-config-card'
             }, {
                 module   : AgentReposCard,
-                flex     : 'none',
                 reference: 'agent-repos-card'
             }, {
                 module   : AddAgentForm,
-                flex     : 'none',
                 reference: 'add-agent-form'
             }]
         }]

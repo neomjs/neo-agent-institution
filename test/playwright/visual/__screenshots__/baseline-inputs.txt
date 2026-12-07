@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    ccfddc80d4957a64b8be08c9a440c7d12ec4278a
+    6a16c2c153c423d762edbbf93df8cd41101de389
 
 apps/agentos/CARD-CONTRACT.md
     e5511f617dcc470fcb1e311f69cacbfcbed7ead8
@@ -387,7 +387,7 @@ apps/agentos/view/accounts/List.mjs
     ec8f3ed16cb692813a9ae5d7068d6542e8954b61
 
 apps/agentos/view/accounts/Panel.mjs
-    1a3003b3c2b1168eac9233299452eb51782aa841
+    af723b8ff1d787be4cea22d923c044e64967cb58
 
 apps/agentos/view/fleet/activity/ActorChipComponent.mjs
     1c56919c8f0feb284f2711d598592f3df910377f
@@ -438,7 +438,7 @@ apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     ddb62a7fedb21f014c62336a00e3f4947f3f1601
 
 apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
-    a466bc4176e0c4cdeb0210bcf65685010da73d2f
+    6d14713ed056c755dcb73ee7463d460b9ac5eace
 
 apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     ce7ebf7a5e861f453d5da6ec558bcfb147aac314
@@ -705,7 +705,7 @@ resources/css/src/apps/agentos/accounts/List.css
     332909126c83b0a9e90897d0a7f28d8bd45fb893
 
 resources/css/src/apps/agentos/accounts/Panel.css
-    b0e306a92ddab613bccbeb96eaca8c14d18a0df7
+    47787cbaf110570bae2f83be018e6a4a78ac36f5
 
 resources/css/src/apps/agentos/fleet/activity/ActorChipComponent.css
     47e94dd971aeeecff6eaa0ffdc6d615fbba84e14
@@ -1014,10 +1014,10 @@ test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
-    737a458adaf84ae55697ec6e47b2ea7ead5a98e7
+    eb01088e47d9e368ddeceace2210392c4f5899c1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280x800.png
-    c93bcb69613772e38565257a118670ad9a80dfcf
+    cf74b37b1b60f40132a0cf5dc12049c9d1a59e0d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
     0c8b7a83811cdadf99278f81ce86689be5935a4f
@@ -1032,7 +1032,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-addi
     ee4aef4bbac6cfb76f25cef34390254274c0b335
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-config-surface.png
-    fba0960d599f74ced7be07f17b11278821cf6222
+    a1d5fbc458a78af03eaa94db6458efad9384ba7f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/activity-stream-chips.png
     f6003f2b16856b25d32b8259099e08d9084f55ef
@@ -1407,37 +1407,37 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-switc
     1e14882d56a827490a2463c8cd4a202bd5d735b5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-choice-light.png
-    82d183a0349936294f539ea5e599d8f12e941318
+    c73c991aae094668c639b7128faa59298fe2b4ca
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-choice.png
-    622f8b86267461c8d0a68f71f352e022ee655d00
+    6f7501ff799808c2514eb6ea064ec5a877a9ce6f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-recorded.png
-    cd6e04b4efda33a6766bd4f749f3a18766ddeead
+    99c45847f2caa7dd9428a6be787da1ae571ca2c1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-effort-light.png
-    653665808b20d7a44d8a8e8c54c6764ab27e1217
+    95f0cbc88231b49eb0e6d46e333d72132a9ddd1c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-effort.png
-    66b46dafed97460a3c967e7000b689d9779acf8b
+    8081b755a9d41d843bccee31bc3653036b2cc0d7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app.png
-    a742b2d4c783d5f7060a880b3932f46771536b3b
+    604216eded1d47c23477548f5c49aa9e7de410a0
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-declared.png
-    cd89190cdfcb8f9363e6e8fe5a3d8d7ca4e4c867
+    98f040903f3c6116d6b49603e8c3b6ffa8ed5a12
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-derived.png
-    b99bf6d08d8f03d8e15b0ab4323694430490f47f
+    068be6ef0e83ce4ab5b5c880044c67c6ab9f1bd1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-differs-stopped-light.png
-    424a940d7cdba27951c096becf47b0474bfb70ee
+    ede28d07752eca44b0236ec87cc17bc1d29c5161
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-differs-stopped.png
-    c8969627b45d87d81f6d3e9f320df9f7e414a60b
+    e614c39ad0f1317c1e59e8d198394509e905bed7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-refused.png
-    bd2e1398f1f8694f523322cbeafac3b847ad2ec8
+    2ce4444e125eea23fbafe655d2c01be40d850fa4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-720.png
     8bb89977c2bca3c010d9b570afef097b1058a959

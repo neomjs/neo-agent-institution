@@ -979,9 +979,9 @@ test.describe('AgentOS.view.AgentConfigCard — live same-record propagation + c
         const record = store.get('vega');
         const card   = Neo.create(AgentConfigCard, {record});
 
-        const unreadRows = () => (cardText(card).match(/Not read back yet/g) || []).length;
-
-        expect(unreadRows()).toBe(2); // Hooks + Wake subscriptions both unobserved
+        // Neither read-back field is observed yet, so the Operations section stays absent
+        expect(cardText(card)).not.toContain('Operations · read back');
+        expect(cardText(card)).not.toContain('Not read back yet');
 
         // the review's exact schedule: mutate the SAME record instance, then the same-identity
         // assignment path (suppressed by the reactive config) — refresh() must close the gap
@@ -989,13 +989,47 @@ test.describe('AgentOS.view.AgentConfigCard — live same-record propagation + c
         card.record = record;   // suppressed: identity unchanged
         card.refresh();         // the owning view's roster-change hook
 
-        expect(unreadRows()).toBe(1); // Hooks now renders its observed state...
-        expect(cardText(card)).toContain('"text":"Hooks"'); // ...as the On row
+        expect(cardText(card)).toContain('Operations · read back');
         expect(cardText(card)).toMatch(/"text":"Hooks"\},\{"cls":\["fm-config-value"\],"text":"On"/);
+        expect(cardText(card)).not.toContain('Wake subscriptions');
+        expect(cardText(card)).not.toContain('Not read back yet');
 
         // reselection / teardown leaves no stale state behind
         card.record = null;
         expect(cardText(card)).toContain('Select an agent');
+
+        card.destroy();
+        store.destroy()
+    });
+
+    test('Operations read-back section omits unobserved rows and hides itself when both are null', () => {
+        const store = Neo.create(Store, {keyProperty: 'id', model: AgentDefinition, data: [
+            {id: 'none',  githubUsername: 'none',  harnessType: 'codex', hooksActive: null,  wakeSubscriptionsActive: null},
+            {id: 'hooks', githubUsername: 'hooks', harnessType: 'codex', hooksActive: false, wakeSubscriptionsActive: null},
+            {id: 'wake',  githubUsername: 'wake',  harnessType: 'codex', hooksActive: null,  wakeSubscriptionsActive: true},
+            {id: 'both',  githubUsername: 'both',  harnessType: 'codex', hooksActive: true,  wakeSubscriptionsActive: false}
+        ]});
+        const card = Neo.create(AgentConfigCard, {record: store.get('none')});
+
+        expect(cardText(card)).not.toContain('Operations · read back');
+        expect(cardText(card)).not.toContain('"text":"Hooks"');
+        expect(cardText(card)).not.toContain('"text":"Wake subscriptions"');
+        expect(cardText(card)).not.toContain('Not read back yet');
+
+        card.record = store.get('hooks');
+        expect(cardText(card)).toContain('Operations · read back');
+        expect(cardText(card)).toMatch(/"text":"Hooks"\},\{"cls":\["fm-config-value"\],"text":"Off"/);
+        expect(cardText(card)).not.toContain('"text":"Wake subscriptions"');
+
+        card.record = store.get('wake');
+        expect(cardText(card)).toContain('Operations · read back');
+        expect(cardText(card)).toMatch(/"text":"Wake subscriptions"\},\{"cls":\["fm-config-value"\],"text":"On"/);
+        expect(cardText(card)).not.toContain('"text":"Hooks"');
+
+        card.record = store.get('both');
+        expect(cardText(card)).toContain('Operations · read back');
+        expect(cardText(card)).toMatch(/"text":"Hooks"\},\{"cls":\["fm-config-value"\],"text":"On"/);
+        expect(cardText(card)).toMatch(/"text":"Wake subscriptions"\},\{"cls":\["fm-config-value"\],"text":"Off"/);
 
         card.destroy();
         store.destroy()
@@ -1163,7 +1197,7 @@ test.describe('AgentOS.view.AgentConfigCard — live same-record propagation + c
     test('read-back rows keep the plain state words — the fix must not relabel observations (#17306)', () => {
         // Negative control. Marking every row "declared" would satisfy the assertion above and destroy
         // the distinction the ticket exists to create: Operations rows ARE read back, and an observed
-        // `On` must stay an observed `On`.
+        // `On` must stay an observed `On`, while an unobserved sibling row stays omitted.
         const store = Neo.create(Store, {keyProperty: 'id', model: AgentDefinition, data: [
             {id: 'vega', githubUsername: 'vega', harnessType: 'codex', hooksActive: true, wakeSubscriptionsActive: null}
         ]});
@@ -1171,8 +1205,9 @@ test.describe('AgentOS.view.AgentConfigCard — live same-record propagation + c
         const text = cardText(card);
 
         expect(text).toMatch(/"text":"Hooks"\},\{"cls":\["fm-config-value"\],"text":"On"/);
-        expect(text).toContain('Not read back yet');
         expect(text).toContain('Operations · read back');
+        expect(text).not.toContain('Wake subscriptions');
+        expect(text).not.toContain('Not read back yet');
 
         // and the observed row never borrows the declared vocabulary
         expect(text).not.toMatch(/"text":"Hooks"\},\{"cls":\["fm-config-value"\],"text":"Declared/);
