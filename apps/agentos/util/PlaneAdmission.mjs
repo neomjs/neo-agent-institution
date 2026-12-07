@@ -88,8 +88,11 @@ class PlaneAdmission extends Base {
     }
 
     /**
-     * Normalizes a raw `/fleet/probe` response or an already-inspected snapshot into
+     * @summary Normalizes a raw `/fleet/probe` response or an already-inspected snapshot into
      * `{state: 'admitted'|'unresolved'|'unknown', line, reason, status, commands, pid, startedAt, fleetDataDir}`.
+     *
+     * Accepts Brain's canonical non-empty string `ownerPrincipal` (`owner:<connectionId>:<providerUserId>`)
+     * as well as non-array object principal shapes as `'admitted'`.
      *
      * @param {Object|null} answer
      * @returns {Object}
@@ -132,7 +135,10 @@ class PlaneAdmission extends Base {
                 startedAt   : body?.startedAt    ?? null
             };
 
-        if (identity?.ownerPrincipal && typeof identity.ownerPrincipal === 'object') {
+        const ownerPrincipal = identity?.ownerPrincipal;
+
+        if ((typeof ownerPrincipal === 'string' && ownerPrincipal.trim().length > 0) ||
+            (ownerPrincipal && typeof ownerPrincipal === 'object' && !Array.isArray(ownerPrincipal))) {
             return {...shared, state: 'admitted'}
         }
 
