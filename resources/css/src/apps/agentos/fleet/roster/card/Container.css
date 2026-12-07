@@ -555,8 +555,14 @@
 
 .fm-agent-card .fm-card-control-status.is-session-wrong,
 .fm-agent-card .fm-card-control-status.is-model-refused,
-.fm-agent-card .fm-card-control-status.is-credential-refused {
+.fm-agent-card .fm-card-control-status.is-credential-refused,
+.fm-agent-card .fm-card-control-status.is-codex-hook-refused {
     color: var(--fm-state-wedged);
+}
+
+.fm-agent-card .fm-card-hook-approve {
+    align-self: flex-start;
+    margin-top: var(--fm-space-1);
 }
 
 .fm-agent-card .fm-card-control-status.is-credential-expiring,

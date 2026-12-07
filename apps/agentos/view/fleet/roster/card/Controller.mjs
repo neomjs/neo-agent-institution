@@ -1,4 +1,5 @@
 import Controller       from '../../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import SeatCodexHooks   from '../../../../util/SeatCodexHooks.mjs';
 import SeatDependencies from '../../../../util/SeatDependencies.mjs';
 
 /**
@@ -55,6 +56,21 @@ class AgentCardController extends Controller {
             action    = !preparing && (record?.state ?? 'off') === 'off' ? 'start' : 'stop';
 
         me.component.fire('lifecycleIntent', {action, agentId})
+    }
+
+    /**
+     * @summary Fires the operator's explicit Codex Fleet hook approval intent carrying the exact
+     * reviewed `{slot, currentHash}` pairs shown on the card.
+     */
+    onApproveCodexHooks() {
+        let me        = this,
+            {record}  = me.component,
+            agentId   = record?.agentId ?? null,
+            approvals = SeatCodexHooks.approvalsPayload(record?.controlReason);
+
+        if (!agentId || !approvals) return;
+
+        me.component.fire('lifecycleIntent', {action: 'approveCodexHooks', agentId, approvals})
     }
 }
 

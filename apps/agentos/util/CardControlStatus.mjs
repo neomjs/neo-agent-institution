@@ -1,5 +1,6 @@
 import Base                from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 import HarnessGenerations  from './HarnessGenerations.mjs';
+import SeatCodexHooks      from './SeatCodexHooks.mjs';
 import SeatCredential      from './SeatCredential.mjs';
 import SeatDependencies    from './SeatDependencies.mjs';
 import SeatGitIdentity     from './SeatGitIdentity.mjs';
@@ -81,6 +82,10 @@ class CardControlStatus extends Base {
                 SeatCredential.isStartCredentialRefusal(controlReason)
                 ? SeatCredential.cardLine(record, {now})
                 : null,
+            codexHookStart     = !pendingAction && !preparation && !wrongFolder && !modelRefusal && !credentialStart &&
+                SeatCodexHooks.isApprovalRefusal(controlReason)
+                ? SeatCodexHooks.cardLine(controlReason)
+                : null,
             credentialPassive  = !pendingAction && !preparation && !wrongFolder && !controlReason
                 ? SeatCredential.cardLine(record, {now})
                 : null,
@@ -129,12 +134,14 @@ class CardControlStatus extends Base {
                     : preparation
                         ? `${pendingAction === 'restart' ? 'restart' : 'start'}… ${preparation.text}`
                         : pendingAction
-                            ? `${pendingAction}…`
+                            ? pendingAction === 'approveCodexHooks' ? 'approving hooks…' : `${pendingAction}…`
                             : modelRefusal
                                 ? modelRefusal.text
                                 : credentialStart
                                     ? credentialStart.text
-                                    : !controlReason
+                                    : codexHookStart
+                                        ? codexHookStart.text
+                                        : !controlReason
                                         ? credentialBlocking?.text ?? exitLine?.text ?? admissionLine?.text ?? credentialExpiring?.text ?? sessionLine?.text ?? skillsLine?.text ?? harnessDriftLine?.text ?? ''
                                         : controlReason.kind === 'timeout'
                                             ? `${controlReason.action}… no answer yet`
@@ -164,7 +171,9 @@ class CardControlStatus extends Base {
                         ? modelRefusal.title + identityNote
                         : credentialStart
                             ? credentialStart.title + identityNote
-                            : (!controlReason ? credentialBlocking?.title : null) ??
+                            : codexHookStart
+                                ? codexHookStart.title + identityNote
+                                : (!controlReason ? credentialBlocking?.title : null) ??
                               (!controlReason && exitLine ? exitLine.title + displacedExpiry : null) ??
                               (admissionLine ? admissionLine.title + displacedExpiry : null) ??
                               (!controlReason ? credentialExpiring?.title : null) ??
@@ -177,6 +186,7 @@ class CardControlStatus extends Base {
                 ...(sessionLine ? [`is-session-${record.sessionFolder.state}`] : []),
                 ...(modelRefusal ? ['is-model-refused'] : []),
                 ...(winningCredential ? [`is-credential-${winningCredential.state}`] : []),
+                ...(codexHookStart ? ['is-codex-hook-refused'] : []),
                 ...(exitLine && !controlReason && !wrongFolder && !modelRefusal && !credentialBlocking ? [`is-exit-${exitLine.state}`] : []),
                 ...(harnessDriftLine ? ['is-harness-drift', ...(harnessDriftLine.stale ? ['is-stale'] : [])] : [])
             ];

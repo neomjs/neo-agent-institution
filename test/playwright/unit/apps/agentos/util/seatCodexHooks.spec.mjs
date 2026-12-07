@@ -1,0 +1,245 @@
+import {setup}        from '../../../../setup.mjs';
+
+const appName = 'SeatCodexHooksTest';
+setup({neoConfig: {unitTestMode: true}, appConfig: {name: appName, isMounted: () => true, vnodeInitialising: false}});
+
+import {test, expect} from '@playwright/test';
+import Neo            from '../../../../../../node_modules/neo.mjs/src/Neo.mjs';
+import * as core      from '../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
+
+let Store, FleetAgent, SeatCodexHooks, FleetLifecycleIntentAdapter, SeatRuntimeContainer, Detail, Cockpit, AgentCard;
+
+test.beforeAll(async () => {
+    ({default: Store}                       = await import('../../../../../../node_modules/neo.mjs/src/data/Store.mjs'));
+    ({default: FleetAgent}                  = await import('../../../../../../apps/agentos/model/FleetAgent.mjs'));
+    ({default: SeatCodexHooks}              = await import('../../../../../../apps/agentos/util/SeatCodexHooks.mjs'));
+    ({default: FleetLifecycleIntentAdapter} = await import('../../../../../../apps/agentos/util/FleetLifecycleIntentAdapter.mjs'));
+    ({default: SeatRuntimeContainer}        = await import('../../../../../../apps/agentos/view/fleet/detail/SeatRuntimeContainer.mjs'));
+    ({default: Detail}                      = await import('../../../../../../apps/agentos/view/fleet/detail/Container.mjs'));
+    ({default: Cockpit}                     = await import('../../../../../../apps/agentos/view/fleet/cockpit/Container.mjs'));
+    ({default: AgentCard}                   = await import('../../../../../../apps/agentos/view/fleet/roster/card/Container.mjs'))
+});
+
+const
+    HASH_HELPER = 'sha256:' + 'a'.repeat(64),
+    HASH_WAKE   = 'sha256:' + 'b'.repeat(64),
+    SOURCES     = {runtime: {source: 'fleet:runtimeStatus', state: 'wired', confidence: 'observed'}};
+
+const dualApprovalRefusal = {
+    status           : 'rejected',
+    code             : 'FLEET_CODEX_HOOK_APPROVAL_REQUIRED',
+    reason           : '2 Fleet Codex hooks need approval before Start.',
+    codexHookApproval: {
+        canApproveInApp: true,
+        hooks          : [
+            {slot: 'helper-guard',   eventName: 'preToolUse',       label: 'Require fresh Terra or Luna helpers', trustStatus: 'modified',  enabled: true, currentHash: HASH_HELPER},
+            {slot: 'wake-admission', eventName: 'userPromptSubmit', label: 'Neo Codex wake admission',            trustStatus: 'untrusted', enabled: true, currentHash: HASH_WAKE}
+        ]
+    }
+};
+
+let store, card, runtime, detail, origBridge;
+
+test.beforeEach(() => {
+    origBridge = globalThis.AgentOS?.fleet?.registryBridge
+});
+
+test.afterEach(() => {
+    detail?.destroy();
+    runtime?.destroy();
+    card?.destroy();
+    store?.destroy();
+    detail = runtime = card = store = null;
+    if (globalThis.AgentOS?.fleet) {
+        if (origBridge === undefined) delete globalThis.AgentOS.fleet.registryBridge;
+        else globalThis.AgentOS.fleet.registryBridge = origBridge
+    }
+});
+
+function createRecord(values = {}) {
+    store = Neo.create(Store, {
+        keyProperty: 'agentId',
+        model      : FleetAgent,
+        data       : [{
+            agentId    : 'neo-gpt-euclid',
+            displayName: 'Euclid',
+            harnessType: 'codex-desktop',
+            state      : 'off',
+            sources    : SOURCES,
+            ...values
+        }]
+    });
+    return store.get('neo-gpt-euclid')
+}
+
+test('SeatCodexHooks sanitizes approval payloads, builds exact slot/hash pairs, and formats card/detail copy', () => {
+    const sanitized = SeatCodexHooks.sanitizeApproval({
+        canApproveInApp: true,
+        hooks          : [
+            {slot: 'helper-guard', trustStatus: 'modified', enabled: true, currentHash: HASH_HELPER, sourcePath: '/secret/path'},
+            {slot: 'unknown-slot', trustStatus: 'untrusted', enabled: true, currentHash: HASH_WAKE},
+            {slot: 'wake-admission', trustStatus: 'untrusted', enabled: false, currentHash: HASH_WAKE}
+        ]
+    });
+
+    expect(sanitized).toEqual({
+        canApproveInApp: true,
+        hooks          : [
+            {slot: 'helper-guard', eventName: 'preToolUse', label: 'Require fresh Terra or Luna helpers', trustStatus: 'modified', enabled: true, currentHash: HASH_HELPER},
+            {slot: 'wake-admission', eventName: 'userPromptSubmit', label: 'Neo Codex wake admission', trustStatus: 'untrusted', enabled: false, currentHash: HASH_WAKE}
+        ]
+    });
+    expect(JSON.stringify(sanitized)).not.toContain('/secret/path');
+
+    const reason = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', dualApprovalRefusal.reason, dualApprovalRefusal);
+    expect(SeatCodexHooks.isApprovalRefusal(reason)).toBe(true);
+    expect(SeatCodexHooks.approvalsPayload(reason)).toEqual([
+        {slot: 'helper-guard',   currentHash: HASH_HELPER},
+        {slot: 'wake-admission', currentHash: HASH_WAKE}
+    ]);
+    expect(SeatCodexHooks.cardLine(reason).text).toContain('2 Fleet Codex hooks need approval');
+    expect(SeatCodexHooks.cardLine(reason).title).toContain('sha256:aaaaaaaa');
+    expect(SeatCodexHooks.detailSummary(reason).summaryText).toContain(HASH_HELPER);
+    expect(SeatCodexHooks.detailSummary(reason).summaryText).toContain(HASH_WAKE);
+
+    const nonApprovable = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', 'legacy', {
+        code             : SeatCodexHooks.APPROVAL_REQUIRED_CODE,
+        codexHookApproval: {canApproveInApp: false, hooks: [{slot: 'helper-guard', trustStatus: 'untrusted', enabled: false, currentHash: 'legacy-hash'}]}
+    });
+    expect(SeatCodexHooks.isApprovalRefusal(nonApprovable)).toBe(true);
+    expect(SeatCodexHooks.approvalsPayload(nonApprovable)).toBeNull();
+});
+
+test('FleetLifecycleIntentAdapter preserves codexHookApproval on Start refusal and chains approveCodexFleetHooks into startAgent', async () => {
+    const record = createRecord();
+    const calls  = [];
+    const bridge = {
+        startAgent            : async id => {
+            calls.push(['startAgent', id]);
+            return calls.filter(([m]) => m === 'approveCodexFleetHooks').length === 0
+                ? dualApprovalRefusal
+                : {id, state: 'running', running: true}
+        },
+        approveCodexFleetHooks: async params => {
+            calls.push(['approveCodexFleetHooks', params]);
+            return {status: 'approved', agentId: params.agentId, hooks: []}
+        }
+    };
+
+    expect(FleetLifecycleIntentAdapter.canApproveCodexHooks(bridge)).toBe(true);
+    expect(FleetLifecycleIntentAdapter.canApproveCodexHooks({startAgent: async () => ({})})).toBe(false);
+
+    const refused = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({action: 'start', agentId: 'neo-gpt-euclid'}, record, {bridge});
+    expect(refused.ok).toBe(false);
+    expect(refused.status).toBe('rejected');
+    expect(SeatCodexHooks.isApprovalRefusal(record.controlReason)).toBe(true);
+
+    const approvals = SeatCodexHooks.approvalsPayload(record.controlReason);
+    const approved  = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent(
+        {action: 'approveCodexHooks', agentId: 'neo-gpt-euclid', approvals},
+        record,
+        {bridge}
+    );
+    expect(approved.ok).toBe(true);
+    expect(approved.status).toBe('settled');
+    expect(record.controlReason).toBeNull();
+    expect(calls).toEqual([
+        ['startAgent', 'neo-gpt-euclid'],
+        ['approveCodexFleetHooks', {agentId: 'neo-gpt-euclid', approvals}],
+        ['startAgent', 'neo-gpt-euclid']
+    ]);
+});
+
+test('FleetLifecycleIntentAdapter never chains startAgent when approveCodexFleetHooks refuses, and degrades on older bridges', async () => {
+    const record = createRecord();
+    const calls  = [];
+    const refusingBridge = {
+        approveCodexFleetHooks: async params => {
+            calls.push(['approveCodexFleetHooks', params]);
+            return {status: 'rejected', code: 'codex-hook-hash-mismatch', reason: 'Hook changed before approval.'}
+        },
+        startAgent            : async id => { calls.push(['startAgent', id]); return {state: 'running'} }
+    };
+
+    const res = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({
+        action   : 'approveCodexHooks',
+        agentId  : 'neo-gpt-euclid',
+        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}]
+    }, record, {bridge: refusingBridge});
+    expect(res.ok).toBe(false);
+    expect(record.controlReason.reason).toContain('Hook changed before approval');
+    expect(calls.map(([m]) => m)).toEqual(['approveCodexFleetHooks']);
+
+    const legacyBridge = {startAgent: async () => ({state: 'running'})};
+    const unavail      = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent({
+        action   : 'approveCodexHooks',
+        agentId  : 'neo-gpt-euclid',
+        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}]
+    }, record, {bridge: legacyBridge});
+    expect(unavail.accepted).toBe(false);
+    expect(unavail.status).toBe('unauthorized');
+});
+
+test('AgentCard and Detail SeatRuntimeContainer render pending Fleet hooks and wire Approve hooks & Start through lifecycleIntent', async () => {
+    const controlReason = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', dualApprovalRefusal.reason, dualApprovalRefusal);
+    const record        = createRecord({controlReason});
+    const calls         = [];
+    const bridge        = {
+        approveCodexFleetHooks: async params => { calls.push(['approve', params]); return {status: 'approved', agentId: params.agentId, hooks: []} },
+        startAgent            : async id => { calls.push(['start', id]); return {id, state: 'running', running: true} }
+    };
+    Neo.ns('AgentOS.fleet', true).registryBridge = bridge;
+
+    card = Neo.create(AgentCard, {appName, record});
+    const cardBtn = card.getReference('card-approve-codex-hooks');
+    expect(cardBtn.hidden).toBe(false);
+    expect(card.getReference('control-status').text).toContain('2 Fleet Codex hooks need approval');
+    expect(card.getReference('control-verbs').items.map(i => i.vdom.tag)).toEqual(['button', 'button']);
+
+    const cardIntents = [];
+    card.on('lifecycleIntent', payload => cardIntents.push(payload));
+    card.controller.onApproveCodexHooks();
+    expect(cardIntents).toEqual([{
+        action   : 'approveCodexHooks',
+        agentId  : 'neo-gpt-euclid',
+        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}, {slot: 'wake-admission', currentHash: HASH_WAKE}],
+        source   : card.id
+    }]);
+
+    // Older bridge lacking approveCodexFleetHooks hides the button gracefully while keeping honest status text.
+    Neo.ns('AgentOS.fleet', true).registryBridge = {startAgent: bridge.startAgent};
+    card.applyRecord();
+    expect(cardBtn.hidden).toBe(true);
+    expect(card.getReference('control-status').text).toContain('2 Fleet Codex hooks need approval');
+
+    // Detail › Runtime renders full sha256 fingerprints and drives the end-to-end approve -> start chain.
+    Neo.ns('AgentOS.fleet', true).registryBridge = bridge;
+    let request;
+    const controller = {
+        id              : 'codex-hooks-owner',
+        rosterObservedAt: null,
+        onAgentLifecycleIntent(data) { request = FleetLifecycleIntentAdapter.handleFleetLifecycleIntent(data, record, {bridge, timeoutMs: -1}) }
+    };
+    const host   = {getController: () => controller, resolveProviderStore: () => null, detailRecord: record, buildDetailWindowToggle: () => ({})};
+    const config = Cockpit.prototype.seedPane.call(host, 'detail', {...Cockpit.prototype.panes.detail, appName});
+    delete config.reference;
+    detail  = Neo.create(Detail, config);
+    detail.parentId = null;
+    runtime = detail.getReference('seat-runtime');
+
+    expect(runtime.getReference('runtime-codex-hooks-summary').hidden).toBe(false);
+    expect(runtime.getReference('runtime-codex-hooks-summary').text).toContain(HASH_HELPER);
+    expect(runtime.getReference('runtime-codex-hooks-summary').text).toContain(HASH_WAKE);
+    expect(runtime.getReference('runtime-approve-codex-hooks').hidden).toBe(false);
+
+    runtime.onApproveCodexHooksClick();
+    await request;
+    expect(calls).toEqual([
+        ['approve', {agentId: 'neo-gpt-euclid', approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}, {slot: 'wake-admission', currentHash: HASH_WAKE}]}],
+        ['start', 'neo-gpt-euclid']
+    ]);
+    expect(record.controlReason).toBeNull();
+    runtime.updateRecord(record);
+    expect(runtime.getReference('runtime-codex-hooks-summary').hidden).toBe(true);
+    expect(runtime.getReference('runtime-approve-codex-hooks').hidden).toBe(true);
+});
