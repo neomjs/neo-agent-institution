@@ -20,8 +20,8 @@
 | **Runtime-continuity amendment** | 2026-10-13 (#19725, graduated at [D19723](https://github.com/orgs/neomjs/discussions/19723)): §2.5 adds immutable runtime generations for surviving managed seats, consuming [Institution #674](https://github.com/neomjs/neo-agent-institution/issues/674) and its [package-identity fold](https://github.com/neomjs/neo-agent-institution/issues/674#issuecomment-6151465185). [ADR 0038 §2.5.2](0038-fm-client-topology.md#252-native-launch-admission-generation-custody-and-recovery) supplies the clean-handoff admission contract. Decision authority, not executable or installed delivery. |
 | **Platform amendment** | 2026-10-16 (#19818, operator decision in session; no Discussion — the v1 scope is a product boundary, the seam rule design-seat substrate, this amendment's cross-family review the challenge path): §2.7 narrows §2.5.1's artifact set for v1 to macOS on Apple Silicon, fixes the post-v1 order (Linux arm64 in a container → x64 macOS → Windows; each demand-gated, its own leaf with a native smoke and receipt) and names the OS seam — the shell carries no platform branches; seat launch/wake OS specifics live in the Brain's launch/wake layer, keyed by harness kind × platform. |
 | **Refusal-scope amendment** | 2026-10-19 (#19857, the operator's 2026-10-18 directive on [Institution #732](https://github.com/neomjs/neo-agent-institution/issues/732); no Discussion — it narrows D19723's refusal to the seat it concerns, this amendment's cross-family review the challenge path): §2.5 item 4 refuses the continuity handoff only when the issuer itself cannot proceed; an unproved fact about one surviving seat revokes that seat's or server's admission instead. Implemented by [Brain #1143](https://github.com/neomjs/neo-agent-brain/issues/1143). |
-| **Codex hook-launcher amendment** | 2026-12-05 ([Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126), operator product invariant in session; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 replaces content-addressed `wake-artifacts-v1/<sha256>` command paths in Codex `hooks.json` with a permanently stable, version-free host launcher at `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir / `0500` non-symlink file) supporting `wake` (`UserPromptSubmit`) and `helper-guard` (`PreToolUse`), preserving both one-time Codex approval ("approve once, never re-approve") and bundle-use isolation across signed and unsigned updates (reconciling [Institution #1007](https://github.com/neomjs/neo-agent-institution/issues/1007)). Brain consumer migration: [Brain #2107](https://github.com/neomjs/neo-agent-brain/issues/2107). |
-| **Direct Codex Fleet hook trust amendment** | 2026-12-07 ([Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169), operator directive in session superseding `#1163`; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 removes the in-app Codex hook approval UI and two-step refusal ceremony. Because Fleet itself materializes both `codex-hook-launcher` user hooks (`helper-guard` + `wake-admission`) into `<codex-home>/hooks.json` targeting the custody-verified (`0700`/`0500` non-symlink) host launcher, Start directly reconciles and records Codex native trust (`trusted_hash` + `enabled = true`) strictly for those exact Fleet launcher entries through Codex's `app-server` `config/batchWrite` RPC and re-verifies them via `hooks/list`. Repository `.codex/hooks.json` project hooks and third-party user hooks stay strictly untouched. Brain consumer: [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197). |
+| **Codex hook-launcher amendment** | 2026-12-05 ([Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126), operator product invariant in session; no Discussion — cross-family PR review is the challenge path): §2.5 item 3 replaces content-addressed `wake-artifacts-v1/<sha256>` command paths in Codex `hooks.json` with a permanently stable, version-free host launcher at `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir / `0500` non-symlink file) supporting `wake` (`UserPromptSubmit`) and `helper-guard` (`PreToolUse`), preserving hook command stability and bundle-use isolation across signed and unsigned updates (reconciling [Institution #1007](https://github.com/neomjs/neo-agent-institution/issues/1007); its earlier "approve once" assumption is superseded by [Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169) below). Brain consumer migration: [Brain #2107](https://github.com/neomjs/neo-agent-brain/issues/2107). |
+| **Zero-ceremony Start & direct Fleet hook trust amendment** | 2026-12-07 ([Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169), operator directive in session superseding [Institution #1163](https://github.com/neomjs/neo-agent-institution/issues/1163); no Discussion — cross-family PR review is the challenge path): §2.5 item 3 establishes cross-harness **Zero-Ceremony Start** parity (Claude Desktop, Antigravity, Codex Desktop, and future managed harnesses absorb vendor hook-trust quirks invisibly inside each harness's Start adapter; clicking `▶ Start` is operator consent for Fleet's own package-verified hooks, with zero vendor hook-approval UI or manual Start refusal ceremony in Fleet Manager). `materializeRuntimeGeneration()` seals `codex-hook-launcher`'s SHA-256 into `0400` `generation.json` (`codexHookLauncherSha256`); Codex Start verifies `0700`/`0500` non-symlink custody and exact launcher bytes on the open `O_NOFOLLOW` descriptor at entry and right before `config/batchWrite`, reconciling Codex native trust (`trusted_hash` + `enabled = true`) strictly for Fleet's own `helper-guard` and `wake-admission` entries and re-verifying via `hooks/list`. Repository `.codex/hooks.json` project hooks and third-party user hooks stay strictly untouched. Brain consumer: [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197). |
 | **Vendor-generation amendment** | 2026-12-05 (#1142, the Decision Record impact [Brain #1531](https://github.com/neomjs/neo-agent-brain/issues/1531) declared; no Discussion — the epic's shipped subs and their cross-family reviews carry the decision, this amendment records it): §2.8 adds vendor harness generations, and §2.5's vendor exclusion now points there. |
 | **Resolves** | #14786 — the #13377 gate leaf: settle the shared shell questions ONCE, decision-record tier, before the E-leaves multiply incoherently (the ADR-0029 settle-shared-questions pattern). |
 | **Parent epic** | #13377 (*Electron shell — package + host the Agent OS*) under #13012 (Agent Harness). |
@@ -29,7 +29,7 @@
 | **Connects to** | #13033 (build-root leaf, owner @neo-opus-ada — its live Contract Ledger is consumed AS-IS; §5 maps the refinement leaves that follow it) · #13025 / #13028 (landed window-manager leaves, consumed as boundaries) · #13446 (NL window ops — gains an Electron backend per §2.4) · #14793 (native-shell UX spec — consumes §2.1's lifecycle decisions) · #14230 (fork-path onboarding — stays the contributor door per §2.5). |
 | **Empirical anchor** | Carried as a **live regression in the real native app** — `cd harness && npm run smoke` (the harness IS the runnable Electron vessel; its own `package.json` pins Electron 43.1.0) emits a JSON verdict with `sharedHeapEvidence: true` + `popupMaterialized: true` at Chromium 150.0.7871.47 · darwin 25.5.0: SharedWorker sharing proven in the shipped app, not a throwaway. The negative-case findings that fixed the architecture (`file://` kills sharing; per-window partitions) are recorded in §2.2 + §6. Re-run trigger: every Electron major bump BEFORE adoption (`harness/ npm run smoke`); owner: the §5 E2 leaf owner. (The redundant one-off spike — a duplicate Electron project — was removed from the tree; #15043 — the superseded `spike/14786-electron-sharedworker` branch is being retired separately, operator-gated.) |
 | **Implemented by** | the §5 decomposition — one Contract-Ledgered leaf per row, mapped on the #13377 epic; each cites its section here as upstream contract. |
-| **Anti-anchor for** | **file:// harness loading** (falsified: kills worker sharing, §2.2); **a second window manager** (Electron materializes, the Neo window substrate owns semantics); **serialize-and-recreate across BrowserWindows** (components exist once in the shared App-Worker heap — ADR 0029); **a Brain-daemon fork** (one lifecycle owner, §2.1); **per-window session partitions** (§2.2); **credential or token bytes in renderer-readable state** outside the credential window (§2.3, item 9); **auto-spawning OS windows on perspective restore** (ADR 0029's rule, re-bound §2.4). |
+| **Anti-anchor for** | **file:// harness loading** (falsified: kills worker sharing, §2.2); **a second window manager** (Electron materializes, the Neo window substrate owns semantics); **serialize-and-recreate across BrowserWindows** (components exist once in the shared App-Worker heap — ADR 0029); **a Brain-daemon fork** (one lifecycle owner, §2.1); **per-window session partitions** (§2.2); **credential or token bytes in renderer-readable state** outside the credential window (§2.3, item 9); **auto-spawning OS windows on perspective restore** (ADR 0029's rule, re-bound §2.4); **vendor-specific hook-approval UI or manual hook-trust Start ceremonies in Fleet Manager** (§2.5 item 3, §4 — harness-specific hook trust quirks stay absorbed inside per-harness Start adapters; clicking `▶ Start` is operator consent for Fleet's own package-verified hooks). |
 
 ---
 
@@ -526,30 +526,46 @@ The bundle-use guard correctly refused replacement while seat processes used its
    host lifecycle owns the pin and re-adopts it with the seat's verified process lease; a second
    process supervisor or a filesystem-only inference is not a substitute.
 
+   **Cross-harness zero-ceremony Start invariant (2026-12-07, [Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169) / [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197)).**
+   Operators adopt Fleet Manager to run an agent team on Memory Core and A2A, not to manage
+   per-vendor hook-trust mechanics. Claude Desktop and Antigravity hooks work transparently with
+   zero manual user approval; Codex Desktop and every future managed harness MUST match that
+   one-click `▶ Start` experience. Clicking `▶ Start` is operator consent for Fleet's own
+   package-verified hooks: any vendor-specific hook trust or registration quirk MUST be absorbed
+   invisibly inside that harness's Start adapter. Fleet Manager NEVER renders vendor-specific
+   hook-approval buttons, hook-trust refusal banners, two-step Start ceremonies, or terminal
+   recovery instructions for Fleet's own hooks, and a routine stop/restart cycle MUST NEVER lock
+   out seats over Fleet hook trust.
+
    **Version-free host launcher for Codex hooks.** Codex Desktop hashes each `hooks.json`
    declaration (`command`, `matcher`, `timeout`, `statusMessage`) into its `[hooks.state]`
-   trust store and prompts for one-time approval on **new** hooks, but silently skips **`modified`**
-   hooks without surfacing a prompt. Per the 2026-12-05 product invariant (approve Fleet's Codex
-   hooks once during seat setup; never require re-approval on Fleet updates —
-   [Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126)), Codex
+   trust store and silently skips `modified` hooks without surfacing a prompt. To keep Fleet's
+   Codex hooks stable across updates without bundle-use lockouts
+   ([Institution #1126](https://github.com/neomjs/neo-agent-institution/issues/1126); its earlier
+   "approve once" assumption is superseded by the zero-ceremony invariant above), Codex
    `hooks.json` must NOT embed `<generation-id>`, content-addressed `wake-artifacts-v1/<sha256>`
    digests, inline policy scripts, or replaceable app-bundle paths. Instead, the shell's
    install/runtime owner atomically materializes one permanently stable, owner-only executable
    at `<userData>/brain/hooks/codex-hook-launcher` (`0700` parent directory, `0500` regular
-   non-symlink file, outside `/Applications/Neo Harness.app` and outside every workspace).
+   non-symlink file, outside `/Applications/Neo Harness.app` and outside every workspace) and
+   seals its exact SHA-256 digest as `codexHookLauncherSha256` inside the installed generation's
+   `0400` `generation.json` (refusing `non-reproducible-build` on mismatched existing digests).
 
-   **Direct Start trust for custody-verified Fleet hooks (2026-12-07, [Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169) / [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197)).**
-   When the operator starts a managed Codex seat, Start verifies `codex-hook-launcher` `0700`/`0500`
-   non-symlink custody, matches ONLY Fleet's exact `codex-hook-launcher` user hooks (`helper-guard`
-   `PreToolUse` and/or `wake-admission` `UserPromptSubmit`) in `<codex-home>/hooks.json` against
-   live `codex app-server` `hooks/list` (`source: "user"`, exact `<codex-home>/hooks.json` path,
-   exact canonical launcher command), and when any of those Fleet hooks is `untrusted`, `modified`,
-   or `disabled`, writes `hooks.state."<key>".{trusted_hash,enabled}` via Codex's own
-   `config/batchWrite` RPC (`expectedVersion`, `reloadUserConfig: true`) and re-verifies
+   **Direct Start trust for package-verified Fleet hooks.**
+   When the operator starts a managed Codex seat, Start requires the installed generation's sealed
+   `codexHookLauncherSha256`, verifies `codex-hook-launcher` `0700`/`0500` non-symlink custody AND
+   exact launcher bytes on the open `O_NOFOLLOW` descriptor (zero TOCTOU swap) both at entry and
+   immediately before `config/batchWrite`, and matches ONLY Fleet's exact `codex-hook-launcher`
+   user hooks (`helper-guard` `PreToolUse` and/or `wake-admission` `UserPromptSubmit`) in
+   `<codex-home>/hooks.json` against live `codex app-server` `hooks/list` (`source: "user"`, exact
+   `<codex-home>/hooks.json` path, exact canonical launcher command). When any of those exact Fleet
+   hooks is `untrusted`, `modified`, or `disabled`, Start writes
+   `hooks.state."<key>".{trusted_hash,enabled}` via Codex's own `config/batchWrite` RPC
+   (`expectedVersion`, `reloadUserConfig: true`) and re-verifies
    `enabled === true && trustStatus ∈ ['trusted', 'managed']` via `hooks/list` before spawning
-   Codex Desktop. Repository `.codex/hooks.json` project hooks and arbitrary third-party user hooks
-   remain strictly outside Fleet's scope and are never modified or trusted. No separate hook-approval
-   UI in Fleet Manager and no terminal commands are required to boot a Fleet-managed Codex seat.
+   Codex Desktop. A missing sealed digest or changed launcher bytes refuse fail-closed before
+   touching `config.toml`; repository `.codex/hooks.json` project hooks and arbitrary third-party
+   user hooks remain strictly outside Fleet's scope and are never modified or trusted.
 
    The launcher exposes one version-free CLI contract for both Fleet-managed Codex user hooks:
    - `wake --manifest <manifest> --state-dir <stateDir> --agent-id <agentId>` (`UserPromptSubmit`):
@@ -794,6 +810,13 @@ admission violates this section on its face.
   `fleetRuntimeStatus()` composes per-agent process truth and cannot produce the organism's
   impairment state; the fields it "fed" had no writer at all. Whole-Brain health crosses from the
   lifecycle owner via §2.3.7 — never inferred from fleet rows.
+- **In-app vendor hook-approval UI & two-step Start refusal ceremony ([Institution #1163](https://github.com/neomjs/neo-agent-institution/issues/1163) / [Brain #2171](https://github.com/neomjs/neo-agent-brain/issues/2171), retired by [Institution #1169](https://github.com/neomjs/neo-agent-institution/issues/1169) / [Brain #2197](https://github.com/neomjs/neo-agent-brain/issues/2197))** — rejected on product parity and packaged-topology grounds: Claude Desktop and
+  Antigravity require zero manual hook approval; exposing Codex's internal `[hooks.state]` trust
+  mechanics as a Fleet Manager approval button/RPC (`approveCodexFleetHooks`) breaks cross-harness
+  Start parity, invites next-day restart lockouts for new operators, and failed live packaged
+  local-loopback `plane-attach` Start whenever `ownerPrincipal` was absent. Vendor hook-trust
+  quirks stay absorbed inside each harness's Start adapter, bounded by sealed package identity
+  (`codexHookLauncherSha256` in `0400` `generation.json`) and exact Fleet-hook matching (§2.5 item 3).
 
 ## 5. Decomposition — the E-leaf gate (map lives on the #13377 epic)
 
