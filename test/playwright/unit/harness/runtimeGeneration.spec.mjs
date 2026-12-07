@@ -17,7 +17,7 @@ import {retireCodexWakeArtifacts, verifierReadsBundle}   from '../../../../harne
 import {stageCodexWakeArtifact}                          from '../../../../harness/packCodexWake.mjs';
 import {
     executePlan as executePlanImpl, holdInstallTransaction, planInstall, prepareBundleProcessCensus,
-    prepareInstallContinuity, readSlot, runningHarnessPaths
+    prepareInstallContinuity, readSlot, runningHarnessPaths, verifierSupportsBundle
 } from '../../../../harness/install.mjs';
 import {
     acquireHostRuntimeGeneration,
@@ -27,7 +27,8 @@ import {
     classifyRuntimeGenerationRetention,
     materializeRuntimeGeneration,
     probeRuntimeGeneration,
-    probeRuntimeRecovery as probeRuntimeRecoveryImpl
+    probeRuntimeRecovery as probeRuntimeRecoveryImpl,
+    verifierSealsCodexHookLauncher
 } from '../../../../harness/runtimeGeneration.mjs';
 import {
     readRuntimeGeneration,
@@ -1470,37 +1471,56 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
         await expect(readRuntimeGeneration({directory: result.directory})).rejects.toMatchObject({code: 'runtime-binding-invalid'});
     });
 
-    test('materializeRuntimeGeneration binds the materialized Codex hook launcher SHA-256 into the sealed generation record', async () => {
-        const input    = await fixture(root);
-        let   captured = null;
-        const verifier = {
-            ...input.verifier,
-            completeRuntimeGenerationRecord(record, compatibility, extras) {
-                captured = extras?.codexHookLauncherSha256 ?? null;
-                const completed = input.verifier.completeRuntimeGenerationRecord(record, compatibility, extras);
-                return captured ? {...completed, codexHookLauncherSha256: captured} : completed
-            },
-            runtimeGenerationDescriptor(directory, record) {
-                const desc = input.verifier.runtimeGenerationDescriptor(directory, record);
-                return record.codexHookLauncherSha256 ? Object.freeze({...desc, codexHookLauncherSha256: record.codexHookLauncherSha256}) : desc
-            }
-        };
-        const result       = await materializeRuntimeGeneration({...input, verifier});
-        const launcherPath = path.join(path.dirname(input.directory), 'hooks', 'codex-hook-launcher');
-        const actualSha    = createHash('sha256').update(await fs.readFile(launcherPath)).digest('hex');
-        const sealed       = JSON.parse(await fs.readFile(path.join(result.directory, 'generation.json'), 'utf8'));
+    test('install prepublication seals codexHookLauncherSha256 via the real pinned verifier and refuses outdated verifiers fail-closed', async () => {
+        const slots = await installFixture(root);
+        expect(verifierSealsCodexHookLauncher(runtimeVerifier)).toBe(true);
+        expect(verifierSupportsBundle(slots.artifact.path)).toBe(true);
 
-        expect(captured).toBe(actualSha);
+        // Real install.mjs executePlan prepublication path uses install.mjs's imported runtimeVerifier directly.
+        const plan = planInstall({...slots, flags: {}});
+        expect(plan.ok).toBe(true);
+        const {generation} = await executePlan(plan.steps, {
+            runFn        : copyBundle,
+            materializeFn: options => materializeRuntimeGeneration({...options, probe: compatible})
+        });
+        const launcherPath = path.join(slots.custodyDir, 'brain', 'hooks', 'codex-hook-launcher');
+        const actualSha    = createHash('sha256').update(await fs.readFile(launcherPath)).digest('hex');
+        const sealed       = JSON.parse(await fs.readFile(path.join(generation.directory, 'generation.json'), 'utf8'));
+
+        expect(generation.codexHookLauncherSha256).toBe(actualSha);
         expect(sealed.codexHookLauncherSha256).toBe(actualSha);
+        expect((await readRuntimeGeneration({directory: generation.directory})).codexHookLauncherSha256).toBe(actualSha);
+
+        // An outdated 2-arg Brain verifier that ignores the 3rd extras object is refused before quitting or writing.
+        const legacyVerifier = {
+            ...runtimeVerifier,
+            completeRuntimeGenerationRecord: (record, compatibility) =>
+                runtimeVerifier.completeRuntimeGenerationRecord(record, compatibility)
+        };
+        expect(verifierSealsCodexHookLauncher(legacyVerifier)).toBe(false);
+        expect(verifierSupportsBundle(slots.artifact.path, legacyVerifier)).toBe(false);
+
+        const fresh = await fixture(path.join(root, 'legacy-check'));
+        await expect(materializeRuntimeGeneration({...fresh, verifier: legacyVerifier}))
+            .rejects.toMatchObject({code: 'runtime-verifier-outdated'});
+        expect((await fs.readdir(fresh.directory)).filter(name => /^[a-f0-9]{64}$/.test(name))).toEqual([]);
 
         // Repeat publication with a mismatched existing launcher digest refuses fail-closed.
         const driftedVerifier = {
-            ...verifier,
+            ...runtimeVerifier,
             async readRuntimeGeneration(options) {
-                const existing = await input.verifier.readRuntimeGeneration(options);
+                const existing = await runtimeVerifier.readRuntimeGeneration(options);
                 return existing ? Object.freeze({...existing, codexHookLauncherSha256: '0'.repeat(64)}) : null
             }
         };
-        await expect(materializeRuntimeGeneration({...input, verifier: driftedVerifier})).rejects.toMatchObject({code: 'non-reproducible-build'});
+        await expect(materializeRuntimeGeneration({
+            bundlePath : slots.installed.path,
+            runtimeRoot: path.join(slots.installed.path, 'Contents', 'Resources', 'organism'),
+            executable : path.join(slots.installed.path, 'Contents', 'MacOS', 'Neo Harness'),
+            directory  : path.join(slots.custodyDir, 'brain', 'runtime'),
+            verifier   : driftedVerifier,
+            references : runtimeReferences,
+            probe      : compatible
+        })).rejects.toMatchObject({code: 'non-reproducible-build'});
     });
 });

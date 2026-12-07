@@ -338,6 +338,49 @@ function assertVerifier(verifier) {
     }
 }
 
+const LAUNCHER_SEAL_PROBE = '0'.repeat(64);
+const LAUNCHER_SEAL_RECORD = Object.freeze({
+    version               : 1,
+    id                    : LAUNCHER_SEAL_PROBE,
+    identity              : Object.freeze(['1'.repeat(40), '2'.repeat(40), '3'.repeat(40), '43.5.0']),
+    payloadDigest         : LAUNCHER_SEAL_PROBE,
+    entries               : Object.freeze([]),
+    runtimeRelativePath   : 'Contents/Resources/organism',
+    executableRelativePath: 'Contents/MacOS/Neo Harness',
+    createdAt             : '1970-01-01T00:00:00.000Z'
+});
+const LAUNCHER_SEAL_COMPATIBILITY = Object.freeze({
+    platform       : 'darwin',
+    arch           : 'arm64',
+    electronVersion: '43.5.0',
+    nodeVersion    : '24.0.0',
+    moduleAbi      : '148',
+    launchProtocol : 'neo-mcp-launch-admission-v1'
+});
+
+/**
+ * @summary Proves the trusted runtime verifier seals and projects `codexHookLauncherSha256`.
+ * Exercises `completeRuntimeGenerationRecord` and `runtimeGenerationDescriptor` on a synthetic
+ * record without filesystem I/O so an outdated Brain checkout refuses before quitting or writing.
+ * @param {Object} verifier The trusted runtime-generation module.
+ * @returns {Boolean}
+ */
+export function verifierSealsCodexHookLauncher(verifier) {
+    try {
+        assertVerifier(verifier);
+        const completed = verifier.completeRuntimeGenerationRecord(
+            LAUNCHER_SEAL_RECORD,
+            LAUNCHER_SEAL_COMPATIBILITY,
+            {codexHookLauncherSha256: LAUNCHER_SEAL_PROBE}
+        );
+        if (completed?.codexHookLauncherSha256 !== LAUNCHER_SEAL_PROBE) return false;
+        const described = verifier.runtimeGenerationDescriptor(path.resolve('/probe'), completed);
+        return described?.codexHookLauncherSha256 === LAUNCHER_SEAL_PROBE
+    } catch {
+        return false
+    }
+}
+
 /**
  * @summary Classifies a receipt-bound package's advertised API without treating failed discovery as legacy.
  * Legacy is the recognized pre-generation public export contract. A partial, unknown or unloadable
@@ -574,6 +617,9 @@ export async function materializeRuntimeGeneration({
             references.assertRuntimeGenerationReferences(guard, directory);
             return existing
         }
+        if (!verifierSealsCodexHookLauncher(verifier)) {
+            throw refusal('runtime-verifier-outdated', 'the runtime verifier does not seal codexHookLauncherSha256 into generation records')
+        }
         const stage = await fs.mkdtemp(path.join(directory, '.' + identity.id + '-'));
         try {
             const payload = path.join(stage, PAYLOAD);
@@ -600,6 +646,9 @@ export async function materializeRuntimeGeneration({
             const launcher = await materializeCodexHookLauncher({directory, sourceRoot: source,
                 assertCurrent: () => references.assertRuntimeGenerationReferences(guard, directory)});
             record = completeRuntimeGenerationRecord(record, observed, {codexHookLauncherSha256: launcher.sha256});
+            if (record?.codexHookLauncherSha256 !== launcher.sha256) {
+                throw refusal('runtime-verifier-outdated', 'the runtime verifier did not seal codexHookLauncherSha256 into the generation record')
+            }
             if ((await inventory(payload)).digest !== copied.digest) throw refusal('runtime-integrity-failed', 'the probe changed the sealed payload');
             await fs.writeFile(path.join(stage, RECORD), JSON.stringify(record) + '\n', {mode: 0o400});
             await fs.chmod(stage, 0o500);
@@ -611,7 +660,8 @@ export async function materializeRuntimeGeneration({
                 // Only a fully verified matching publication discharges a failed rename.
                 const winner = await readRuntimeGeneration({directory: target, platform, arch});
                 if (!winner) throw error;
-                if (winner.payloadDigest !== copied.digest) {
+                if (winner.payloadDigest !== copied.digest ||
+                    (winner.codexHookLauncherSha256 && winner.codexHookLauncherSha256 !== launcher.sha256)) {
                     throw refusal('non-reproducible-build', 'a concurrent publication has another payload for this identity')
                 }
                 references.assertRuntimeGenerationReferences(guard, directory);
@@ -620,6 +670,9 @@ export async function materializeRuntimeGeneration({
             const published = await readRuntimeGeneration({directory: target, platform, arch});
             if (!published || published.payloadDigest !== copied.digest) {
                 throw refusal('non-reproducible-build', 'a concurrent publication has another payload for this identity')
+            }
+            if (published.codexHookLauncherSha256 !== launcher.sha256) {
+                throw refusal('runtime-verifier-outdated', 'the runtime verifier did not expose sealed codexHookLauncherSha256 on readback')
             }
             references.assertRuntimeGenerationReferences(guard, directory);
             return published

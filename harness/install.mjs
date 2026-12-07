@@ -26,7 +26,7 @@ import os                                                                       
 import path                                                                                                      from 'node:path';
 import {fileURLToPath}                                                                                           from 'node:url';
 import {isDeepStrictEqual}                                                                                       from 'node:util';
-import {inspectRuntimeSupport, materializeRuntimeGeneration, probeRuntimeRecovery}                               from './runtimeGeneration.mjs';
+import {inspectRuntimeSupport, materializeRuntimeGeneration, probeRuntimeRecovery, verifierSealsCodexHookLauncher} from './runtimeGeneration.mjs';
 import * as runtimeVerifier                                                                                      from 'neo-agent-brain/runtime-generation';
 import {holdLaunchAdmissionHandoff, holdLaunchAdmissionVacancy, isAdmissionSnapshot, readLaunchAdmissionJournal} from 'neo-agent-brain/launch-admission-journal';
 
@@ -184,7 +184,7 @@ export function planInstall({mode = 'install', artifact, installed, rollback, pa
         // Before step 1, so nothing is quit: the runtime step would stop on this after the quit, and a retry cannot pass.
         if (unreadable.length) {
             return refusal('runtime-verifier-outdated', [
-                `This checkout's neo-agent-brain cannot read the Codex wake artifact declared by ${unreadable.join(' and ')}.`,
+                `This checkout's neo-agent-brain cannot publish or read the runtime generation contract declared by ${unreadable.join(' and ')}.`,
                 'Run `npm run resolve-org-dev` to install the Brain at dev, or move the neo-agent-brain pin in package.json; then run the install again.'
             ])
         }
@@ -1066,6 +1066,17 @@ function describeSlot(label, slot, absent) {
     return `${label.padEnd(10)} ${slot.path}\n           ${slot.exists ? describeReceipt(slot.receipt) : absent}`
 }
 
+/**
+ * @summary Checks whether the installer's trusted Brain verifier can both read a bundle's wake
+ * declaration and seal `codexHookLauncherSha256` before any quit or prepublication runs.
+ * @param {String} bundlePath Bundle root.
+ * @param {Object} [verifier=runtimeVerifier] Trusted runtime-generation module.
+ * @returns {Boolean}
+ */
+export function verifierSupportsBundle(bundlePath, verifier = runtimeVerifier) {
+    return verifierSealsCodexHookLauncher(verifier) && verifierReadsBundle(bundlePath, verifier)
+}
+
 async function main() {
     const options = parseInstallArgs(process.argv.slice(2));
 
@@ -1089,7 +1100,7 @@ async function main() {
         runningFn  = await prepareBundleProcessCensus(custodyDir, [installed, rollback, parked, artifact].filter(Boolean)),
         running    = runningFn(),
         legacy     = legacyCopies(options.applicationsDir),
-        outdated   = [installed, parked, rollback, artifact].filter(slot => slot?.exists && !verifierReadsBundle(slot.path, runtimeVerifier)).map(slot => slot.path),
+        outdated   = [installed, parked, rollback, artifact].filter(slot => slot?.exists && !verifierSupportsBundle(slot.path, runtimeVerifier)).map(slot => slot.path),
         plan       = planInstall({artifact, custodyDir, flags: {open: options.open, quit: options.quit, legacyMigration: options.legacyMigration}, installed, mode: options.mode, outdated, parked, rollback, running});
 
     console.log(describeSlot('installed', installed, 'absent'));
