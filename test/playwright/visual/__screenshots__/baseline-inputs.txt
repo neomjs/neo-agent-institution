@@ -9,7 +9,7 @@ engine
     ccfddc80d4957a64b8be08c9a440c7d12ec4278a
 
 apps/agentos/CARD-CONTRACT.md
-    c01fa927d58a41ab25dc7c7ce9087d5f1fca635d
+    e5511f617dcc470fcb1e311f69cacbfcbed7ead8
 
 apps/agentos/TOKENS.md
     95d39255c00dfc817a69ac7fb943a12e4117fede
@@ -234,7 +234,7 @@ apps/agentos/util/BrainHealthRead.mjs
     dbb5519544c6bdf7adb141d3eff45bef4c4caae1
 
 apps/agentos/util/CardControlStatus.mjs
-    11727d67c28b9e0d4d70e1bf7406823092a2c27a
+    3f0a3a98ddbab606f95d4a95a432cc76e6f9dae0
 
 apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
@@ -255,7 +255,7 @@ apps/agentos/util/FleetAdmission.mjs
     9aeebab26313556fc92d8492eb62fabffc43a591
 
 apps/agentos/util/FleetLifecycleIntentAdapter.mjs
-    1fcea0068f9bfddf5382b7ea98128d948cf3f0ad
+    2d46c7436a1ea4128c95429ac1da55dedc6bcb98
 
 apps/agentos/util/FleetStartPlan.mjs
     3bbfec3b83e10a6f614f69409569fbb8455118c4
@@ -322,9 +322,6 @@ apps/agentos/util/RecentTurnsRead.mjs
 
 apps/agentos/util/RosterRow.mjs
     6ef9e770a624d0fb2a4319c59e32edf30ba827cc
-
-apps/agentos/util/SeatCodexHooks.mjs
-    1e50506c7374f3860157e1425d5c60f810fabeeb
 
 apps/agentos/util/SeatCredential.mjs
     06b5df76fe54a915182c0baf763ce1486f006add
@@ -450,7 +447,7 @@ apps/agentos/view/fleet/detail/Container.mjs
     fbf1046d07f9ed534ba0a0e5897dbd742156ff01
 
 apps/agentos/view/fleet/detail/Controller.mjs
-    2c0041eecbe5319a14a9eaa80fe269fb73cb07fe
+    c2427497a318a13661fad010c3b9af9211c19a24
 
 apps/agentos/view/fleet/detail/ParticipationContainer.mjs
     fe9568eec6dfeab5b1d751f906fac5986be28dd7
@@ -483,7 +480,7 @@ apps/agentos/view/fleet/detail/SeatRenameContainer.mjs
     0f8b44b34a4e531fec2ee41db18547ac63b0671f
 
 apps/agentos/view/fleet/detail/SeatRuntimeContainer.mjs
-    c33d0e3b953aec53bc82735c644ca46637892a91
+    ca17ccde4b6da657c2be0aa72e44c1447bc416f5
 
 apps/agentos/view/fleet/detail/ThoughtStreamBodyContainer.mjs
     dd4154d69698f389093890b20967879c97ecbcc4
@@ -762,7 +759,7 @@ resources/css/src/apps/agentos/fleet/detail/SeatModelContainer.css
     c5d0bb8d432692ab1f25a6f0766a890a8311c6e6
 
 resources/css/src/apps/agentos/fleet/detail/SeatRuntimeContainer.css
-    154396e764e107e5281a00fc1ddfa26a9f2589fa
+    124c596501772e5bf99086b673eac9924bc85dc0
 
 resources/css/src/apps/agentos/fleet/goldenpath/Container.css
     dfa7158c05ade82f8e247e77eb1f1ed720e51695
@@ -831,7 +828,7 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
-    b53c06a3cc9ac6455cda5926aa0e4a7d69c0fca5
+    2a75a4c8f72b136f94441e900e8fe5eb8ad0b74f
 
 resources/css/src/apps/agentos/fleet/shared/FamilyRailComponent.css
     e2f141eb5197898a3372695fb3488124f6ee0c81
