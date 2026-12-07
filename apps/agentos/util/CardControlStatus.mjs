@@ -126,31 +126,7 @@ class CardControlStatus extends Base {
             // the runtime-source gating is already shown by the disabled controls + the source strip
             // ("RUN not nominal"), so the status line never duplicates it; pending takes visual priority
             // over a prior reason so a new attempt never shows a stale rejection, and a timeout reads as
-            // an unfinished "…" (retry stays open), not a resolved "⚠", while a preparing Start refines both
-            text               = wrongFolder
-                ? sessionLine.text
-                : cancel
-                    ? cancel === 'sent' ? 'canceling start…' : 'canceling start… no answer yet'
-                    : preparation
-                        ? `${pendingAction === 'restart' ? 'restart' : 'start'}… ${preparation.text}`
-                        : pendingAction
-                            ? pendingAction === 'approveCodexHooks' ? 'approving hooks…' : `${pendingAction}…`
-                            : modelRefusal
-                                ? modelRefusal.text
-                                : credentialStart
-                                    ? credentialStart.text
-                                    : codexHookStart
-                                        ? codexHookStart.text
-                                        : !controlReason
-                                        ? credentialBlocking?.text ?? exitLine?.text ?? admissionLine?.text ?? credentialExpiring?.text ?? sessionLine?.text ?? skillsLine?.text ?? harnessDriftLine?.text ?? ''
-                                        : controlReason.kind === 'timeout'
-                                            ? `${controlReason.action}… no answer yet`
-                                            : controlReason.kind === 'cleanup'
-                                                ? `⚠ cleanup: ${controlReason.reason} — Start re-checks it`
-                                                : `⚠ ${controlReason.kind}: ${controlReason.reason}`,
-            timeoutTitle       = !wrongFolder && !pendingAction && !preparation && !modelRefusal && controlReason?.kind === 'timeout'
-                ? `${text}. The outcome is unknown until the Fleet answers.`
-                : null,
+            // an unfinished "…" (retry stays open), not a resolved "⚠", while a preparing Start refines both.
             // the last start's commit identity, when it needs repair, rides beside a refusal as its own
             // observation: the wire carries no refusal code, so it never stands in as the cause
             identityNote       = controlReason && !pendingAction && SeatGitIdentity.needsRepair(record.gitIdentity)
@@ -161,26 +137,41 @@ class CardControlStatus extends Base {
                 : '',
             // the one-line status ellipsizes (CSS); the title is the receipt carrying the full words, and
             // a preparing Start names each checkout's live row there
-            title              = timeoutTitle || (cancel
-                ? cancel === 'sent'
-                    ? 'Cancel requested: the Fleet stops the installs and does not launch the seat.'
-                    : 'Cancel requested, and the Fleet has not answered yet while the Start still prepares. Its answer settles the card.'
-                : preparation
-                    ? preparation.title
-                    : modelRefusal
-                        ? modelRefusal.title + identityNote
-                        : credentialStart
-                            ? credentialStart.title + identityNote
-                            : codexHookStart
-                                ? codexHookStart.title + identityNote
-                                : (!controlReason ? credentialBlocking?.title : null) ??
-                              (!controlReason && exitLine ? exitLine.title + displacedExpiry : null) ??
-                              (admissionLine ? admissionLine.title + displacedExpiry : null) ??
-                              (!controlReason ? credentialExpiring?.title : null) ??
-                              sessionLine?.title ??
-                              skillsLine?.title ??
-                              harnessDriftLine?.title ??
-                              (text ? text + identityNote : null)),
+            status             = [
+                wrongFolder      && sessionLine,
+                cancel           && {
+                    text : cancel === 'sent' ? 'canceling start…' : 'canceling start… no answer yet',
+                    title: cancel === 'sent'
+                        ? 'Cancel requested: the Fleet stops the installs and does not launch the seat.'
+                        : 'Cancel requested, and the Fleet has not answered yet while the Start still prepares. Its answer settles the card.'
+                },
+                preparation      && {
+                    text : `${pendingAction === 'restart' ? 'restart' : 'start'}… ${preparation.text}`,
+                    title: preparation.title
+                },
+                pendingAction    && {text: pendingAction === 'approveCodexHooks' ? 'approving hooks…' : `${pendingAction}…`},
+                modelRefusal     && {text: modelRefusal.text,    title: modelRefusal.title + identityNote},
+                credentialStart  && {text: credentialStart.text, title: credentialStart.title + identityNote},
+                codexHookStart   && {text: codexHookStart.text,  title: codexHookStart.title + identityNote},
+                controlReason?.kind === 'timeout' && {
+                    text : `${controlReason.action}… no answer yet`,
+                    title: `${controlReason.action}… no answer yet. The outcome is unknown until the Fleet answers.`
+                },
+                controlReason    && {
+                    text: controlReason.kind === 'cleanup'
+                        ? `⚠ cleanup: ${controlReason.reason} — Start re-checks it`
+                        : `⚠ ${controlReason.kind}: ${controlReason.reason}`
+                },
+                credentialBlocking,
+                exitLine         && {text: exitLine.text,        title: exitLine.title + displacedExpiry},
+                admissionLine    && {text: admissionLine.text,   title: admissionLine.title + displacedExpiry},
+                credentialExpiring,
+                sessionLine,
+                skillsLine,
+                harnessDriftLine
+            ].find(Boolean),
+            text               = status?.text ?? '',
+            title              = status?.title ?? (text ? text + identityNote : null),
             cls                = [
                 'fm-card-control-status',
                 ...(sessionLine ? [`is-session-${record.sessionFolder.state}`] : []),
