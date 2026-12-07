@@ -104,6 +104,12 @@ class CatchUpPane extends Container {
          */
         reading_: false,
         /**
+         * Chrome rows keep their natural height unless they declare flex; only the sources container flexes.
+         * @member {Object} itemDefaults={flex:'none'}
+         * @reactive
+         */
+        itemDefaults: {flex: 'none'},
+        /**
          * @member {Object} layout={ntype:'vbox',align:'stretch'}
          * @reactive
          */
@@ -114,7 +120,6 @@ class CatchUpPane extends Container {
         items: [{
             ntype : 'container',
             cls   : ['fm-pane-head'],
-            flex  : 'none',
             layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'},
             items : [{
                 ntype: 'component',
@@ -154,26 +159,22 @@ class CatchUpPane extends Container {
         }, {
             ntype    : 'component',
             cls      : ['fm-pane-meta', 'fm-catch-up-reading'],
-            flex     : 'none',
             hidden   : true,
             reference: 'catch-up-reading',
             text     : 'Reading history…'
         }, {
             ntype    : 'component',
             cls      : ['fm-pane-meta', 'fm-catch-up-window'],
-            flex     : 'none',
             reference: 'catch-up-window',
             text     : 'History not observed yet'
         }, {
             ntype    : 'container',
             cls      : ['fm-catch-up-partitions'],
-            flex     : 'none',
             layout   : {ntype: 'hbox', align: 'center'},
             reference: 'catch-up-partitions'
         }, {
             ntype    : 'container',
             cls      : ['fm-catch-up-first-use'],
-            flex     : 'none',
             hidden   : true,
             layout   : {ntype: 'hbox', align: 'center'},
             reference: 'catch-up-first-use',
@@ -200,14 +201,14 @@ class CatchUpPane extends Container {
         }, {
             ntype    : 'component',
             cls      : ['fm-catch-up-mark-outcome'],
-            flex     : 'none',
             reference: 'catch-up-mark-outcome'
         }, {
-            ntype    : 'container',
-            cls      : ['fm-catch-up-sources'],
-            flex     : 1,
-            layout   : {ntype: 'vbox', align: 'stretch'},
-            reference: 'catch-up-sources'
+            ntype       : 'container',
+            cls         : ['fm-catch-up-sources'],
+            flex        : 1,
+            itemDefaults: {flex: 'none'},
+            layout      : {ntype: 'vbox', align: 'stretch'},
+            reference   : 'catch-up-sources'
         }]
     }
 
@@ -397,9 +398,9 @@ class CatchUpPane extends Container {
         target?.removeAll(true);
 
         if (firstUse) {
-            target?.add({module: Component, cls: ['fm-catch-up-empty'], flex: 'none', text: 'Choose 24 hours, 3 days, or one week. No history window is invented.'})
+            target?.add({module: Component, cls: ['fm-catch-up-empty'], text: 'Choose 24 hours, 3 days, or one week. No history window is invented.'})
         } else if (!snapshot?.sources) {
-            target?.add({module: Component, cls: ['fm-catch-up-empty'], flex: 'none', text: 'Catch-up source unavailable.'})
+            target?.add({module: Component, cls: ['fm-catch-up-empty'], text: 'Catch-up source unavailable.'})
         } else {
             target?.add(this.contentStore.items.map(record => this.sourceCardConfig(record)))
         }
@@ -439,7 +440,6 @@ class CatchUpPane extends Container {
         const items = [{
             module: Container,
             cls   : ['fm-catch-up-source-head'],
-            flex  : 'none',
             layout: {ntype: 'hbox', align: 'center'},
             items : [
                 {module: Component, flex: 1, cls: ['fm-catch-up-source-title'], text: record.label},
@@ -448,7 +448,6 @@ class CatchUpPane extends Container {
         }, {
             module: Component,
             cls   : ['fm-catch-up-source-meta'],
-            flex  : 'none',
             text  : envelope
                 ? `${envelope.notAuthority === true ? 'not authority' : 'authority unproven'} · generated ${this.formatStamp(envelope.generatedAt)} · coverage ${coverage.included ?? 0}/${coverage.totalResolved ?? '?'} · manifest ${envelope.sourceManifestHash || 'unavailable'}`
                 : 'No source envelope returned',
@@ -459,29 +458,34 @@ class CatchUpPane extends Container {
         }, {
             module: Component,
             cls   : ['fm-catch-up-source-body'],
-            flex  : 'none',
             text  : body
         }];
 
         if (degradedReason && body !== degradedReason) {
-            items.push({module: Component, cls: ['fm-catch-up-source-reason'], flex: 'none', text: `Coverage degraded · ${degradedReason}`})
+            items.push({module: Component, cls: ['fm-catch-up-source-reason'], text: `Coverage degraded · ${degradedReason}`})
         }
 
         if (visible.length) {
             items.push({
-                module: Container,
-                cls   : ['fm-catch-up-citations'],
-                flex  : 'none',
-                layout: {ntype: 'vbox', align: 'stretch'},
-                items : visible.map(citation => this.citationConfig(citation))
+                module      : Container,
+                cls         : ['fm-catch-up-citations'],
+                itemDefaults: {flex: 'none'},
+                layout      : {ntype: 'vbox', align: 'stretch'},
+                items       : visible.map(citation => this.citationConfig(citation))
             })
         }
 
         if (overflow) {
-            items.push({module: Component, cls: ['fm-catch-up-citation-overflow'], flex: 'none', text: `${overflow} more citations in the source manifest`})
+            items.push({module: Component, cls: ['fm-catch-up-citation-overflow'], text: `${overflow} more citations in the source manifest`})
         }
 
-        return {module: Container, cls: ['fm-catch-up-source', sourceCls], flex: 'none', layout: {ntype: 'vbox', align: 'stretch'}, items}
+        return {
+            module      : Container,
+            cls         : ['fm-catch-up-source', sourceCls],
+            itemDefaults: {flex: 'none'},
+            layout      : {ntype: 'vbox', align: 'stretch'},
+            items
+        }
     }
 
     /**
@@ -496,13 +500,11 @@ class CatchUpPane extends Container {
         return target ? {
             module: Component,
             cls   : ['fm-catch-up-citation', 'is-link'],
-            flex  : 'none',
             text  : label,
             vdom  : {tag: 'a', href: target, target: '_blank', rel: 'noopener noreferrer'}
         } : {
             module: Component,
             cls   : ['fm-catch-up-citation'],
-            flex  : 'none',
             text  : label
         }
     }

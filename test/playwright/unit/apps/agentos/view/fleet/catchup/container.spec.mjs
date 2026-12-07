@@ -196,15 +196,23 @@ test.describe('AgentOS.view.fleet.catchup.Container — invoked source-owned his
         pane.destroy()
     });
 
-    test('source card children and citations opt out of flex-1 stretching', () => {
+    test('owning containers declare itemDefaults flex none so cards, children, and citations opt out of flex-1 stretching', () => {
         const citations = Array.from({length: 3}, (_, i) => ({type: 'pull-request', id: `pull:${100 + i}`})),
               pane      = createPane({snapshot: snapshot({sources: {
                   memory      : {source: 'memory', state: 'available', unavailableReason: null, envelope: envelope({citations})},
                   pullRequests: {source: 'pull-requests', state: 'unavailable', unavailableReason: 'not wired', envelope: null}
               }})});
 
-        const [memoryCard] = pane.getReference('catch-up-sources').items,
+        const sources      = pane.getReference('catch-up-sources'),
+              [memoryCard] = sources.items,
               citationBox  = memoryCard.items.find(item => item.cls?.includes('fm-catch-up-citations'));
+
+        expect(pane.itemDefaults).toEqual({flex: 'none'});
+        expect(sources.flex).toBe(1);
+        expect(sources.itemDefaults).toEqual({flex: 'none'});
+        expect(memoryCard.flex).toBe('none');
+        expect(memoryCard.itemDefaults).toEqual({flex: 'none'});
+        expect(citationBox.itemDefaults).toEqual({flex: 'none'});
 
         for (const child of memoryCard.items) {
             expect(child.flex).toBe('none')
