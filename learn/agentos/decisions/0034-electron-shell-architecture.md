@@ -553,8 +553,12 @@ The bundle-use guard correctly refused replacement while seat processes used its
    Codex's own `config/batchWrite` RPC (`expectedVersion`, `reloadUserConfig: true`), re-verifies
    `enabled === true && trustStatus ∈ ['trusted', 'managed']` via `hooks/list`, and chains `Start`.
    Repository `.codex/hooks.json` project hooks and arbitrary third-party user hooks remain
-   strictly outside Fleet's approval scope and continue to require native Codex review. No
-   operator is ever asked to paste terminal commands to boot a Fleet-managed Codex seat.
+   strictly outside Fleet's approval scope and continue to require native Codex review. Combined
+   with the fixed `<userData>/brain/hooks/codex-hook-launcher` command contract below, operator
+   approval is strictly one-time per seat (initial setup or legacy migration) and never re-prompts
+   or locks out seats across future Fleet, Brain, Electron, launcher-body, helper-model, or
+   signed/unsigned package updates. No operator is ever asked to paste terminal commands to boot
+   a Fleet-managed Codex seat.
 
    The launcher exposes one version-free CLI contract for both Fleet-managed Codex user hooks:
    - `wake --manifest <manifest> --state-dir <stateDir> --agent-id <agentId>` (`UserPromptSubmit`):
