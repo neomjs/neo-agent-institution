@@ -39,7 +39,7 @@
     }
 
     .fm-runtime-codex-hooks {
-        border-left  : 2px solid var(--fm-state-wedged);
+        border-left  : 2px solid var(--fm-state-idle);
         color        : var(--fm-ink);
         font         : var(--fm-text-detail);
         overflow-wrap: anywhere;

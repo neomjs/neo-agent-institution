@@ -43,7 +43,7 @@ class SelectionModel extends ListModel {
     insideLifecycleControls(path=[]) {
         const
             {itemCls}    = this.view,
-            controlIndex = path.findIndex(node => node.cls?.includes('fm-card-control-verbs') || node.cls?.includes('fm-card-hook-approve')),
+            controlIndex = path.findIndex(node => node.cls?.includes('fm-card-control-verbs')),
             itemIndex    = path.findIndex(node => node.cls?.includes(itemCls));
 
         return controlIndex > -1 && (itemIndex === -1 || controlIndex < itemIndex)
@@ -67,7 +67,7 @@ class SelectionModel extends ListModel {
      * @param {Object} data The key event; `data.path` is the DOM path, innermost first.
      */
     onKeyDownEnter(data) {
-        if ((data.path || []).some(node => node.cls?.includes('fm-card-control-verbs') || node.cls?.includes('fm-card-hook-approve'))) {
+        if ((data.path || []).some(node => node.cls?.includes('fm-card-control-verbs'))) {
             return
         }
 

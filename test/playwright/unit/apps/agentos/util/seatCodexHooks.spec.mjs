@@ -72,24 +72,26 @@ function createRecord(values = {}) {
     return store.get('neo-gpt-euclid')
 }
 
-test('SeatCodexHooks sanitizes approval payloads, builds exact slot/hash pairs, and formats card/detail copy', () => {
+test('SeatCodexHooks consumes Brain hook descriptors directly with path-free guards and formats card/detail copy', () => {
     const sanitized = SeatCodexHooks.sanitizeApproval({
         canApproveInApp: true,
         hooks          : [
-            {slot: 'helper-guard', trustStatus: 'modified', enabled: true, currentHash: HASH_HELPER, sourcePath: '/secret/path'},
-            {slot: 'unknown-slot', trustStatus: 'untrusted', enabled: true, currentHash: HASH_WAKE},
-            {slot: 'wake-admission', trustStatus: 'untrusted', enabled: false, currentHash: HASH_WAKE}
+            {slot: 'helper-guard', label: 'Require fresh Terra or Luna helpers', trustStatus: 'modified', enabled: true, currentHash: HASH_HELPER, sourcePath: '/secret/path'},
+            {slot: '/etc/passwd',  label: 'Invalid path slot', trustStatus: 'untrusted', enabled: true, currentHash: HASH_WAKE},
+            {slot: 'future-slot',  label: '/Users/alice/leak.sh', trustStatus: 'untrusted', enabled: false, currentHash: HASH_WAKE},
+            {slot: 'helper-guard', label: 'Duplicate slot ignored', trustStatus: 'untrusted', enabled: true, currentHash: HASH_WAKE}
         ]
     });
 
     expect(sanitized).toEqual({
         canApproveInApp: true,
         hooks          : [
-            {slot: 'helper-guard', eventName: 'preToolUse', label: 'Require fresh Terra or Luna helpers', trustStatus: 'modified', enabled: true, currentHash: HASH_HELPER},
-            {slot: 'wake-admission', eventName: 'userPromptSubmit', label: 'Neo Codex wake admission', trustStatus: 'untrusted', enabled: false, currentHash: HASH_WAKE}
+            {slot: 'helper-guard', label: 'Require fresh Terra or Luna helpers', trustStatus: 'modified', enabled: true, currentHash: HASH_HELPER},
+            {slot: 'future-slot',  label: 'future-slot',                         trustStatus: 'untrusted', enabled: false, currentHash: HASH_WAKE}
         ]
     });
     expect(JSON.stringify(sanitized)).not.toContain('/secret/path');
+    expect(JSON.stringify(sanitized)).not.toContain('/Users/alice/leak.sh');
 
     const reason = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', dualApprovalRefusal.reason, dualApprovalRefusal);
     expect(SeatCodexHooks.isApprovalRefusal(reason)).toBe(true);
@@ -97,17 +99,19 @@ test('SeatCodexHooks sanitizes approval payloads, builds exact slot/hash pairs, 
         {slot: 'helper-guard',   currentHash: HASH_HELPER},
         {slot: 'wake-admission', currentHash: HASH_WAKE}
     ]);
-    expect(SeatCodexHooks.cardLine(reason).text).toContain('2 Fleet Codex hooks need approval');
+    expect(SeatCodexHooks.cardLine(reason).text).toBe('2 Fleet Codex hooks need approval · Approve in Detail › Runtime');
+    expect(SeatCodexHooks.cardLine(reason).text).not.toContain('⚠');
     expect(SeatCodexHooks.cardLine(reason).title).toContain('sha256:aaaaaaaa');
     expect(SeatCodexHooks.detailSummary(reason).summaryText).toContain(HASH_HELPER);
     expect(SeatCodexHooks.detailSummary(reason).summaryText).toContain(HASH_WAKE);
 
     const nonApprovable = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', 'legacy', {
         code             : SeatCodexHooks.APPROVAL_REQUIRED_CODE,
-        codexHookApproval: {canApproveInApp: false, hooks: [{slot: 'helper-guard', trustStatus: 'untrusted', enabled: false, currentHash: 'legacy-hash'}]}
+        codexHookApproval: {canApproveInApp: false, hooks: [{slot: 'helper-guard', label: 'Helper guard', trustStatus: 'untrusted', enabled: false, currentHash: 'legacy-hash'}]}
     });
     expect(SeatCodexHooks.isApprovalRefusal(nonApprovable)).toBe(true);
     expect(SeatCodexHooks.approvalsPayload(nonApprovable)).toBeNull();
+    expect(SeatCodexHooks.cardLine(nonApprovable).text).toContain('Review in Detail › Runtime');
 });
 
 test('FleetLifecycleIntentAdapter preserves codexHookApproval on Start refusal and chains approveCodexFleetHooks into startAgent', async () => {
@@ -244,7 +248,7 @@ test('FleetLifecycleIntentAdapter keeps Approve hooks & Start pending across tim
     expect(record.pendingAction).toBeNull();
 });
 
-test('AgentCard and Detail SeatRuntimeContainer render pending Fleet hooks and wire Approve hooks & Start through lifecycleIntent', async () => {
+test('AgentCard directs to Detail › Runtime without a duplicate card button, while SeatRuntimeContainer drives Approve hooks & Start', async () => {
     const controlReason = FleetLifecycleIntentAdapter.createControlReason('start', 'rejected', dualApprovalRefusal.reason, dualApprovalRefusal);
     const record        = createRecord({controlReason});
     const calls         = [];
@@ -255,29 +259,12 @@ test('AgentCard and Detail SeatRuntimeContainer render pending Fleet hooks and w
     Neo.ns('AgentOS.fleet', true).registryBridge = bridge;
 
     card = Neo.create(AgentCard, {appName, record});
-    const cardBtn = card.getReference('card-approve-codex-hooks');
-    expect(cardBtn.hidden).toBe(false);
-    expect(card.getReference('control-status').text).toContain('2 Fleet Codex hooks need approval');
+    expect(card.getReference('card-approve-codex-hooks')).toBeFalsy();
+    expect(card.getReference('control-status').text).toBe('2 Fleet Codex hooks need approval · Approve in Detail › Runtime');
+    expect(card.getReference('control-status').cls).toContain('is-codex-hook-refused');
     expect(card.getReference('control-verbs').items.map(i => i.vdom.tag)).toEqual(['button', 'button']);
 
-    const cardIntents = [];
-    card.on('lifecycleIntent', payload => cardIntents.push(payload));
-    card.controller.onApproveCodexHooks();
-    expect(cardIntents).toEqual([{
-        action   : 'approveCodexHooks',
-        agentId  : 'neo-gpt-euclid',
-        approvals: [{slot: 'helper-guard', currentHash: HASH_HELPER}, {slot: 'wake-admission', currentHash: HASH_WAKE}],
-        source   : card.id
-    }]);
-
-    // Older bridge lacking approveCodexFleetHooks hides the button gracefully while keeping honest status text.
-    Neo.ns('AgentOS.fleet', true).registryBridge = {startAgent: bridge.startAgent};
-    card.applyRecord();
-    expect(cardBtn.hidden).toBe(true);
-    expect(card.getReference('control-status').text).toContain('2 Fleet Codex hooks need approval');
-
     // Detail › Runtime renders full sha256 fingerprints and drives the end-to-end approve -> start chain.
-    Neo.ns('AgentOS.fleet', true).registryBridge = bridge;
     let request;
     const controller = {
         id              : 'codex-hooks-owner',
@@ -291,6 +278,14 @@ test('AgentCard and Detail SeatRuntimeContainer render pending Fleet hooks and w
     detail.parentId = null;
     runtime = detail.getReference('seat-runtime');
 
+    // Older bridge lacking approveCodexFleetHooks hides the Detail button while keeping honest fingerprint review copy.
+    Neo.ns('AgentOS.fleet', true).registryBridge = {startAgent: bridge.startAgent};
+    runtime.applyRecord();
+    expect(runtime.getReference('runtime-codex-hooks-summary').hidden).toBe(false);
+    expect(runtime.getReference('runtime-approve-codex-hooks').hidden).toBe(true);
+
+    Neo.ns('AgentOS.fleet', true).registryBridge = bridge;
+    runtime.applyRecord();
     expect(runtime.getReference('runtime-codex-hooks-summary').hidden).toBe(false);
     expect(runtime.getReference('runtime-codex-hooks-summary').text).toContain(HASH_HELPER);
     expect(runtime.getReference('runtime-codex-hooks-summary').text).toContain(HASH_WAKE);
