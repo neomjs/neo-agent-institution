@@ -290,7 +290,7 @@ function drillEnvelope({sessionId, offset = 0, turns, total}) {
  * @returns {Object}
  */
 function turn(id, sessionId) {
-    return {id, sessionId, timestamp: '2026-08-17T18:00:00.000Z', prompt: `Prompt ${id}`, thought: `Thought ${id}`, response: `Response ${id}`, agentIdentity: '@neo-fable-clio', amountToolCalls: 3}
+    return {id, sessionId, timestamp: '2026-08-17T18:00:00.000Z', prompt: `Prompt ${id}`, decisionContext: `Decision context ${id}`, response: `Response ${id}`, agentIdentity: '@neo-fable-clio', amountToolCalls: 3}
 }
 
 test.describe('MemoriesPane — session drill-in (open session is part of the drill snapshot key)', () => {
