@@ -77,7 +77,9 @@ import SeatDependencies  from '../../../../util/SeatDependencies.mjs';
 import SeatExitReason    from '../../../../util/SeatExitReason.mjs';
 import SessionRotation   from '../../../../util/SessionRotation.mjs';
 import SourceHealth      from '../../../../util/SourceHealth.mjs';
-import Telltale          from '../../../../util/Telltale.mjs';
+import FleetLifecycleIntentAdapter from '../../../../util/FleetLifecycleIntentAdapter.mjs';
+import SeatCodexHooks              from '../../../../util/SeatCodexHooks.mjs';
+import Telltale                    from '../../../../util/Telltale.mjs';
 
 /**
  * The word boundaries a monogram reads initials across: whitespace, hyphens, underscores, dots.
@@ -383,6 +385,16 @@ class AgentCard extends Container {
             reference: 'control-status',
             role     : 'status',
             hidden   : true
+        }, {
+            // inline one-click Codex Fleet hook approval — mounts ONLY when Start refused with
+            // FLEET_CODEX_HOOK_APPROVAL_REQUIRED and the bridge supports approveCodexFleetHooks
+            module   : Button,
+            cls      : ['fm-chip', 'fm-card-hook-approve'],
+            flex     : 'none',
+            handler  : 'onApproveCodexHooks',
+            hidden   : true,
+            reference: 'card-approve-codex-hooks',
+            text     : SeatCodexHooks.ACTION_LABEL
         }]
     }
 
@@ -931,6 +943,21 @@ class AgentCard extends Container {
             text  : statusLine.text
         });
         controlStatus.changeVdomRootKey('title', statusLine.title);
+
+        const
+            approveHooksButton = me.getReference('card-approve-codex-hooks'),
+            codexHookLine      = !pendingAction && !preparation && SeatCodexHooks.isApprovalRefusal(controlReason)
+                ? SeatCodexHooks.cardLine(controlReason)
+                : null,
+            canApproveHooks    = Boolean(
+                codexHookLine &&
+                SeatCodexHooks.approvalsPayload(controlReason) &&
+                FleetLifecycleIntentAdapter.canApproveCodexHooks()
+            );
+
+        approveHooksButton.set({disabled: disabled || Boolean(pendingAction), hidden: !canApproveHooks});
+        approveHooksButton.changeVdomRootKey('aria-label', `${SeatCodexHooks.ACTION_LABEL} for ${nameSlot.text}`);
+        approveHooksButton.changeVdomRootKey('title', codexHookLine?.title ?? null);
 
         me.update()
     }

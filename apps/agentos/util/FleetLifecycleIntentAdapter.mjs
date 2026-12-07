@@ -1,4 +1,5 @@
-import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import Base           from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import SeatCodexHooks from './SeatCodexHooks.mjs';
 
 /**
  * @summary C2 adapter for Fleet cockpit lifecycle intents: consume a per-card
@@ -17,10 +18,11 @@ import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 const DEFAULT_LIFECYCLE_TIMEOUT_MS = 30_000;
 
 const LIFECYCLE_ACTION_METHODS = Object.freeze({
-    setupNativeWake: 'startAgent',
-    restart: 'restartAgent',
-    start  : 'startAgent',
-    stop   : 'stopAgent'
+    approveCodexHooks: 'approveCodexFleetHooks',
+    setupNativeWake  : 'startAgent',
+    restart          : 'restartAgent',
+    start            : 'startAgent',
+    stop             : 'stopAgent'
 });
 
 const SECRET_PATTERNS = [
@@ -85,6 +87,7 @@ class FleetLifecycleIntentAdapter extends Base {
     static createControlReason(action, kind, reason, extras = null) {
         const
             code              = typeof extras?.code === 'string' && extras.code ? extras.code : null,
+            codexHookApproval = SeatCodexHooks.sanitizeApproval(extras?.codexHookApproval),
             rawRefusal        = extras?.credentialRefusal,
             credentialRefusal = rawRefusal && typeof rawRefusal === 'object' && !Array.isArray(rawRefusal)
                 ? {
@@ -103,6 +106,7 @@ class FleetLifecycleIntentAdapter extends Base {
             kind,
             reason: FleetLifecycleIntentAdapter.sanitizeControlReason(reason, `${action || 'lifecycle'} request ${kind}`),
             ...(code ? {code} : {}),
+            ...(codexHookApproval ? {codexHookApproval} : {}),
             ...(credentialRefusal ? {credentialRefusal} : {})
         }
     }
@@ -127,6 +131,15 @@ class FleetLifecycleIntentAdapter extends Base {
      */
     static canSkip(bridge=FleetLifecycleIntentAdapter.getFleetRegistryBridge()) {
         return typeof bridge?.skipAgentDependencies === 'function'
+    }
+
+    /**
+     * @summary Whether the bridge exposes the operator-admitted `approveCodexFleetHooks` verb alongside `startAgent`.
+     * @param {Object|null} [bridge=getFleetRegistryBridge()]
+     * @returns {Boolean}
+     */
+    static canApproveCodexHooks(bridge=FleetLifecycleIntentAdapter.getFleetRegistryBridge()) {
+        return typeof bridge?.approveCodexFleetHooks === 'function' && typeof bridge?.startAgent === 'function'
     }
 
     /**
@@ -258,6 +271,10 @@ class FleetLifecycleIntentAdapter extends Base {
             return {accepted: false, action, method, ok: false, status: 'rejected', isCurrent};
         }
 
+        if (action === 'approveCodexHooks' && record.pendingAction === 'approveCodexHooks') {
+            return {accepted: false, action, method, ok: false, status: 'rejected', isCurrent};
+        }
+
         FleetLifecycleIntentAdapter.#attempts.set(record, attempt);
 
         if (!method) {
@@ -276,7 +293,15 @@ class FleetLifecycleIntentAdapter extends Base {
             return {accepted: false, action, method, ok: false, status: 'rejected', controlReason, isCurrent}
         }
 
-        if (typeof bridge?.[method] !== 'function') {
+        if (action === 'approveCodexHooks' && (!Array.isArray(intent.approvals) || intent.approvals.length === 0)) {
+            const controlReason = FleetLifecycleIntentAdapter.createControlReason(action, 'rejected', 'No Fleet Codex hooks were selected for approval');
+
+            FleetLifecycleIntentAdapter.writeLifecycleControlState(record, {pendingAction: null, controlReason});
+
+            return {accepted: false, action, method, ok: false, status: 'rejected', controlReason, isCurrent}
+        }
+
+        if (typeof bridge?.[method] !== 'function' || (action === 'approveCodexHooks' && typeof bridge?.startAgent !== 'function')) {
             const controlReason = FleetLifecycleIntentAdapter.createControlReason(action, 'unauthorized', 'Fleet Registry bridge unavailable');
 
             if (action === 'setupNativeWake') {
@@ -330,13 +355,29 @@ class FleetLifecycleIntentAdapter extends Base {
         let answer;
 
         // Observe the operation itself: Promise.race only bounds how long the caller waits.
-        const params = action === 'setupNativeWake' ? {agentId, activateNativeWake: true, expectedStartedAt: intent.expectedStartedAt}
-            : action === 'restart' && Object.hasOwn(intent, 'expectedRuntimeGeneration')
-                ? {agentId, expectedRuntimeGeneration: intent.expectedRuntimeGeneration} : agentId;
-        const settlement = Promise.resolve().then(() => bridge[method](params)).then(
+        const execute = () => {
+            if (action === 'approveCodexHooks') {
+                return Promise.resolve().then(() => bridge.approveCodexFleetHooks({agentId, approvals: intent.approvals})).then(approval => {
+                    if (approval?.status !== 'approved') {
+                        return {
+                            status: 'rejected',
+                            reason: approval?.reason || 'Fleet Codex hook approval was refused.',
+                            ...(approval?.code ? {code: approval.code} : {})
+                        }
+                    }
+                    if (!isCurrent()) return approval;
+                    return bridge.startAgent(agentId)
+                })
+            }
+            const params = action === 'setupNativeWake' ? {agentId, activateNativeWake: true, expectedStartedAt: intent.expectedStartedAt}
+                : action === 'restart' && Object.hasOwn(intent, 'expectedRuntimeGeneration')
+                    ? {agentId, expectedRuntimeGeneration: intent.expectedRuntimeGeneration} : agentId;
+            return Promise.resolve().then(() => bridge[method](params))
+        };
+        const settlement = execute().then(
             result => answer = complete(result, result?.status === 'rejected'
-                ? FleetLifecycleIntentAdapter.createControlReason(action, 'rejected', result.reason, result) : null),
-            error => answer = complete(null, FleetLifecycleIntentAdapter.createControlReason(action, 'rejected', error?.message, error))
+                ? FleetLifecycleIntentAdapter.createControlReason(action === 'approveCodexHooks' ? 'start' : action, 'rejected', result.reason, result) : null),
+            error => answer = complete(null, FleetLifecycleIntentAdapter.createControlReason(action === 'approveCodexHooks' ? 'start' : action, 'rejected', error?.message, error))
         );
 
         try {
@@ -344,8 +385,8 @@ class FleetLifecycleIntentAdapter extends Base {
         } catch (error) {
             if (!error?.isFleetLifecycleTimeout) throw error;
 
-            // Setup may still be changing host state. Keep it busy until its actual answer arrives.
-            if (action === 'setupNativeWake' && !answer) {
+            // Setup and hook approval may still be changing host state or chaining Start. Keep busy until settled.
+            if ((action === 'setupNativeWake' || action === 'approveCodexHooks') && !answer) {
                 return {accepted: true, action, method, ok: false, status: 'timeout', settlement, isCurrent}
             }
 
