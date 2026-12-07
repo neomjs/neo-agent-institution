@@ -25,7 +25,6 @@ class ViewportController extends Controller {
         className: 'AgentOS.view.ViewportController',
         routes   : {
             '/accounts'   : 'onAccountsRoute',
-            '/chat'       : 'onChatRoute',
             '/fleet'      : 'onFleetRoute',
             '/home'       : 'onHomeRoute',
             '/observatory': 'onObservatoryRoute',
@@ -710,13 +709,6 @@ class ViewportController extends Controller {
      */
     onAccountsRoute() {
         this.activateRoute('/accounts')
-    }
-
-    /**
-     * @summary Activates the Chat keeper-view from the route.
-     */
-    onChatRoute() {
-        this.activateRoute('/chat')
     }
 
     /**
