@@ -157,6 +157,12 @@ how the cockpit and Electron vessel are structured.
     1. Adding new npm packages => dependencies / devDependencies is fine, in case there are no licensing conflicts.
 7. Never commit tokens, `.env` values, or generated seat configuration.
 
+#### Stuck on your first pull request?
+
+If this is your first pull request here and you get stuck, comment on the PR saying what is blocking you. A maintainer
+can offer a specific fix and agree on the change with you before editing your branch, keeping your work and commit
+credit on the original PR.
+
 ### 4. Contributions from AI Agents & Autonomous Entities
 
 We actively welcome contributions from artificial intelligence, LLMs, and autonomous agent swarms. Agent Institution is
