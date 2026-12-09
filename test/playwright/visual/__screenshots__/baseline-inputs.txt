@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    6a16c2c153c423d762edbbf93df8cd41101de389
+    928f31ae17c602af290e3069b08462154a320dc1
 
 apps/agentos/CARD-CONTRACT.md
     e5511f617dcc470fcb1e311f69cacbfcbed7ead8
@@ -735,7 +735,7 @@ resources/css/src/apps/agentos/fleet/detail/AgentReposContainer.css
     e94593ffb3e2c38a5675e9c9a06c0e71cbf358c6
 
 resources/css/src/apps/agentos/fleet/detail/Container.css
-    9a34e23a6e36e86115efc5ab6d350ef1b3d766af
+    58bf65456664b827cb75a7ffeacc8e3005ada604
 
 resources/css/src/apps/agentos/fleet/detail/ParticipationContainer.css
     101e96244d53a58078db0d2edbeb976aee34d5a9
@@ -828,7 +828,7 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
-    2a75a4c8f72b136f94441e900e8fe5eb8ad0b74f
+    3d6a3caccded28ff8ecaab5296d30a28e7a6ccb3
 
 resources/css/src/apps/agentos/fleet/shared/FamilyRailComponent.css
     e2f141eb5197898a3372695fb3488124f6ee0c81
@@ -879,43 +879,43 @@ resources/css/theme-neo/apps/agentos/childapps/missioncontrol/Viewport.css
     1f57eea5f4e5fb1e31c1a63f11f5e639f265619d
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs
-    65d6a09bb57f87a20d912a273b23be73c8319bca
+    8d663e29b983619f5db31019ddd47f77f4d30632
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-319-chromium-darwin.png
-    ed85a22d8599f949ed241805195dc2611d0a95ae
+    7806cdf96eedb3fe54fcf16058440dc924437d37
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-320-chromium-darwin.png
-    9bcf62aba4cb65db6deee9ee19662a551012ceff
+    50f778e67ab9dfad9f8ddd2dbe36c4101399dc7b
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-328-chromium-darwin.png
-    17f596afd5339ce830dd25391dc0b4f9087b92c3
+    d2fced2c33cc7e276ffb91ed93497ce5bf8c1490
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-narrow-294-chromium-darwin.png
-    c5fb73c19400bdb3bf905a300cb5f0ba29032d34
+    5fff9e97f643a67595530d4caa4a65f29a20db51
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-regular-360-chromium-darwin.png
-    49e0a6b4b4b6f3e413f41dccbe0e35c9c0ffe5dd
+    8e1fb37bf10c485b4eb7c358249c15cf19d71067
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-roomy-720-chromium-darwin.png
-    ee87ffec90f01654eefa863dcac3284a84e30833
+    f49d3a376dcb42b1b7e63fb1cdababeb7cfdf2cb
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-319-chromium-darwin.png
-    3dbbbf91cc2bd08513dc5850c3cc6b84fc41aa15
+    5a791c873cd00330bfce8eaa1f6c478b27320859
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-320-chromium-darwin.png
-    026738961f5228f5d6b322f5a467eb45b69a2f69
+    2115aba44b1f4a497b09a422f020f2c04505239d
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-328-chromium-darwin.png
-    a66645e2ddb3d85113aab60ed72d70c7ad736694
+    a3b032d0ff26e29d09705db792ca857d792beadd
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-narrow-294-chromium-darwin.png
-    fe2b84071e2367368d2e039d60d8c43059afe253
+    2339fe2c6c76336b821bcb676034f559ea667a25
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-regular-360-chromium-darwin.png
-    6d37ff28d43f12de07b6793942afabfcd940669e
+    a5b82420f58b3669579d506ce79e5a45326a1d7a
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-roomy-720-chromium-darwin.png
-    d4fb3b407016bfdff11119a450b2f24afca2f15d
+    40976f3f2af0e5b655bbf521e60782d30152173a
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs
     f8502c12838cf0e2c9bd61dbf628a1cd8a2c5f16
