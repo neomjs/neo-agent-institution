@@ -460,13 +460,44 @@ export function buildOrganismManifest({
         overrides['neo.mjs'] = enginePin
     }
 
+    const bridgeScript = brainPackageJson.scripts?.['ai:server-neural-link'];
+
     return {
         dependencies,
         ...(Object.keys(overrides).length > 0 && {overrides}),
+        ...(bridgeScript && {scripts: {'ai:server-neural-link': bridgeScript}}),
         name   : 'neo-harness-organism',
         private: true,
         type   : 'module',
         version: productPackageJson.version ?? '0.0.0'
+    }
+}
+
+/**
+ * @summary Verifies the staged organism manifest declares the Neural Link Bridge npm script
+ * (`ai:server-neural-link`) and that its Node entrypoint exists inside `stageDir`.
+ * `ConnectionService.getCwdFinding()` checks `<cwd>/package.json` for this script and emits
+ * `BRIDGE_CWD_MISSING_SCRIPT` when the packaged organism omits it.
+ * @param {Object} options
+ * @param {Object} options.manifest The staged organism `package.json`.
+ * @param {String} options.stageDir Absolute staged organism directory.
+ */
+export function assertBridgeScript({manifest, stageDir}) {
+    const
+        script = manifest?.scripts?.['ai:server-neural-link'],
+        match  = typeof script === 'string' && /^node\s+(\.\/[^\s]+)$/.exec(script.trim());
+
+    if (!match) {
+        throw new Error('pack: staged organism manifest must declare scripts["ai:server-neural-link"] as "node ./<entrypoint>"')
+    }
+
+    const
+        target   = path.resolve(stageDir, match[1]),
+        relative = path.relative(stageDir, target);
+
+    if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ||
+        !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        throw new Error(`pack: staged organism lacks Neural Link Bridge entrypoint referenced by scripts["ai:server-neural-link"]: ${match[1]}`)
     }
 }
 
@@ -943,6 +974,7 @@ export function stageOrganism({electronVersion, env = process.env, productRoot =
 
     // The closure is checked on the COMPLETE stage: the configs above are import targets.
     assertImportClosure({manifest, stageDir, trees});
+    assertBridgeScript({manifest, stageDir});
 
     const shimsDir = path.join(stageDir, 'shims');
 

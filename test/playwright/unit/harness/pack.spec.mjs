@@ -11,6 +11,7 @@ import {
     BRAIN_TREES,
     ENGINE_THEME_BUILD,
     TREE_EXCLUDES,
+    assertBridgeScript,
     assertImportClosure,
     assertNoInstanceOverlays,
     assertStagedRevisions,
@@ -697,13 +698,21 @@ test.describe('harness pack stage', () => {
                 writeFileSync(path.join(product, file), '', 'utf8')
             });
             specs.brain.trees.forEach(tree => mkdirSync(path.join(brain, tree), {recursive: true}));
+            mkdirSync(path.join(brain, 'ai', 'mcp', 'server', 'neural-link'), {recursive: true});
+            writeFileSync(path.join(brain, 'ai', 'mcp', 'server', 'neural-link', 'run-bridge.mjs'), 'export {};\n', 'utf8');
             writeFileSync(path.join(product, 'apps', 'agentos', 'cut.mjs'), "import Neo from 'neo.mjs/src/Neo.mjs';\nimport 'neo-agent-brain/src/fleet/contract/wire.mjs';\n", 'utf8');
             writeFileSync(path.join(product, 'package.json'), JSON.stringify({name: 'product', version: '1.0.0', dependencies: {
                 '@fortawesome/fontawesome-free': '^7.3.0',
                 'neo-agent-brain'              : 'github:neomjs/neo-agent-brain#dev',
                 'neo.mjs'                      : 'github:neomjs/neo#dev'
             }}), 'utf8');
-            writeFileSync(path.join(brain, 'package.json'), JSON.stringify({name: 'neo-agent-brain', version: '0.0.0', exports: {'./runtime-generation': './ai/runtimeGeneration.mjs'}, dependencies: {'@chroma-core/default-embed': '^0.1.0'}}), 'utf8');
+            writeFileSync(path.join(brain, 'package.json'), JSON.stringify({
+                name        : 'neo-agent-brain',
+                version     : '0.0.0',
+                exports     : {'./runtime-generation': './ai/runtimeGeneration.mjs'},
+                scripts     : {'ai:server-neural-link': 'node ./ai/mcp/server/neural-link/run-bridge.mjs'},
+                dependencies: {'@chroma-core/default-embed': '^0.1.0'}
+            }), 'utf8');
 
             return {brain, product, root}
         };
@@ -780,6 +789,9 @@ test.describe('harness pack stage', () => {
                     ? {revision: history.revision, state: 'unverified', reason: 'fetch-failed'}
                     : {revision: history.revision, state: 'verified', behindBy: arm === 'override' ? 2 : 0, override: arm === 'override'});
                 expect(JSON.parse(readFileSync(path.join(stageDir, 'organism-build-info.json'), 'utf8'))).toEqual(info);
+                expect(JSON.parse(readFileSync(path.join(stageDir, 'package.json'), 'utf8')).scripts).toEqual({
+                    'ai:server-neural-link': 'node ./ai/mcp/server/neural-link/run-bridge.mjs'
+                });
                 expect(JSON.stringify(info)).not.toContain(root)
             } finally {
                 await rm(root, {force: true, recursive: true})
@@ -1235,6 +1247,39 @@ test.describe('harness pack stage', () => {
             scanned,
             supplemental      : NO_SUPPLEMENTAL
         }).overrides).toEqual({'neo.mjs': 'github:neomjs/neo#pin'})
+    });
+
+    test('buildOrganismManifest propagates scripts["ai:server-neural-link"] and assertBridgeScript guards staged presence', async () => {
+        const
+            bridgeScript = 'node ./ai/mcp/server/neural-link/run-bridge.mjs',
+            manifest     = buildOrganismManifest({
+                brainPackageJson  : {dependencies: {}, scripts: {'ai:server-neural-link': bridgeScript, ignored: 'echo no'}},
+                productPackageJson: {dependencies: {'neo.mjs': 'github:neomjs/neo#pin'}, version: '0.1.0'},
+                scanned           : {brain: [], product: ['neo.mjs']},
+                supplemental      : NO_SUPPLEMENTAL
+            });
+
+        expect(manifest.scripts).toEqual({'ai:server-neural-link': bridgeScript});
+
+        const stageDir = await mkdtemp(path.join(tmpdir(), 'neo-pack-bridge-script-'));
+
+        try {
+            mkdirSync(path.join(stageDir, 'ai', 'mcp', 'server', 'neural-link'), {recursive: true});
+            writeFileSync(path.join(stageDir, 'ai', 'mcp', 'server', 'neural-link', 'run-bridge.mjs'), 'export {};\n', 'utf8');
+
+            expect(() => assertBridgeScript({manifest, stageDir})).not.toThrow();
+            expect(() => assertBridgeScript({manifest: {scripts: {}}, stageDir})).toThrow(/ai:server-neural-link/);
+            expect(() => assertBridgeScript({
+                manifest: {scripts: {'ai:server-neural-link': 'node ./../escape.mjs'}},
+                stageDir
+            })).toThrow(/lacks Neural Link Bridge entrypoint/);
+            expect(() => assertBridgeScript({
+                manifest: {scripts: {'ai:server-neural-link': 'node ./ai/mcp/server/neural-link/missing.mjs'}},
+                stageDir
+            })).toThrow(/lacks Neural Link Bridge entrypoint/)
+        } finally {
+            await rm(stageDir, {recursive: true, force: true})
+        }
     });
 
     test('describeOwners ships role, name, version, pin and revision — no build-host coordinate survives in the staged metadata', () => {
