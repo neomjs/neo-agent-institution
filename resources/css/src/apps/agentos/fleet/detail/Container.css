@@ -60,6 +60,10 @@
 
     .fm-detail-name-row {
         gap: 7px;
+
+        .fm-state-dot {
+            margin-inline-start: 3px; /* keep the halo clear of .fm-detail-identity's inline-start clip */
+        }
     }
 
     /* the social name — the primary, largest identity surface (display state over the durable id) */
@@ -86,13 +90,13 @@
     .fm-detail-id {
         font        : var(--fm-text-micro);
         color       : var(--fm-ink-dim);
-        padding-left: 15px;
+        padding-left: 18px;
     }
 
     /* the Seat row: the harness family in words and, for a Claude Desktop seat, its first-launch
        step, on the same text column as the name and the handle */
     .fm-detail-seat {
-        padding-left: 15px;
+        padding-left: 18px;
         margin-top  : 4px;
         gap         : 2px;
     }

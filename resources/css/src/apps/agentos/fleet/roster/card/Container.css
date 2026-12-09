@@ -195,6 +195,10 @@
     overflow-y: clip;
 }
 
+.fm-agent-card .fm-card-state-line .fm-state-dot {
+    margin-inline-start: 3px; /* keep the 3px halo clear of .fm-card-identity's inline-start clip */
+}
+
 .fm-agent-card {
     /* the visible State line (WCAG 1.4.1). --fm-ink-dim, NEVER a --fm-state-* hue (dot-tuned to the
        3:1 non-text floor). Severity adds WEIGHT + full ink via fm-state-hot — never a hue on the

@@ -854,4 +854,114 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
             }
         }
     });
+
+    test('the state-dot halo has inline-start clearance without changing row fit; Agent Detail is checked', async ({page}) => {
+        await page.setViewportSize({width: 900, height: 1000});
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+
+        await landFleetRoster(page, [{
+            agentId : 'halo-witness', githubUsername: '@halo-witness', displayName: 'Grace', engineTag: 'fable-5',
+            family  : 'claude', harnessType: 'claude-desktop', state: 'ok', laneLine: 'checking a complete status halo', openLaneCount: 1,
+            avatarUrl: avatar('#c0873a'),
+            sources : {roster: roster('wired', 'observed'), repoStatus: repo('not-wired'), runtime: runtime('wired', 'observed')}
+        }]);
+
+        const card = page.locator('.fm-agent-card').filter({hasText: 'Grace'});
+        await expect(card).toBeVisible();
+        await expect(card.locator('.fm-card-name')).toHaveText('Grace');
+        await page.evaluate(() => document.fonts.ready);
+
+        await page.evaluate(() => {
+            const list = document.querySelector('.fm-fleet-cards');
+            list.style.width = list.style.minWidth = list.style.maxWidth = '348px';
+            list.style.height    = '600px';
+            list.style.maxHeight = 'none'
+        });
+        await expect.poll(async () => page.evaluate(() => Math.round(document.querySelector('.fm-agent-card').getBoundingClientRect().width))).toBe(328);
+
+        const rosterMeasure = await page.evaluate(() => {
+            const root     = document.querySelector('.fm-agent-card'),
+                  q        = sel => root.querySelector(sel),
+                  rect     = el => el.getBoundingClientRect(),
+                  identity = rect(q('.fm-card-identity')),
+                  dot      = rect(q('.fm-card-state-line .fm-state-dot')),
+                  name     = rect(q('.fm-card-name')),
+                  avatar   = rect(q('.fm-card-avatar')),
+                  lineEl   = q('.fm-card-state-line'),
+                  line     = rect(lineEl),
+                  lineCss  = getComputedStyle(lineEl),
+                  dotCss   = getComputedStyle(q('.fm-card-state-line .fm-state-dot'));
+
+            return {
+                avatarGap        : dot.left - avatar.right - 3,
+                haloInside       : {
+                    bottom: identity.bottom - (dot.bottom + 3),
+                    left  : dot.left - 3 - identity.left,
+                    right : identity.right - (dot.right + 3),
+                    top   : dot.top - 3 - identity.top
+                },
+                lineHeight       : line.height,
+                lineMinWidth     : lineCss.minWidth,
+                lineOverflowX    : lineCss.overflowX,
+                lineOverflowY    : lineCss.overflowY,
+                marginInlineStart: dotCss.marginInlineStart,
+                nameAlignment    : dot.left - 3 - name.left,
+                dotHeight        : dot.height,
+                dotWidth         : dot.width
+            }
+        });
+
+        expect(rosterMeasure.dotWidth).toBe(8);
+        expect(rosterMeasure.dotHeight).toBe(8);
+        expect(rosterMeasure.marginInlineStart).toBe('3px');
+        expect(rosterMeasure.nameAlignment).toBeCloseTo(0, 1);
+        expect(rosterMeasure.avatarGap).toBeCloseTo(10, 1);
+        expect(rosterMeasure.haloInside.left).toBeGreaterThanOrEqual(-0.5);
+        expect(rosterMeasure.haloInside.right).toBeGreaterThanOrEqual(-0.5);
+        expect(rosterMeasure.haloInside.top).toBeGreaterThanOrEqual(-0.5);
+        expect(rosterMeasure.haloInside.bottom).toBeGreaterThanOrEqual(-0.5);
+        expect(rosterMeasure.lineHeight).toBe(16);
+        expect(rosterMeasure.lineMinWidth).toBe('0px');
+        expect(rosterMeasure.lineOverflowX).toBe('visible');
+        expect(rosterMeasure.lineOverflowY).toBe('clip');
+
+        await card.locator('.fm-card-head').click();
+        const detailHeader = page.locator('.fm-detail-header');
+        await expect(detailHeader).toBeVisible();
+
+        const detail = await page.evaluate(() => {
+            const root     = document.querySelector('.fm-agent-detail'),
+                  q        = sel => root.querySelector(sel),
+                  rect     = el => el?.getBoundingClientRect(),
+                  identity = rect(q('.fm-detail-identity')),
+                  dot      = rect(q('.fm-detail-name-row .fm-state-dot')),
+                  name     = rect(q('.fm-detail-name')),
+                  id       = q('.fm-detail-id'),
+                  seat     = q('.fm-detail-seat'),
+                  dotCss   = getComputedStyle(q('.fm-detail-name-row .fm-state-dot'));
+
+            return {
+                haloInside: {
+                    bottom: identity.bottom - (dot.bottom + 3),
+                    left  : dot.left - 3 - identity.left,
+                    right : identity.right - (dot.right + 3),
+                    top   : dot.top - 3 - identity.top
+                },
+                idPaddingLeft    : parseFloat(getComputedStyle(id).paddingLeft),
+                idTarget         : name.left - id.getBoundingClientRect().left,
+                marginInlineStart: dotCss.marginInlineStart,
+                seatPaddingLeft  : seat && !seat.hidden ? parseFloat(getComputedStyle(seat).paddingLeft) : null,
+                seatTarget       : seat && !seat.hidden ? name.left - seat.getBoundingClientRect().left : null
+            }
+        });
+
+        expect(detail.marginInlineStart).toBe('3px');
+        expect(detail.haloInside.left).toBeGreaterThanOrEqual(-0.5);
+        expect(detail.haloInside.right).toBeGreaterThanOrEqual(-0.5);
+        expect(detail.haloInside.top).toBeGreaterThanOrEqual(-0.5);
+        expect(detail.haloInside.bottom).toBeGreaterThanOrEqual(-0.5);
+        expect(detail.idPaddingLeft).toBeCloseTo(detail.idTarget, 1);
+        detail.seatPaddingLeft !== null && expect(detail.seatPaddingLeft).toBeCloseTo(detail.seatTarget, 1)
+    });
 });
