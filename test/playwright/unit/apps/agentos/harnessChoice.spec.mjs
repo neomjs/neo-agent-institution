@@ -24,7 +24,7 @@ test.describe('AgentOS.util.HarnessChoice — a product first, then App or Comma
         expect(runsAs).toEqual({
             codex       : ['Command line:codex', 'App:codex-desktop'],
             claude      : ['Command line:claude-code', 'App:claude-desktop'],
-            opencode    : [],
+            opencode    : ['Command line:opencode', 'App:opencode-desktop'],
             'kimi-code' : [],
             antigravity : [],
             'native-neo': []
@@ -35,6 +35,7 @@ test.describe('AgentOS.util.HarnessChoice — a product first, then App or Comma
     test('a product pick keeps the run mode where the product has it, and an unknown product stores nothing', () => {
         expect(HarnessChoice.typeFor('codex', 'app')).toBe('codex-desktop');
         expect(HarnessChoice.typeFor('claude', 'cli')).toBe('claude-code');
+        expect(HarnessChoice.typeFor('opencode', 'app')).toBe('opencode-desktop');
         // a single-type product ignores the mode it does not have
         expect(HarnessChoice.typeFor('kimi-code', 'app')).toBe('kimi-code');
         expect(HarnessChoice.typeFor('codex')).toBe('codex');
@@ -47,6 +48,7 @@ test.describe('AgentOS.util.HarnessChoice — a product first, then App or Comma
         expect(HarnessChoice.choiceOf('unknown')).toBeNull();
 
         expect(HarnessChoice.describe('claude-desktop')).toBe('Claude · App');
+        expect(HarnessChoice.describe('opencode-desktop')).toBe('OpenCode · App');
         expect(HarnessChoice.describe('codex')).toBe('Codex · Command line');
         expect(HarnessChoice.describe('kimi-code')).toBe('Kimi Code');
         expect(HarnessChoice.describe('unknown')).toBeNull()
