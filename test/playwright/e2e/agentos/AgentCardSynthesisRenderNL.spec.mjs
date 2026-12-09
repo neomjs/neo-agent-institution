@@ -948,11 +948,11 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
                     right : identity.right - (dot.right + 3),
                     top   : dot.top - 3 - identity.top
                 },
-                idPaddingLeft    : parseFloat(getComputedStyle(id).paddingLeft),
-                idTarget         : name.left - id.getBoundingClientRect().left,
-                marginInlineStart: dotCss.marginInlineStart,
-                seatPaddingLeft  : seat && !seat.hidden ? parseFloat(getComputedStyle(seat).paddingLeft) : null,
-                seatTarget       : seat && !seat.hidden ? name.left - seat.getBoundingClientRect().left : null
+                idPaddingInlineStart  : parseFloat(getComputedStyle(id).paddingInlineStart),
+                idTarget              : name.left - id.getBoundingClientRect().left,
+                marginInlineStart     : dotCss.marginInlineStart,
+                seatPaddingInlineStart: seat && !seat.hidden ? parseFloat(getComputedStyle(seat).paddingInlineStart) : null,
+                seatTarget            : seat && !seat.hidden ? name.left - seat.getBoundingClientRect().left : null
             }
         });
 
@@ -961,7 +961,9 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         expect(detail.haloInside.right).toBeGreaterThanOrEqual(-0.5);
         expect(detail.haloInside.top).toBeGreaterThanOrEqual(-0.5);
         expect(detail.haloInside.bottom).toBeGreaterThanOrEqual(-0.5);
-        expect(detail.idPaddingLeft).toBeCloseTo(detail.idTarget, 1);
-        detail.seatPaddingLeft !== null && expect(detail.seatPaddingLeft).toBeCloseTo(detail.seatTarget, 1)
+        expect(detail.idPaddingInlineStart).toBeCloseTo(detail.idTarget, 1);
+        expect(detail.seatPaddingInlineStart).not.toBeNull();
+        expect(detail.seatTarget).not.toBeNull();
+        expect(detail.seatPaddingInlineStart).toBeCloseTo(detail.seatTarget, 1)
     });
 });

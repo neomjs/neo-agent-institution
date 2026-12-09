@@ -86,19 +86,19 @@
     /* the durable anchor — always shown, smallest + faintest: the name is display state OVER it.
        Aligned with the NAME's text edge, not the row edge (operator call, 2026-08-30): the handle
        is the durable form of the same identity, so name + handle read as ONE text column; the
-       state dot is a marker ON the name, never a column anchor. Indent = dot 8px + row gap 7px. */
+       state dot is a marker ON the name, never a column anchor. Indent = halo inset 3px + dot 8px + row gap 7px. */
     .fm-detail-id {
-        font        : var(--fm-text-micro);
-        color       : var(--fm-ink-dim);
-        padding-left: 18px;
+        font                : var(--fm-text-micro);
+        color               : var(--fm-ink-dim);
+        padding-inline-start: 18px;
     }
 
     /* the Seat row: the harness family in words and, for a Claude Desktop seat, its first-launch
        step, on the same text column as the name and the handle */
     .fm-detail-seat {
-        padding-left: 18px;
-        margin-top  : 4px;
-        gap         : 2px;
+        padding-inline-start: 18px;
+        margin-top          : 4px;
+        gap                 : 2px;
     }
 
     .fm-detail-seat-family {
