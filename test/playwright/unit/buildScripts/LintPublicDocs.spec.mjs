@@ -13,7 +13,8 @@ function createFixture({
     guideBody          = '# Cockpit Tour\n\nSee [Introduction](./Introduction.md) and `apps/agentos/view/home/MainContainer.mjs` by `@neo-opus-grace`.\n',
     extraTreeLeaf      = false,
     extraManifestEntry = false,
-    includeAdrInTree   = false,
+    manifestAdrId      = null,
+    adrBody            = '# ADR\n',
     mountIdOverride    = null,
     routeOverride      = null
 } = {}) {
@@ -46,11 +47,12 @@ function createFixture({
         entries.push({file: 'learn/Unlisted.md', route: '/learn/institution/Unlisted'})
     }
 
-    if (includeAdrInTree) {
-        treeData.push({name: 'ADR 0020', parentId: null, id: 'agentos/decisions/0020-agent-harness-concept'});
+    if (manifestAdrId) {
+        fs.writeFileSync(path.join(root, `learn/${manifestAdrId}.md`), adrBody);
+        treeData.push({name: 'ADR', parentId: null, id: manifestAdrId});
         entries.push({
-            file : 'learn/agentos/decisions/0020-agent-harness-concept.md',
-            route: '/learn/institution/agentos/decisions/0020-agent-harness-concept'
+            file : `learn/${manifestAdrId}.md`,
+            route: `/learn/institution/${manifestAdrId}`
         })
     }
 
@@ -67,10 +69,10 @@ function createFixture({
 }
 
 test.describe('buildScripts/lintPublicDocs', () => {
-    test('the live neomjs/neo-agent-institution manifest admits all 7 product guides at /learn/institution/* and excludes the 5 ADRs', () => {
+    test('the live Institution manifest admits seven guides and the five selected ADRs', () => {
         const result = lintPublicDocs();
 
-        expect(result.entryCount).toBe(7);
+        expect(result.entryCount).toBe(12);
         expect(result.routes).toEqual([
             '/learn/institution/README',
             '/learn/institution/Introduction',
@@ -78,9 +80,13 @@ test.describe('buildScripts/lintPublicDocs', () => {
             '/learn/institution/CockpitStateCensus',
             '/learn/institution/CockpitStateWalkthrough',
             '/learn/institution/RunningTheInstitution',
-            '/learn/institution/TheNativeVessel'
-        ]);
-        expect(result.routes.some(route => route.includes('decisions'))).toBe(false)
+            '/learn/institution/TheNativeVessel',
+            '/learn/institution/agentos/decisions/0020-agent-harness-concept',
+            '/learn/institution/agentos/decisions/0032-institution-cockpit-render-model',
+            '/learn/institution/agentos/decisions/0034-electron-shell-architecture',
+            '/learn/institution/agentos/decisions/0037-fleet-manager-outward-door-topology',
+            '/learn/institution/agentos/decisions/0038-fm-client-topology'
+        ])
     });
 
     test('passes clean prose containing repo-relative view/home/* paths, /Users/<you>/ placeholders, and public @neo-* handles', () => {
@@ -134,11 +140,24 @@ test.describe('buildScripts/lintPublicDocs', () => {
             }
         }
 
-        const adrRoot = createFixture({includeAdrInTree: true});
+        const adrRoot = createFixture({manifestAdrId: 'agentos/decisions/9999-unlisted'});
         try {
-            expect(() => lintPublicDocs({root: adrRoot})).toThrow(/excluded internal record/)
+            expect(() => lintPublicDocs({root: adrRoot})).toThrow(/excluded internal record "learn\/agentos\/decisions\/9999-unlisted\.md"/)
         } finally {
             fs.rmSync(adrRoot, {recursive: true, force: true})
+        }
+    });
+
+    test('checks the contents of an admitted ADR', () => {
+        const root = createFixture({
+            manifestAdrId: 'agentos/decisions/0020-agent-harness-concept',
+            adrBody      : '# ADR 0020\n\nRead `/Users/alice/private/notes.md`.\n'
+        });
+
+        try {
+            expect(() => lintPublicDocs({root})).toThrow(/forbidden host filesystem path "\/Users\/alice\//)
+        } finally {
+            fs.rmSync(root, {recursive: true, force: true})
         }
     });
 

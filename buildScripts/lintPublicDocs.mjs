@@ -5,15 +5,15 @@ import {fileURLToPath} from 'node:url';
 
 /**
  * @module buildScripts.lintPublicDocs
- * @summary Validates `docs/public-manifest.json` against `learn/tree.json`, excludes ADR/operational directories,
- * and enforces public-publish hygiene across every manifest-admitted Markdown guide.
+ * @summary Validates `docs/public-manifest.json` against `learn/tree.json` and enforces publication scope and
+ * content hygiene across every manifest-admitted Markdown document.
  *
  * Default-deny spoke federation requires two guarantees:
  * 1. **Structural parity:** Every `learn/tree.json` leaf is explicitly listed in `docs/public-manifest.json` under the
  *    canonical `/learn/<treeMount.id>/<id>` route derived from `treeMount.id`, and every manifest entry resolves to a
- *    real tracked `.md` file inside `learn/` with zero ADR/measurement/incident leakage, path traversal, or duplicate
- *    routes.
- * 2. **Content hygiene:** Admitted product guides contain zero real host filesystem paths (`/Users/<name>/`,
+ *    real tracked `.md` file inside `learn/` with a normalized path and a unique route. An exact-path allowlist
+ *    limits ADR publication, and the measurements and incidents directories are excluded.
+ * 2. **Content hygiene:** Admitted documents contain zero real host filesystem paths (`/Users/<name>/`,
  *    `/home/<name>/`, `C:\Users\<name>\`, or `file://` URLs targeting them), zero private-repository identifiers
  *    (`neomjs/business`, `neomjs/neo-stage`, `neomjs/neo-pro`), and zero broken or unpublished relative Markdown links
  *    outside fenced and inline code, while permitting public `@neo-*` maintainer handles used in illustrative examples.
@@ -25,6 +25,13 @@ const
     EXPECTED_SCHEMA  = 'public-manifest.v1',
     EXPECTED_SPOKE   = 'neomjs/neo-agent-institution',
     EXCLUDED_SUBDIRS = ['learn/agentos/decisions/', 'learn/agentos/measurements/', 'learn/agentos/incidents/'],
+    PUBLIC_ADR_FILES = new Set([
+        'learn/agentos/decisions/0020-agent-harness-concept.md',
+        'learn/agentos/decisions/0032-institution-cockpit-render-model.md',
+        'learn/agentos/decisions/0034-electron-shell-architecture.md',
+        'learn/agentos/decisions/0037-fleet-manager-outward-door-topology.md',
+        'learn/agentos/decisions/0038-fm-client-topology.md'
+    ]),
     UNIX_HOST_PATH_RE = /(?:^|[\s`'"(=:]|file:\/\/)(\/(?:Users|home)\/(?![<{]|(?:you|user|username)(?:\/|\b))[A-Za-z0-9._-]+\/[^\s`'")>\]]*)/gm,
     WIN_HOST_PATH_RE  = /(?:^|[\s`'"(=:]|file:\/\/\/?)([A-Za-z]:[\\/]Users[\\/](?![<{]|(?:you|user|username)(?:[\\/]|\b))[A-Za-z0-9._-]+[\\/][^\s`'")>\]]*)/gm,
     PRIVATE_REPO_RE   = /\bneomjs\/(?:business|neo-stage|neo-pro)\b/gi,
@@ -192,7 +199,7 @@ export function lintPublicDocs({
             continue
         }
 
-        if (EXCLUDED_SUBDIRS.some(prefix => entry.file.startsWith(prefix))) {
+        if (!PUBLIC_ADR_FILES.has(entry.file) && EXCLUDED_SUBDIRS.some(prefix => entry.file.startsWith(prefix))) {
             errors.push(`${label}: excluded internal record "${entry.file}" cannot be published`)
         }
 
