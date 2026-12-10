@@ -6,6 +6,12 @@
     {"name": "The state census", "parentId": null, "id": "CockpitStateCensus"},
     {"name": "The state walkthrough", "parentId": null, "id": "CockpitStateWalkthrough"},
     {"name": "Run the Institution", "parentId": null, "id": "RunningTheInstitution"},
-    {"name": "The native vessel", "parentId": null, "id": "TheNativeVessel"}
+    {"name": "The native vessel", "parentId": null, "id": "TheNativeVessel"},
+    {"name": "Architecture Decisions", "parentId": null, "id": "agentos/decisions", "isLeaf": false},
+    {"name": "0020 The Agent Harness", "parentId": "agentos/decisions", "id": "agentos/decisions/0020-agent-harness-concept"},
+    {"name": "0032 Institution-Cockpit Render-Model", "parentId": "agentos/decisions", "id": "agentos/decisions/0032-institution-cockpit-render-model"},
+    {"name": "0034 Electron Shell Architecture", "parentId": "agentos/decisions", "id": "agentos/decisions/0034-electron-shell-architecture"},
+    {"name": "0037 Fleet Manager Outward-Door Topology", "parentId": "agentos/decisions", "id": "agentos/decisions/0037-fleet-manager-outward-door-topology"},
+    {"name": "0038 Fleet Manager Client Topology", "parentId": "agentos/decisions", "id": "agentos/decisions/0038-fm-client-topology"}
   ]
 }

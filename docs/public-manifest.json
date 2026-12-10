@@ -14,6 +14,11 @@
         {"file": "learn/CockpitStateCensus.md",      "route": "/learn/institution/CockpitStateCensus"},
         {"file": "learn/CockpitStateWalkthrough.md", "route": "/learn/institution/CockpitStateWalkthrough"},
         {"file": "learn/RunningTheInstitution.md",   "route": "/learn/institution/RunningTheInstitution"},
-        {"file": "learn/TheNativeVessel.md",         "route": "/learn/institution/TheNativeVessel"}
+        {"file": "learn/TheNativeVessel.md",         "route": "/learn/institution/TheNativeVessel"},
+        {"file": "learn/agentos/decisions/0020-agent-harness-concept.md", "route": "/learn/institution/agentos/decisions/0020-agent-harness-concept"},
+        {"file": "learn/agentos/decisions/0032-institution-cockpit-render-model.md", "route": "/learn/institution/agentos/decisions/0032-institution-cockpit-render-model"},
+        {"file": "learn/agentos/decisions/0034-electron-shell-architecture.md", "route": "/learn/institution/agentos/decisions/0034-electron-shell-architecture"},
+        {"file": "learn/agentos/decisions/0037-fleet-manager-outward-door-topology.md", "route": "/learn/institution/agentos/decisions/0037-fleet-manager-outward-door-topology"},
+        {"file": "learn/agentos/decisions/0038-fm-client-topology.md", "route": "/learn/institution/agentos/decisions/0038-fm-client-topology"}
     ]
 }
