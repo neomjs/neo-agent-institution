@@ -118,7 +118,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the dock declaration low
 
     test('a declared rail pane is parked across a perspective switch and returns as the SAME instance — never re-created', async () => {
         const reveal = async () => {
-            cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'detail', autoHidden: false}).document);
+            cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'detail', autoHidden: false}).document});
             await cockpit.refreshPromise
         };
 
@@ -251,7 +251,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
 
         const provider = cockpit.getStateProvider();
 
-        cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'resizeSplit', splitNodeId: 'primary-split', sizes: [0.2, 0.8]}).document);
+        cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'resizeSplit', splitNodeId: 'primary-split', sizes: [0.2, 0.8]}).document});
         await cockpit.refreshPromise;
 
         expect(cockpit.dockModel.nodes['primary-split'].sizes).toEqual([0.2, 0.8]);
@@ -352,7 +352,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
         // the inspector has no close action: a stored layout that no longer carries it is the absent case
         const closed = CockpitPerspectives.retireUndeclaredItems(cockpit.dockModel, Object.keys(cockpit.panes).filter(itemId => itemId !== 'detail'));
         expect(closed.items.detail).toBeUndefined();
-        await cockpit.onDockZoneDocumentChange(closed);
+        await cockpit.onDockZoneDocumentChange({document: closed});
         await cockpit.refreshPromise;
         expect(oldPane.isDestroyed).toBe(true);
         expect(cockpit.getAgentDetailPane()).toBeNull();
@@ -377,7 +377,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
             setHidden  = async autoHidden => {
                 const result = cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'wakeRoutes', autoHidden});
                 expect(result.errors).toEqual([]);
-                await cockpit.onDockZoneDocumentChange(result.document);
+                await cockpit.onDockZoneDocumentChange({document: result.document});
                 await cockpit.refreshPromise
             };
         let answer = snapshot(1);
@@ -419,7 +419,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
             setHidden  = async autoHidden => {
                 const result = cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'wakeRoutes', autoHidden});
                 expect(result.errors).toEqual([]);
-                await cockpit.onDockZoneDocumentChange(result.document);
+                await cockpit.onDockZoneDocumentChange({document: result.document});
                 await cockpit.refreshPromise
             };
         let answer = snapshot(1);
@@ -451,7 +451,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
 
         expect(cockpit.getReference('viewer-wake-telltale')).toBeNull();
         expect(result.errors).toEqual([]);
-        await cockpit.onDockZoneDocumentChange(result.document);
+        await cockpit.onDockZoneDocumentChange({document: result.document});
         await cockpit.refreshPromise;
         await expect.poll(() => cockpit.getWakeRoutesPane()).toBeTruthy();
 
@@ -599,7 +599,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
                 {agentId: 'vega', displayName: 'Vega', githubUsername: 'neo-opus-vega'}
             ]
         });
-        cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'setItemPinned', itemId: 'detail', pinned: true}).document);
+        cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'setItemPinned', itemId: 'detail', pinned: true}).document});
         await cockpit.refreshPromise;
         expect(cockpit.dockModel.items.detail).toMatchObject({autoHidden: false, pinned: true});
 
@@ -631,8 +631,8 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
         // 7. unpin, the engine's collapse-to-rail pair, returns detail to the rail
         expect(detailReveal(cockpit), 'a pinned column is on no rail').toBeNull();
 
-        await cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'setItemPinned', itemId: 'detail', pinned: false}).document);
-        await cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'detail', autoHidden: true}).document);
+        await cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'setItemPinned', itemId: 'detail', pinned: false}).document});
+        await cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'detail', autoHidden: true}).document});
         expect(cockpit.dockModel.items.detail.autoHidden).toBe(true);
         expect(cockpit.dockModel.items.detail.pinned).toBeFalsy();
         expect(detailReveal(cockpit)).toEqual(IDLE)
@@ -749,7 +749,7 @@ test.describe('AgentOS.view.fleet.cockpit.Container — the duties are declared 
         expect(cockpit.dockModel.items.detail.autoHidden).toBe(true);
 
         // pinned detail: kept across declared perspective restore, reset, captured perspective restore, and reload
-        cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'setItemPinned', itemId: 'detail', pinned: true}).document);
+        cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'setItemPinned', itemId: 'detail', pinned: true}).document});
         await cockpit.refreshPromise;
         expect(cockpit.dockModel.items.detail).toMatchObject({autoHidden: false, pinned: true});
 

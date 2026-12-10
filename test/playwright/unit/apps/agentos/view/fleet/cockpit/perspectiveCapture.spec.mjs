@@ -95,7 +95,7 @@ test.describe('FleetCockpit — the perspectives drawer\'s verbs through the rea
         const home = WorkspaceDocument.findContainingTabsId(cockpit.dockModel, 'detail');
 
         // the engine's own detach: its wrapper records the home with the tear-out owner
-        cockpit.onDockZoneDocumentChange(cockpit.applyTearOutOperation({operation: 'detachItem', itemId: 'detail'}).document);
+        cockpit.onDockZoneDocumentChange({document: cockpit.applyTearOutOperation({operation: 'detachItem', itemId: 'detail'}).document});
 
         expect(home, 'the inspector has a home to return to').toBeTruthy();
         expect(WorkspaceDocument.findContainingTabsId(cockpit.dockModel, 'detail'), 'the live document places it nowhere').toBeNull();
@@ -124,7 +124,7 @@ test.describe('FleetCockpit — the perspectives drawer\'s verbs through the rea
         // imported artifact's)
         expect(cockpit.getController().onPerspectiveRequest({action: 'capture', name: 'Triage'}).saved).toBe(true);
 
-        cockpit.onDockZoneDocumentChange(cockpit.applyDockZoneOperation({operation: 'resizeSplit', splitNodeId: 'primary-split', sizes: [0.2, 0.8]}).document);
+        cockpit.onDockZoneDocumentChange({document: cockpit.applyDockZoneOperation({operation: 'resizeSplit', splitNodeId: 'primary-split', sizes: [0.2, 0.8]}).document});
 
         const again = cockpit.getController().onPerspectiveRequest({action: 'capture', name: 'Triage'});
 
