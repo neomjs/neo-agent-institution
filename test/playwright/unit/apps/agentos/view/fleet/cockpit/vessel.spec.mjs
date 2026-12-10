@@ -172,7 +172,7 @@ test.describe.serial('AgentOS.view.fleet.cockpit.VesselContainer — the vessel 
     const revealDetail = async () => {
         const reveal = cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'detail', autoHidden: false});
 
-        cockpit.onDockZoneDocumentChange(reveal.document);
+        cockpit.onDockZoneDocumentChange({document: reveal.document});
         await cockpit.refreshPromise
     };
 
@@ -755,7 +755,7 @@ test.describe.serial('AgentOS.view.fleet.cockpit.VesselContainer — the vessel 
 
             const detached = cockpit.applyDockZoneOperation({operation: 'detachItem', itemId: 'detail'});
             expect(detached.errors).toEqual([]);
-            await cockpit.onDockZoneDocumentChange(detached.document, {operation: 'detachItem', itemId: 'detail'}, cockpit);
+            await cockpit.onDockZoneDocumentChange({descriptor: {operation: 'detachItem', itemId: 'detail'}, document: detached.document, source: cockpit});
             await cockpit.refreshPromise;
             expect(WorkspaceDocument.findContainingTabsId(cockpit.dockModel, 'detail')).toBeNull();
             const targetTabsId = Object.keys(cockpit.dockModel.nodes).find(id => cockpit.dockModel.nodes[id].type === 'tabs');
@@ -875,7 +875,7 @@ test.describe.serial('AgentOS.view.fleet.cockpit.VesselContainer — the vessel 
         try {
             await localCockpit.refreshPromise;
             const reveal = localCockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'detail', autoHidden: false});
-            localCockpit.onDockZoneDocumentChange(reveal.document);
+            localCockpit.onDockZoneDocumentChange({document: reveal.document});
             await localCockpit.refreshPromise;
 
             const detail = localCockpit.getReference('agent-detail'),

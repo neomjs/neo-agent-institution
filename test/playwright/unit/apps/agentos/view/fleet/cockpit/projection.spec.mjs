@@ -248,7 +248,7 @@ test.describe('Fleet cockpit — dock projection wiring (the resize commit loop)
                   operation: 'resizeSplit', splitNodeId: 'primary-split', sizes: [0.3, 0.7]
               }).document;
 
-        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, next);
+        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, {document: next});
 
         // the document is the SSOT immediately (a follow-up reducer call must see it)...
         expect(host.dockModel).toBe(next);
@@ -264,7 +264,7 @@ test.describe('Fleet cockpit — dock projection wiring (the resize commit loop)
 
         const host = makeHost({refreshDockWorkspace() { refreshed++ }});
 
-        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, shippedDockDocument());
+        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, {document: shippedDockDocument()});
         host.isDestroyed = true;
 
         await host.refreshPromise;
@@ -288,8 +288,8 @@ test.describe('Fleet cockpit — dock projection wiring (the resize commit loop)
                 }
             });
 
-        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, first);
-        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, second);
+        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, {document: first});
+        FleetCockpit.prototype.onDockZoneDocumentChange.call(host, {document: second});
 
         await new Promise(resolve => setTimeout(resolve, 5));
         expect(starts).toEqual([first]);

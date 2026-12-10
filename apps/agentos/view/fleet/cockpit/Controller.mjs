@@ -275,7 +275,7 @@ class Controller extends FleetBatchController {
         if (cockpit.dockModel?.items?.defineAgent?.autoHidden) {
             const result = cockpit.applyDockZoneOperation({operation: 'setItemAutoHidden', itemId: 'defineAgent', autoHidden: false});
 
-            result && !result.errors?.length && cockpit.onDockZoneDocumentChange(result.document)
+            result && !result.errors?.length && cockpit.onDockZoneDocumentChange({document: result.document})
         }
     }
 

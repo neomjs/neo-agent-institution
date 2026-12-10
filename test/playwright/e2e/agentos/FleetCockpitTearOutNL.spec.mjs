@@ -96,7 +96,7 @@ test.describe('AgentOS Fleet cockpit — gesture tear-out vessel-death return (N
             expect(pinResult?.errors ?? [], `the '${itemId}' un-rail reduction carries no errors`).toEqual([]);
             expect(pinResult?.document, 'the reducer produced a document to commit').toBeTruthy();
 
-            await app.callMethod(cockpitId, 'onDockZoneDocumentChange', [pinResult.document])
+            await app.callMethod(cockpitId, 'onDockZoneDocumentChange', [{document: pinResult.document}])
         }
 
         const readDoc = async () => {
