@@ -67,6 +67,8 @@
        both edges — wrapping engages only when space runs out, so the wide single-line form is
        untouched. */
     .fm-fleet-controls {
+        --neo-button-margin: 0;
+
         flex-wrap: wrap;
         gap      : var(--fm-space-1);
 
@@ -122,10 +124,11 @@
             }
 
             /* The AgentCard owns every visible pixel. `:focus-visible` keeps the strong outline
-               keyboard-only; a pointer click must not stack it onto the quieter selected halo. */
+               keyboard-only; a pointer click must not stack it onto the quieter selected halo.
+               Inset (`-2px`) keeps the 2px ring unclipped inside `overflow-y: auto` at `outerMargin: 0`. */
             &:focus-visible > .fm-agent-card {
                 outline       : 2px solid var(--fm-signal);
-                outline-offset: 1px;
+                outline-offset: -2px;
             }
 
             /* Persistent selection is a calm context state, not focus or urgency: tint the card

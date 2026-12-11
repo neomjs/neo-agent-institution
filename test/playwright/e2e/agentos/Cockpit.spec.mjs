@@ -1,4 +1,5 @@
-import {expect, landFleetSample, test} from '../../fixtures.mjs';
+import {expect, landFleetOpenWork, landFleetRoster, landFleetSample, test} from '../../fixtures.mjs';
+import {sampleOpenWork, sampleRoster}                                      from '../../fixture/fleetSample.mjs';
 
 /**
  * @summary Verifies the AgentOS harness shell boots to the left-rail keeper-view nav with the Fleet
@@ -86,5 +87,171 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
             await expect.poll(() => gap('.agent-nightshift-button', '.agent-theme-button'), `${theme}, narrow: Nightshift → theme switch`).toBeCloseTo(8, 1);
             expect(await gap('.agent-logo', '.fm-instance-switcher'), `${theme}, narrow: logo → instance switcher`).toBeCloseTo(8, 1)
         }
+    });
+
+    test('Fleet roster header, controls, harnesses bar, and cards align on one vertical rail with unclipped focus ring (#1182)', async ({page}) => {
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+
+        const harnessGenerations = [{
+            family          : 'antigravity',
+            optedIn         : true,
+            optInReason     : null,
+            state           : 'checked',
+            outcome         : 'up-to-date',
+            lastCheckAt     : '2026-12-05T16:15:00.000Z',
+            candidateVersion: '2.38.0',
+            selectedVersion : '2.38.0',
+            selected        : {generationId: 'ag-238', shortVersion: '2.38.0', buildVersion: '23800', at: '2026-12-05T12:00:00.000Z', provenAt: '2026-12-05T12:01:00.000Z'},
+            reason          : null,
+            ledgerError     : null,
+            recentRejections: []
+        }];
+
+        await landFleetRoster(page, sampleRoster, harnessGenerations);
+        await landFleetOpenWork(page, sampleOpenWork);
+        await expect(page.locator('.fm-harness-generations')).toBeVisible({timeout: 30000});
+        await expect(page.locator('.fm-fleet-head .fm-awaiting-merge')).toBeVisible({timeout: 30000});
+        await expect(page.locator('.fm-fleet-cards .fm-agent-card').first()).toBeVisible({timeout: 30000});
+
+        const measureRails = () => page.evaluate(() => {
+            const
+                head         = document.querySelector('.fm-fleet-head'),
+                title        = head.querySelector('.fm-fleet-title'),
+                awaitingBtn  = head.querySelector('.fm-awaiting-merge'),
+                controls     = document.querySelector('.fm-fleet-controls'),
+                controlBtns  = [...controls.querySelectorAll('.neo-button')].filter(el => el.offsetParent !== null),
+                harnesses    = document.querySelector('.fm-harness-generations'),
+                list         = document.querySelector('.fm-fleet-cards'),
+                cards        = [...list.querySelectorAll(':scope > .neo-list-item > .fm-agent-card')].map(el => ({
+                    rect: el.getBoundingClientRect()
+                })).filter(c => c.rect.width > 0 && c.rect.height > 0),
+                minCardLeft  = Math.min(...cards.map(c => c.rect.left)),
+                minCardTop   = Math.min(...cards.map(c => c.rect.top)),
+                maxCardRight = Math.max(...cards.map(c => c.rect.right)),
+                firstRow     = cards.filter(c => Math.abs(c.rect.top - minCardTop) <= 1).sort((a, b) => a.rect.left - b.rect.left),
+                firstCol     = cards.filter(c => Math.abs(c.rect.left - minCardLeft) <= 1).sort((a, b) => a.rect.top - b.rect.top),
+                colGap       = firstRow.length >= 2 ? firstRow[1].rect.left - firstRow[0].rect.right : null,
+                rowGap       = firstCol.length >= 2 ? firstCol[1].rect.top  - firstCol[0].rect.bottom : null,
+                listRect     = list.getBoundingClientRect(),
+                scrollbarW   = list.offsetWidth - list.clientWidth;
+
+            return {
+                headLeft        : head.getBoundingClientRect().left,
+                titleLeft       : title.getBoundingClientRect().left,
+                controlsLeft    : controlBtns[0].getBoundingClientRect().left,
+                harnessesLeft   : harnesses.getBoundingClientRect().left,
+                cardLeft        : minCardLeft,
+                headRight       : head.getBoundingClientRect().right,
+                awaitingLeft    : awaitingBtn.getBoundingClientRect().left,
+                awaitingRight   : awaitingBtn.getBoundingClientRect().right,
+                awaitingWrapped : awaitingBtn.getBoundingClientRect().top > title.getBoundingClientRect().bottom - 1,
+                controlsRight   : controlBtns.at(-1).getBoundingClientRect().right,
+                harnessesRight  : harnesses.getBoundingClientRect().right,
+                cardRight       : maxCardRight,
+                cardRightTarget : listRect.right - scrollbarW,
+                cardTopDelta    : minCardTop - listRect.top,
+                colCount        : firstRow.length,
+                colGap,
+                rowGap,
+                horizontalScroll: list.scrollWidth > list.clientWidth
+            }
+        });
+
+        for (const viewport of [
+            {name: 'desktop', width: 1440, height: 960},
+            {name: 'split',   width: 960,  height: 820},
+            {name: 'narrow',  width: 480,  height: 820}
+        ]) {
+            await page.setViewportSize({width: viewport.width, height: viewport.height});
+            await expect.poll(async () => {
+                const m = await measureRails();
+                return Math.max(
+                    Math.abs(m.titleLeft     - m.headLeft),
+                    Math.abs(m.controlsLeft  - m.headLeft),
+                    Math.abs(m.harnessesLeft - m.headLeft),
+                    Math.abs(m.cardLeft      - m.headLeft)
+                )
+            }, `${viewport.name}: left rail alignment across all 4 bands`).toBeLessThanOrEqual(1);
+
+            await expect.poll(async () => {
+                const m = await measureRails();
+                return Math.abs(m.cardRight - m.cardRightTarget)
+            }, `${viewport.name}: rightmost card rail (scrollbar-adjusted)`).toBeLessThanOrEqual(2);
+
+            const m = await measureRails();
+
+            if (viewport.width >= 960) {
+                expect(m.awaitingWrapped,                         `${viewport.name}: awaiting-merge stays on head line`).toBe(false);
+                expect(Math.abs(m.awaitingRight - m.headRight),   `${viewport.name}: awaiting-merge right rail`).toBeLessThanOrEqual(1);
+                expect(Math.abs(m.controlsRight - m.headRight),   `${viewport.name}: controls right rail`).toBeLessThanOrEqual(1);
+            } else if (m.awaitingWrapped) {
+                expect(Math.abs(m.awaitingLeft - m.headLeft),     `${viewport.name}: wrapped awaiting-merge left rail`).toBeLessThanOrEqual(1);
+            } else {
+                expect(Math.abs(m.awaitingRight - m.headRight),   `${viewport.name}: awaiting-merge right rail`).toBeLessThanOrEqual(1);
+            }
+            expect(Math.abs(m.harnessesRight - m.headRight),      `${viewport.name}: harnesses right rail`).toBeLessThanOrEqual(1);
+            expect(Math.abs(m.cardTopDelta),                      `${viewport.name}: row-0 card flush with list top`).toBeLessThanOrEqual(1);
+            expect(m.horizontalScroll,                            `${viewport.name}: zero horizontal overflow`).toBe(false);
+            if (m.colGap !== null) {
+                expect(m.colGap, `${viewport.name}: inter-card column gutter`).toBeCloseTo(10, 0)
+            }
+            if (m.rowGap !== null) {
+                expect(m.rowGap, `${viewport.name}: inter-card row gutter`).toBeCloseTo(10, 0)
+            }
+        }
+
+        // Keyboard focus ring on column-0 / top-row and rightmost top-row card stays fully inside `.fm-fleet-cards` (unclipped)
+        await page.setViewportSize({width: 1440, height: 960});
+        await expect.poll(async () => (await measureRails()).colCount, 'desktop viewport renders multiple columns').toBeGreaterThanOrEqual(2);
+        const desktopMetrics = await measureRails();
+
+        const measureFocusRing = () => page.evaluate(() => {
+            const
+                list       = document.querySelector('.fm-fleet-cards'),
+                listRect   = list.getBoundingClientRect(),
+                activeItem = document.activeElement?.closest('.neo-list-item'),
+                card       = activeItem?.querySelector(':scope > .fm-agent-card'),
+                cardRect   = card.getBoundingClientRect(),
+                style      = getComputedStyle(card),
+                width      = parseFloat(style.outlineWidth) || 0,
+                offset     = parseFloat(style.outlineOffset) || 0,
+                outset     = Math.max(0, width + offset);
+
+            return {
+                outlineStyle : style.outlineStyle,
+                outlineWidth : width,
+                outlineOffset: offset,
+                clippedLeft  : (cardRect.left   - outset) < listRect.left - 0.5,
+                clippedTop   : (cardRect.top    - outset) < listRect.top  - 0.5,
+                clippedRight : (cardRect.right  + outset) > (listRect.left + list.clientWidth) + 0.5,
+                clippedBottom: (cardRect.bottom + outset) > (listRect.top + list.scrollHeight) + 0.5
+            }
+        });
+
+        const firstItem = page.locator('.fm-fleet-cards > .neo-list-item').first();
+        await firstItem.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowLeft');
+
+        const firstCardRing = await measureFocusRing();
+        expect(firstCardRing.outlineStyle).toBe('solid');
+        expect(firstCardRing.outlineWidth).toBeGreaterThanOrEqual(2);
+        expect(firstCardRing.clippedLeft,   'col-0 focus ring not clipped on left edge').toBe(false);
+        expect(firstCardRing.clippedTop,    'col-0 focus ring not clipped on top edge').toBe(false);
+        expect(firstCardRing.clippedRight,  'col-0 focus ring not clipped on right edge').toBe(false);
+        expect(firstCardRing.clippedBottom, 'col-0 focus ring not clipped on bottom edge').toBe(false);
+
+        for (let step = 1; step < desktopMetrics.colCount; step++) {
+            await page.keyboard.press('ArrowRight')
+        }
+
+        const rightmostCardRing = await measureFocusRing();
+        expect(rightmostCardRing.outlineStyle).toBe('solid');
+        expect(rightmostCardRing.outlineWidth).toBeGreaterThanOrEqual(2);
+        expect(rightmostCardRing.clippedLeft,   'rightmost focus ring not clipped on left edge').toBe(false);
+        expect(rightmostCardRing.clippedTop,    'rightmost focus ring not clipped on top edge').toBe(false);
+        expect(rightmostCardRing.clippedRight,  'rightmost focus ring not clipped on right edge').toBe(false);
+        expect(rightmostCardRing.clippedBottom, 'rightmost focus ring not clipped on bottom edge').toBe(false)
     });
 });

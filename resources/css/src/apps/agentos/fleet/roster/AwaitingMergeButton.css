@@ -2,6 +2,8 @@
    The trigger and menu mechanics belong to Neo.button.Base + Neo.menu.List; this sheet is skin only,
    on the --fm-* layer, matching the instance switcher's floating menu. */
 .fm-awaiting-merge.neo-button {
+    --neo-button-margin: 0;
+
     background   : transparent;
     border       : 1px solid var(--fm-line);
     border-radius: 6px;

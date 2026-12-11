@@ -69,9 +69,11 @@ class List extends ComponentList {
          * plugin derives the column count from `minItemWidth` and writes the fluid per-item width
          * back — one squeezed column on a narrow dock slot, two at the shipped default, three on
          * the wide fleet view. `measureItemHeight` is the height twin: the row follows the cards.
-         * @member {Object} pluginAnimateConfig={measureItemHeight:true,minItemWidth:410}
+         * `outerMargin: 0` keeps the cards flush on `.fm-fleet-grid`'s panel rail while preserving
+         * the internal `itemMargin` gutters between cards.
+         * @member {Object} pluginAnimateConfig={measureItemHeight:true,minItemWidth:410,outerMargin:0}
          */
-        pluginAnimateConfig: {measureItemHeight: true, minItemWidth: 410},
+        pluginAnimateConfig: {measureItemHeight: true, minItemWidth: 410, outerMargin: 0},
         /**
          * Selection is the product contract (one selected resident drives detail + memories), with
          * the lifecycle-control carve-out.
