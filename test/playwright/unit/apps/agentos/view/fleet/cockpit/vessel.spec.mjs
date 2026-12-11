@@ -797,6 +797,7 @@ test.describe.serial('AgentOS.view.fleet.cockpit.VesselContainer — the vessel 
             closeNow = true;
             await expect.poll(() => vessel.closeCalls.length, {timeout: 1000}).toBe(2);
             await expect.poll(() => Coordinator.nativeWindowDropCandidates.has(popupWindowId), {timeout: 1000}).toBe(false);
+            expect(candidate.dispositionAttempts).toBe(2);
             expect(addTabCalls).toHaveLength(1);
             expect(group.getOwner(cockpit.id, owner.workspaceKey)).toBeNull();
             await cockpit.refreshPromise;
@@ -819,6 +820,34 @@ test.describe.serial('AgentOS.view.fleet.cockpit.VesselContainer — the vessel 
             previousWindowId
                 ? Object.defineProperty(cockpit, 'windowId', previousWindowId)
                 : delete cockpit.windowId
+        }
+    });
+
+    test('afterTearOutWindowDisconnect clears a live DragCoordinator drop candidate without invoking source restore', async () => {
+        const
+            Coordinator   = (await import('../../../../../../../../node_modules/neo.mjs/src/manager/DragCoordinator.mjs')).default,
+            popupWindowId = 'fm-disconnect-popup',
+            resumed       = [];
+
+        Coordinator.nativeWindowDropCandidates.set(popupWindowId, {
+            sourceSuspended: true,
+            sourceSortZone : {
+                resumeWindowDrag: (...args) => {
+                    resumed.push(args);
+                    return true
+                }
+            },
+            widgetName: 'detail'
+        });
+
+        try {
+            cockpit.afterTearOutWindowDisconnect({itemId: 'detail', windowId: popupWindowId});
+
+            expect(Coordinator.nativeWindowDropCandidates.has(popupWindowId)).toBe(false);
+            expect(resumed).toEqual([])
+        } finally {
+            Coordinator.clearNativeWindowDropCandidate(popupWindowId, {restoreSource: false});
+            Coordinator.endNativeGesture(popupWindowId)
         }
     });
 
