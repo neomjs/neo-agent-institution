@@ -792,20 +792,13 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary Resolve one provider-hosted Store by name for the inspector's configuration tab
-     * (`agentDefinitions`, the Viewport's exact public `fleetTenants`) — the sanctioned
-     * `getStateProvider().getStore()` access, degraded to `null` when no chain or no hosting
-     * provider exists (bare unit mounts): the tab renders its honest empty state rather than
-     * demanding a provider, and no cockpit-local copy is invented.
+     * @summary Resolves one optional provider-hosted Store by name without invoking `getStore()`
+     * on absent keys, degrading silently to `null` in bare unit mounts.
      * @param {String} name
      * @returns {Neo.data.Store|null}
      */
     resolveProviderStore(name) {
-        try {
-            return this.getStateProvider()?.getStore(name) ?? null
-        } catch {
-            return null
-        }
+        return CockpitStateProvider.resolveOptionalStore(this.getStateProvider(), name)
     }
 
     /**

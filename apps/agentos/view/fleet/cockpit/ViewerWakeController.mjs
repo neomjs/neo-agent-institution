@@ -1,5 +1,6 @@
-import ComponentController from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import LivenessCadence     from '../../../util/LivenessCadence.mjs';
+import CockpitStateProvider from './StateProvider.mjs';
+import ComponentController  from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import LivenessCadence      from '../../../util/LivenessCadence.mjs';
 
 /**
  * Surfaces re-read once whenever the push stream connects or reconnects so missed transitions catch up.
@@ -83,11 +84,18 @@ class ViewerWakeController extends ComponentController {
      * @protected
      */
     getViewerWakeFeed() {
-        try {
-            return this.component.getStateProvider()?.getStore('viewerWakeFeed') ?? null
-        } catch {
-            return null
-        }
+        return this.resolveProviderStore('viewerWakeFeed')
+    }
+
+    /**
+     * @summary Resolves one optional provider-hosted Store by name without calling `getStore()`
+     * on absent keys; bare mounts degrade silently to `null`.
+     * @param {String} name
+     * @returns {Neo.data.Store|null}
+     * @protected
+     */
+    resolveProviderStore(name) {
+        return CockpitStateProvider.resolveOptionalStore(this.component?.getStateProvider?.(), name)
     }
 
 

@@ -273,6 +273,40 @@ class StateProvider extends Provider {
         }
     }
 
+    /**
+     * @summary Resolves an optional store across a state-provider chain without calling
+     * `Provider#getStore` on absent keys (which logs `console.error` for missing required stores).
+     * Prefers `Provider#hasStore` when available, walks parent `stores` maps on older Engine builds,
+     * and falls back to `getStore` only for minimal test stubs lacking both `stores` and `getParent`.
+     * @param {Neo.state.Provider|Object|null|undefined} provider
+     * @param {String} name
+     * @returns {Neo.data.Store|null}
+     */
+    static resolveOptionalStore(provider, name) {
+        if (!provider) {
+            return null
+        }
+
+        if (typeof provider.hasStore === 'function') {
+            return provider.hasStore(name) ? provider.getStore(name) ?? null : null
+        }
+
+        if (provider.stores || typeof provider.getParent === 'function') {
+            for (let current = provider; current; current = current.getParent?.()) {
+                if (current.stores && Object.hasOwn(current.stores, name)) {
+                    return current.stores[name] ?? null
+                }
+            }
+
+            return null
+        }
+
+        try {
+            return provider.getStore?.(name) ?? null
+        } catch {
+            return null
+        }
+    }
 }
 
 export default Neo.setupClass(StateProvider);
