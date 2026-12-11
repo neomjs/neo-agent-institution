@@ -234,7 +234,7 @@ test.describe('Fleet cockpit — controller re-polls the roster on a settled lif
                 getAgentDetailPane() { return detail },
                 getMemoriesPane() { return null },
                 isVesselOwned() { return false },
-                onDockZoneDocumentChange(doc) { this.committed = doc },
+                onDockZoneDocumentChange({document}) { this.committed = document },
                 resolveFleetRosterStore() { return {get: id => id === 'vega' ? record : null} },
                 revealRailItem(itemId) { revealed.push(itemId) },
                 setState(values) { Object.assign(this.selectionState, values) }

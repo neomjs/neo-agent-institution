@@ -408,13 +408,13 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    af4250e31da3a97080d806206224e971f0e0fc7c
+    d8c74c52e81f7960665ed56684a409893010385d
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
 
 apps/agentos/view/fleet/cockpit/Controller.mjs
-    f139bcbe5b44374c4360bdad8ea3a31b3d586fce
+    45d694b77002b45796b43f08e1a201040765ad0d
 
 apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
@@ -969,7 +969,7 @@ test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-wit
     72b8f1f4236e0c0dec71cd12e79d2b1365c6cb10
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs
-    ec6288116c4ebef783286678ac31db60495d3d8e
+    c293952476a80a7bf22c130871004b6c48e53805
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs-snapshots/memories-summary-dark-chromium-darwin.png
     5493982227ce699b58941acc00df5d1aba2a9600

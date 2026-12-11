@@ -579,14 +579,14 @@ class FleetCockpit extends VesselContainer {
                 const reconciled = CockpitPerspectives.reconcileDetailPin(me.dockModel, true);
 
                 if (reconciled !== me.dockModel) {
-                    await me.onDockZoneDocumentChange(reconciled)
+                    await me.onDockZoneDocumentChange({document: reconciled})
                 }
             }
         } else {
             me.seatInspector(document);
 
             try {
-                await me.onDockZoneDocumentChange(document)
+                await me.onDockZoneDocumentChange({document})
             } catch (error) {
                 errors = [error.message]
             }

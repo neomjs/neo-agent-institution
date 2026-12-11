@@ -233,13 +233,13 @@ test.describe('AgentOS Fleet memories — authenticated resident-tab journey (#1
                   removeMemories = async () => {
                       const doc = await app.callMethod(cockpitId, 'getDockZoneDocument');
                       doc.nodes['stream-tabs'].items = doc.nodes['stream-tabs'].items.filter(id => id !== 'memories');
-                      await app.callMethod(cockpitId, 'onDockZoneDocumentChange', [doc]);
+                      await app.callMethod(cockpitId, 'onDockZoneDocumentChange', [{document: doc}]);
                       await expect(page.locator('.fm-memories-pane')).toHaveCount(0)
                   },
                   restoreMemories = async () => {
                       const readd = await app.callMethod(cockpitId, 'applyDockZoneOperation', [{operation: 'addTab', itemId: 'memories', tabsNodeId: 'stream-tabs'}]);
                       expect(readd.errors).toEqual([]);
-                      await app.callMethod(cockpitId, 'onDockZoneDocumentChange', [readd.document]);
+                      await app.callMethod(cockpitId, 'onDockZoneDocumentChange', [{document: readd.document}]);
                       await page.getByRole('tab', {name: 'Memories', exact: true}).click()
                   };
 
@@ -421,7 +421,7 @@ test.describe('AgentOS Fleet memories — authenticated resident-tab journey (#1
                 [{operation: 'setItemPinned', itemId: 'detail', pinned: true}]);
             expect(pinned.errors).toEqual([]);
             expect(pinned.document.items.detail.autoHidden).toBe(false);
-            await app.callMethod(cockpit.properties.id, 'onDockZoneDocumentChange', [pinned.document]);
+            await app.callMethod(cockpit.properties.id, 'onDockZoneDocumentChange', [{document: pinned.document}]);
             await expect(page.locator('.fm-fleet-cards > .neo-list-item', {hasText: /\bAda\b/})).toHaveAttribute('aria-selected', 'true');
             await expect(page.locator('.fm-agent-detail')).toBeVisible();
             await expect(page.locator('.neo-dashboard-dock-rail-tab.pressed'), 'the pin ends the reveal').toHaveCount(0, {timeout: 10000});
