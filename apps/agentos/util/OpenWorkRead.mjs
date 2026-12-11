@@ -91,15 +91,8 @@ class OpenWorkRead extends Base {
         const
             snapshot = owner.openWorkSnapshot,
             provider = owner.component?.getStateProvider?.(),
-            store    = name => {
-                try {
-                    return provider?.getStore(name) ?? null
-                } catch {
-                    return null
-                }
-            },
-            queue    = store('fleetAwaitingMerge'),
-            roster   = store('fleetRoster');
+            queue    = owner.resolveProviderStore?.('fleetAwaitingMerge') ?? null,
+            roster   = owner.resolveProviderStore?.('fleetRoster')        ?? null;
 
         provider?.setData({
             openWork: {

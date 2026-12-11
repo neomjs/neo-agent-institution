@@ -34,8 +34,6 @@ const
         return machine ? {revealedItemId: machine.revealedItemId, state: machine.state} : null
     };
 
-// Out of scope: missing awaiting-merge fixture store warning (defect-note MESSAGE:e5dcc130-ea69-40ea-b5e3-da55c32fbfe2).
-
 /**
  * Contract specs for the cockpit's dock DECLARATION — `panes` + `zones` on the class, lowered by
  * the engine (`Authoring.fromZones`) instead of a hand-built document:
@@ -813,5 +811,96 @@ test.describe('AgentOS.util.CockpitPerspectives — a stored layout naming a ret
 
     test('a layout naming only declared panes comes back as the same document', () => {
         expect(CockpitPerspectives.retireUndeclaredItems(SHIPPED, declaredIds)).toBe(SHIPPED)
+    })
+});
+
+test.describe('AgentOS.view.fleet.cockpit.Container#resolveProviderStore — silent optional-store lookup (#1206)', () => {
+    test('returns null with zero console.error calls when absent, and resolves own and ancestor stores when present', async () => {
+        const
+            Store    = (await import('../../../../../../../../node_modules/neo.mjs/src/data/Store.mjs')).default,
+            errors   = [],
+            original = console.error;
+
+        console.error = (...args) => errors.push(args);
+
+        let bareCockpit, bareShell, boundCockpit, boundShell, parentStore;
+
+        try {
+            bareShell   = createShellProvider();
+            bareCockpit = Neo.create(FleetCockpit, {
+                stateProvider: {
+                    module: CockpitStateProvider,
+                    parent: bareShell,
+                    stores: {
+                        fleetActivityEvents: {module: FleetActivityEvents},
+                        viewerWakeFeed     : {module: ViewerWakeFeed}
+                    }
+                }
+            });
+
+            parentStore = Neo.create(Store, {data: []});
+            boundShell  = createShellProvider();
+            boundShell.stores.fleetAwaitingMerge = parentStore;
+            boundCockpit = Neo.create(FleetCockpit, {
+                stateProvider: {
+                    module: CockpitStateProvider,
+                    parent: boundShell,
+                    stores: {
+                        fleetActivityEvents: {module: FleetActivityEvents},
+                        viewerWakeFeed     : {module: ViewerWakeFeed}
+                    }
+                }
+            });
+
+            expect(bareCockpit.resolveProviderStore('fleetAwaitingMerge')).toBeNull();
+            expect(bareCockpit.resolveProviderStore('fleetActivityEvents')).toBe(bareCockpit.getStateProvider().stores.fleetActivityEvents);
+            expect(bareCockpit.resolveProviderStore('fleetRoster')).toBe(bareShell.stores.fleetRoster);
+            expect(boundCockpit.resolveProviderStore('fleetAwaitingMerge')).toBe(parentStore);
+            expect(boundCockpit.resolveProviderStore('fleetActivityEvents')).toBe(boundCockpit.getStateProvider().stores.fleetActivityEvents);
+
+            // Controller optional-store lookup (used by OpenWorkRead + LivenessController) stays silent on absent keys
+            expect(bareCockpit.getController().resolveProviderStore('fleetAwaitingMerge')).toBeNull();
+            expect(boundCockpit.getController().resolveProviderStore('fleetAwaitingMerge')).toBe(parentStore);
+            bareCockpit.getController().admitOpenWork({
+                state        : 'ok',
+                observedAt   : '2026-12-11T00:00:00.000Z',
+                seats        : {},
+                awaitingMerge: []
+            }, null);
+
+            // Exercise the pre-hasStore fallback path (locked Engine builds without Provider#hasStore)
+            const legacyProvider = {
+                getParent: () => ({stores: {fleetInstances: parentStore}}),
+                getStore : () => { throw new Error('must not call getStore on legacy provider') },
+                stores   : {ownStore: bareCockpit.getStateProvider().stores.fleetActivityEvents}
+            };
+            expect(CockpitStateProvider.resolveOptionalStore(legacyProvider, 'missingStore')).toBeNull();
+            expect(CockpitStateProvider.resolveOptionalStore(legacyProvider, 'ownStore')).toBe(bareCockpit.getStateProvider().stores.fleetActivityEvents);
+            expect(CockpitStateProvider.resolveOptionalStore(legacyProvider, 'fleetInstances')).toBe(parentStore);
+
+            // Exercise the Provider#hasStore path (Engine dev with Provider#hasStore)
+            let getStoreCalls = 0;
+            const modernProvider = {
+                hasStore: name => name === 'fleetAwaitingMerge',
+                getStore: name => {
+                    getStoreCalls++;
+                    return name === 'fleetAwaitingMerge' ? parentStore : null
+                }
+            };
+            expect(CockpitStateProvider.resolveOptionalStore(modernProvider, 'missingStore')).toBeNull();
+            expect(getStoreCalls).toBe(0);
+            expect(CockpitStateProvider.resolveOptionalStore(modernProvider, 'fleetAwaitingMerge')).toBe(parentStore);
+            expect(getStoreCalls).toBe(1);
+
+            expect(errors).toEqual([])
+        } finally {
+            console.error = original;
+            bareCockpit?.destroy();
+            boundCockpit?.destroy();
+            bareShell?.destroy();
+            boundShell?.destroy();
+            parentStore?.destroy();
+            Neo.apps = {}
+        }
     })
 });

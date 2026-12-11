@@ -294,7 +294,7 @@ apps/agentos/util/ObservatorySceneLayout.mjs
     34a5f76d23060c5b41f6cde706a77932e6d0b87a
 
 apps/agentos/util/OpenWorkRead.mjs
-    40ae9773d1fcd2329b8c7f1c17e5a5f4ebc7cf37
+    f5d1bd281a5b6d384fd0797d06e45f774d595205
 
 apps/agentos/util/OpenWorkSeat.mjs
     10531713d3b3fbd7d18202a36d0391b7748a6b14
@@ -408,7 +408,7 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    d8c74c52e81f7960665ed56684a409893010385d
+    2a4eafb995bdcc3c2a82bc2cefc01ba081dd6796
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
@@ -420,7 +420,7 @@ apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    cb84fe73923a4110f52f3cc1bd740465317d2588
+    51b3cadefa006a978fd688ac55d1be092fe68377
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
     52b8bfe9626cd2d1f21b8ef0b165dbeb4343d9a4
@@ -429,13 +429,13 @@ apps/agentos/view/fleet/cockpit/SpineBannerComponent.mjs
     b3cc52bb3cf1a3a1935762dfee82ade6af47d501
 
 apps/agentos/view/fleet/cockpit/StateProvider.mjs
-    d8857910f67202d0a6397a8c9be723a4f628d2cf
+    7282724da4af48fdfdb99a7e1cc4cac4ed74b612
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
     b65b1a7de77a5029b295ecfabfb1f35eb747325f
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
-    ddb62a7fedb21f014c62336a00e3f4947f3f1601
+    c0115103ff77cc92b6a27a381157251236625b35
 
 apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
     6d14713ed056c755dcb73ee7463d460b9ac5eace

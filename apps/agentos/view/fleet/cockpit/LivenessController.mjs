@@ -238,27 +238,19 @@ class LivenessController extends ViewerWakeController {
 
     /**
      * @summary The provider-owned roster store — the WRITE authority (a torn/absent grid never
-     * stops live ingest). Bare mounts degrade to `null`.
+     * stops live ingest). Bare mounts degrade silently to `null`.
      * @returns {Neo.data.Store|null}
      */
     resolveFleetRosterStore() {
-        try {
-            return this.component.getStateProvider()?.getStore('fleetRoster') ?? null
-        } catch {
-            return null
-        }
+        return this.resolveProviderStore('fleetRoster')
     }
 
     /**
-     * @summary The provider-owned activity store, same tolerance.
+     * @summary The provider-owned activity store, same silent optional-store tolerance.
      * @returns {Neo.data.Store|null}
      */
     resolveFleetActivityEventsStore() {
-        try {
-            return this.component.getStateProvider()?.getStore('fleetActivityEvents') ?? null
-        } catch {
-            return null
-        }
+        return this.resolveProviderStore('fleetActivityEvents')
     }
 
     /**
