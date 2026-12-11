@@ -236,10 +236,13 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await expect(page.locator('.fm-fleet-cockpit')).toHaveScreenshot('cockpit-default-shell.png')
     });
 
-    test('the fleet grid — one card per seeded resident at the density-ranked bar', async ({page}) => {
+    test('the fleet grid — one card per seeded resident at the density-ranked bar; both skins', async ({page}) => {
         await bootSettledCockpit(page);
 
-        await expect(page.locator('.fm-fleet-grid')).toHaveScreenshot('fleet-grid-cards.png')
+        await expect(page.locator('.fm-fleet-grid')).toHaveScreenshot('fleet-grid-cards.png');
+
+        await switchToLightSkin(page);
+        await expect(page.locator('.fm-fleet-grid')).toHaveScreenshot('fleet-grid-cards-light.png')
     });
 
     test('the lane claim reads on its card, while a wired empty lane says so', async ({page}) => {

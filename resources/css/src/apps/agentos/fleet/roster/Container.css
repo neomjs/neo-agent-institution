@@ -67,8 +67,16 @@
        both edges — wrapping engages only when space runs out, so the wide single-line form is
        untouched. */
     .fm-fleet-controls {
+        --neo-button-margin: 0;
+
         flex-wrap: wrap;
         gap      : var(--fm-space-1);
+
+        /* On wrapped narrow widths, pin the trailing button flush to the right rail;
+           on single-line widths the flex: 1 spacer absorbs all free space first. */
+        > .neo-button:last-child {
+            margin-inline-start: auto;
+        }
 
         /* the fold chip carries the honest idle count while the density preset is armed: a dashed
            hairline in every state, so it reads as a count, not a choice */
@@ -122,10 +130,11 @@
             }
 
             /* The AgentCard owns every visible pixel. `:focus-visible` keeps the strong outline
-               keyboard-only; a pointer click must not stack it onto the quieter selected halo. */
+               keyboard-only; a pointer click must not stack it onto the quieter selected halo.
+               Inset (`-2px`) keeps the 2px ring unclipped inside `overflow-y: auto` at `outerMargin: 0`. */
             &:focus-visible > .fm-agent-card {
                 outline       : 2px solid var(--fm-signal);
-                outline-offset: 1px;
+                outline-offset: -2px;
             }
 
             /* Persistent selection is a calm context state, not focus or urgency: tint the card
