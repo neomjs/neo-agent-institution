@@ -72,6 +72,12 @@
         flex-wrap: wrap;
         gap      : var(--fm-space-1);
 
+        /* On wrapped narrow widths, pin the trailing button flush to the right rail;
+           on single-line widths the flex: 1 spacer absorbs all free space first. */
+        > .neo-button:last-child {
+            margin-inline-start: auto;
+        }
+
         /* the fold chip carries the honest idle count while the density preset is armed: a dashed
            hairline in every state, so it reads as a count, not a choice */
         .fm-roster-fold {

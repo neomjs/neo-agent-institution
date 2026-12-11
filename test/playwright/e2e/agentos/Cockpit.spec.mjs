@@ -143,10 +143,10 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
                 harnessesLeft   : harnesses.getBoundingClientRect().left,
                 cardLeft        : minCardLeft,
                 headRight       : head.getBoundingClientRect().right,
-                awaitingLeft    : awaitingBtn.getBoundingClientRect().left,
                 awaitingRight   : awaitingBtn.getBoundingClientRect().right,
                 awaitingWrapped : awaitingBtn.getBoundingClientRect().top > title.getBoundingClientRect().bottom - 1,
                 controlsRight   : controlBtns.at(-1).getBoundingClientRect().right,
+                controlsWrapped : controlBtns.at(-1).getBoundingClientRect().top > controlBtns[0].getBoundingClientRect().bottom - 1,
                 harnessesRight  : harnesses.getBoundingClientRect().right,
                 cardRight       : maxCardRight,
                 cardRightTarget : listRect.right - scrollbarW,
@@ -159,9 +159,10 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
         });
 
         for (const viewport of [
-            {name: 'desktop', width: 1440, height: 960},
-            {name: 'split',   width: 960,  height: 820},
-            {name: 'narrow',  width: 480,  height: 820}
+            {name: 'desktop', width: 1440, height: 960, expectWrapped: false},
+            {name: 'split',   width: 960,  height: 820, expectWrapped: false},
+            {name: 'narrow',  width: 480,  height: 820, expectWrapped: true},
+            {name: 'vessel',  width: 314,  height: 820, expectWrapped: true}
         ]) {
             await page.setViewportSize({width: viewport.width, height: viewport.height});
             await expect.poll(async () => {
@@ -176,20 +177,18 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
 
             await expect.poll(async () => {
                 const m = await measureRails();
-                return Math.abs(m.cardRight - m.cardRightTarget)
-            }, `${viewport.name}: rightmost card rail (scrollbar-adjusted)`).toBeLessThanOrEqual(2);
+                return Math.max(
+                    Math.abs(m.cardRight - m.cardRightTarget),
+                    m.rowGap === null ? 0 : Math.abs(m.rowGap - 10)
+                )
+            }, `${viewport.name}: rightmost card rail and inter-card row gutter settled`).toBeLessThanOrEqual(2);
 
             const m = await measureRails();
 
-            if (viewport.width >= 960) {
-                expect(m.awaitingWrapped,                         `${viewport.name}: awaiting-merge stays on head line`).toBe(false);
-                expect(Math.abs(m.awaitingRight - m.headRight),   `${viewport.name}: awaiting-merge right rail`).toBeLessThanOrEqual(1);
-                expect(Math.abs(m.controlsRight - m.headRight),   `${viewport.name}: controls right rail`).toBeLessThanOrEqual(1);
-            } else if (m.awaitingWrapped) {
-                expect(Math.abs(m.awaitingLeft - m.headLeft),     `${viewport.name}: wrapped awaiting-merge left rail`).toBeLessThanOrEqual(1);
-            } else {
-                expect(Math.abs(m.awaitingRight - m.headRight),   `${viewport.name}: awaiting-merge right rail`).toBeLessThanOrEqual(1);
-            }
+            expect(m.awaitingWrapped,                             `${viewport.name}: awaiting-merge wrap state`).toBe(viewport.expectWrapped);
+            expect(m.controlsWrapped,                             `${viewport.name}: trailing filter wrap state`).toBe(viewport.expectWrapped);
+            expect(Math.abs(m.awaitingRight  - m.headRight),      `${viewport.name}: awaiting-merge right rail`).toBeLessThanOrEqual(1);
+            expect(Math.abs(m.controlsRight  - m.headRight),      `${viewport.name}: controls right rail`).toBeLessThanOrEqual(1);
             expect(Math.abs(m.harnessesRight - m.headRight),      `${viewport.name}: harnesses right rail`).toBeLessThanOrEqual(1);
             expect(Math.abs(m.cardTopDelta),                      `${viewport.name}: row-0 card flush with list top`).toBeLessThanOrEqual(1);
             expect(m.horizontalScroll,                            `${viewport.name}: zero horizontal overflow`).toBe(false);

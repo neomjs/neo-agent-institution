@@ -4,13 +4,14 @@
 .fm-awaiting-merge.neo-button {
     --neo-button-margin: 0;
 
-    background   : transparent;
-    border       : 1px solid var(--fm-line);
-    border-radius: 6px;
-    color        : var(--fm-ink-dim);
-    height       : auto;
-    min-width    : 0;
-    padding      : var(--fm-space-1) var(--fm-space-2);
+    background         : transparent;
+    border             : 1px solid var(--fm-line);
+    border-radius      : 6px;
+    color              : var(--fm-ink-dim);
+    height             : auto;
+    margin-inline-start: auto;
+    min-width          : 0;
+    padding            : var(--fm-space-1) var(--fm-space-2);
 
     .neo-button-text {
         color         : inherit;

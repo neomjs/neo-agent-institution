@@ -819,10 +819,10 @@ resources/css/src/apps/agentos/fleet/perspectives/Container.css
     2bc481a75ccbc00a9912cd6a9d77fdf7b0221fd6
 
 resources/css/src/apps/agentos/fleet/roster/AwaitingMergeButton.css
-    2dc007f71ab15f453eee19d7385af01488a5dc8c
+    7b3fe8fdc1fdc0d461e14b1e65e56e2502d20efc
 
 resources/css/src/apps/agentos/fleet/roster/Container.css
-    409e1df4953e215a2de297fc0a22d232dc1e25aa
+    f8c3933e1b35a3bf962808b645d29d3a93b1d0c6
 
 resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
@@ -1086,7 +1086,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-revie
     166c6efcbb8be700b6839e3a0df6f445b8ea00ed
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-vessel-314.png
-    5268442be25a7f66cd6aaa0342749717a3ea9bab
+    4508a74094579d56779169a3a9ee5bf06abe2509
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-preparation-light.png
     d22ee13fc98cd71261b118ed876e6122a00317c8
