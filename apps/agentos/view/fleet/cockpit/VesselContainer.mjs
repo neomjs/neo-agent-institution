@@ -335,17 +335,28 @@ class VesselContainer extends Workspace {
     }
 
     /**
-     * Re-syncs pane toggles after physical vessel retirement.
-     * @param {Object} data
+     * @summary Clears any active native-drop coordinator state, proxy embodiment, and park slot for
+     * a disconnected vessel window, then re-syncs pane toggles.
+     * @param {Object} [data={}]
+     * @param {String} [data.itemId]
+     * @param {String} [data.windowId]
      * @protected
      */
     afterTearOutWindowDisconnect({itemId, windowId}={}) {
-        windowId && this.vesselProxyEmbodiment?.restoreByWindow(windowId);
-        if (this.nativeVesselConversionSourceWindowId === windowId) {
-            this.nativeVesselParkHandlers?.onVesselRetired({itemId, retirement: true});
-            this.nativeVesselConversionSourceWindowId = null
+        let me = this;
+
+        if (windowId) {
+            Neo.manager?.DragCoordinator?.clearNativeWindowDropCandidate(windowId, {restoreSource: false});
+            Neo.manager?.DragCoordinator?.endNativeGesture(windowId);
+            me.vesselProxyEmbodiment?.restoreByWindow(windowId)
         }
-        this.syncControlBar()
+
+        if (me.nativeVesselConversionSourceWindowId === windowId) {
+            me.nativeVesselParkHandlers?.onVesselRetired({itemId, retirement: true});
+            me.nativeVesselConversionSourceWindowId = null
+        }
+
+        me.syncControlBar()
     }
 
     /**

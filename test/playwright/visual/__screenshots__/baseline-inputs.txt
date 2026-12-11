@@ -432,7 +432,7 @@ apps/agentos/view/fleet/cockpit/StateProvider.mjs
     d8857910f67202d0a6397a8c9be723a4f628d2cf
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    8e4c52545f569fc171ee7be59c9c9d5b4503b3be
+    b65b1a7de77a5029b295ecfabfb1f35eb747325f
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     ddb62a7fedb21f014c62336a00e3f4947f3f1601
