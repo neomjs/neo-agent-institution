@@ -4,10 +4,10 @@ import Model from '../../../node_modules/neo.mjs/src/data/Model.mjs';
  * @summary One agent the tenant's seats exchange requests with on another platform: a principal the Fleet
  * does not run, keyed by the alias the tenant declared in `external-peers.json` (`harness/externalPeers.mjs`).
  *
- * The declaration supplies `alias`, `channel`, `link` and `linkOpens`; the newest broadcast tagged
- * `external-peer:<alias>` supplies the exchange fields ({@link AgentOS.util.ExternalPeerRead}). Sibling of
- * {@link AgentOS.model.FleetAgent} by design, never a row of it: a peer has no state, presence, lifecycle or
- * registry entry, so nothing that reads seats can count one.
+ * The declaration supplies `alias`, `channel`, `link` and `linkOpens`; the newest broadcast tagged both
+ * `external-peer-exchange` and `external-peer:<alias>` supplies the exchange fields
+ * ({@link AgentOS.util.ExternalPeerRead}). Sibling of {@link AgentOS.model.FleetAgent} by design, never a row of it:
+ * a peer has no state, presence, lifecycle or registry entry, so nothing that reads seats can count one.
  * @class AgentOS.model.ExternalPeer
  * @extends Neo.data.Model
  */

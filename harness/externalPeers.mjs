@@ -21,10 +21,18 @@ import {isExternalLinkUrl} from './contentPolicy.mjs';
 export const EXTERNAL_PEERS_FILE = 'external-peers.json';
 
 /**
- * The alias becomes the exchange tag `external-peer:<alias>`, so it is one plain token.
+ * The alias becomes the exchange tag `external-peer:<alias>`, and the plane folds every tag's case and
+ * punctuation into one lower-kebab key (`ivy`, `Ivy` and `IVY` read one record). An alias is that key already,
+ * so two declared aliases never read each other's records.
  * @type {RegExp}
  */
-const ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const ALIAS = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * The alias whose tag folds into the tag every exchange record carries, so it would read them all.
+ * @type {String}
+ */
+const EXCHANGE_ALIAS = 'exchange';
 
 /**
  * @type {Number}
@@ -46,7 +54,11 @@ export function normalizeExternalPeer(entry) {
         rawLink = entry?.link ?? null;
 
     if (!ALIAS.test(alias)) {
-        return {reason: 'alias must be 1-64 letters, digits, dots, dashes or underscores'}
+        return {reason: 'alias must be 1-64 lowercase letters or digits, in words joined by single dashes'}
+    }
+
+    if (alias === EXCHANGE_ALIAS) {
+        return {reason: `alias "${EXCHANGE_ALIAS}" would read every exchange record`}
     }
 
     if (!channel || channel.length > MAX_CHANNEL_LENGTH) {

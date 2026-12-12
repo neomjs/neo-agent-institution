@@ -47,8 +47,8 @@ test.describe('Fleet cockpit — the external-peer read (loadExternalPeers)', ()
     const declare      = peers => { Neo.main.addon.ShellPlane = {externalPeers: async () => ({peers})} };
     const setBridge    = bridge => { (globalThis.AgentOS ??= {}).fleet = {registryBridge: bridge} };
     const peer         = (alias, extra = {}) => ({alias, channel: `${alias} channel`, link: null, linkOpens: false, ...extra});
-    const tagOf        = params => params.taggedConcepts[0];
-    const recordOf     = (from, sentAt) => ({messages: [{messageId: `MESSAGE:${from}`, from, sentAt, subject: 'asked ivy for the release notes'}], totalCount: 1});
+    const tagOf        = params => params.taggedConcepts[1];
+    const recordOf     = (from, sentAt) => ({messages: [{messageId: `MESSAGE:${from}`, from, sentAt, subject: 'asked ivy for the release notes', to: 'AGENT:*'}], totalCount: 1, truncated: false});
 
     const makeHost = () => {
         const
@@ -96,7 +96,7 @@ test.describe('Fleet cockpit — the external-peer read (loadExternalPeers)', ()
         const host = makeHost(), rows = await host.loadExternalPeers();
 
         expect(reads).toEqual(['ivy', 'kai', 'lee'].map(alias => ({
-            limit: 1, observer: {scope: 'all'}, projection: 'compact', taggedConcepts: [`external-peer:${alias}`]
+            limit: 20, observer: {scope: 'all'}, projection: 'compact', taggedConcepts: ['external-peer-exchange', `external-peer:${alias}`]
         })));
         expect(rows.map(({alias, exchangeAt, exchangeBy, exchangeState}) => ({alias, exchangeAt, exchangeBy, exchangeState}))).toEqual([
             {alias: 'ivy', exchangeAt: '2026-12-11T21:40:00.000Z', exchangeBy: '@neo-opus-grace', exchangeState: 'recorded'},
@@ -107,6 +107,44 @@ test.describe('Fleet cockpit — the external-peer read (loadExternalPeers)', ()
         expect(host.peers.get('ivy').exchangeBy).toBe('@neo-opus-grace');
         expect(host.roster.getCount(), 'nothing lands in the seat Store').toBe(1);
         expect(host.externalPeersReadInFlight, 'every wire released its slot').toBe(0)
+    });
+
+    test('the record is the newest broadcast carrying both tags: newer direct messages and alias-only rows are skipped, and a page that may hide a broadcast reads unavailable', async () => {
+        // The Brain observer's contract: every tag required, direct messages admitted, newest first, the limit applied
+        // after the filter, and `truncated` when rows lie beyond the page. Its rows carry `to`, never their tags.
+        const
+            both    = ['external-peer-exchange', 'external-peer:ivy'],
+            row     = (from, minute, to, tags = both) => ({from, sentAt: `2026-12-11T21:${String(minute).padStart(2, '0')}:00.000Z`, tags, to}),
+            observe = rows => ({limit, taggedConcepts}) => {
+                const hits = rows.filter(({tags}) => taggedConcepts.every(tag => tags.includes(tag))).sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+
+                return {messages: hits.slice(0, limit).map(({tags, ...message}) => message), totalCount: hits.length, truncated: hits.length > limit}
+            },
+            stateOf = async rows => {
+                setBridge({fleetMailboxMirror: observe(rows)});
+                await host.loadExternalPeers();
+
+                const {exchangeAt, exchangeBy, exchangeState} = host.peers.get('ivy');
+
+                return {exchangeAt, exchangeBy, exchangeState}
+            },
+            host    = makeHost();
+
+        declare([peer('ivy')]);
+
+        expect(await stateOf([
+            row('@neo-opus-grace', 40, 'AGENT:*'),
+            row('@neo-opus-ada',   50, '@neo-gpt-emmy'),
+            row('@neo-opus-vega',  55, 'AGENT:*', ['external-peer:ivy'])
+        ]), 'a newer direct message with both tags, and a newer broadcast missing the exchange tag, are no record').toEqual({
+            exchangeAt: '2026-12-11T21:40:00.000Z', exchangeBy: '@neo-opus-grace', exchangeState: 'recorded'
+        });
+
+        expect((await stateOf([row('@neo-opus-ada', 50, '@neo-gpt-emmy')])).exchangeState, 'a page holding every match, and no broadcast').toBe('none');
+
+        const directs = Array.from({length: 20}, (_, minute) => row('@neo-opus-ada', 20 + minute, '@neo-gpt-emmy'));
+
+        expect((await stateOf([...directs, row('@neo-opus-grace', 1, 'AGENT:*')])).exchangeState, 'a broadcast beyond a full page of direct messages').toBe('unavailable')
     });
 
     test('a bridge without the mirror verb, or a read that throws, leaves each record unavailable — never "none"', async () => {
@@ -180,5 +218,51 @@ test.describe('Fleet cockpit — the external-peer read (loadExternalPeers)', ()
 
         expect(host.peers.get('ivy').exchangeState, 'one instance\'s record never stands under another\'s name').toBe('unavailable');
         expect(host.peers.get('ivy').exchangeBy).toBeNull()
+    });
+
+    test('the profile switch\'s reconnectFleet retires the held records at once and fences a delayed read of the profile left behind, also when the new profile\'s read fails', async () => {
+        // reconnectFleet re-drives every liveness seam; all but this one are inert here
+        const seams = Object.fromEntries([
+            'ensureViewerWakeStream', 'loadActivity', 'loadBrainHealth', 'loadDeploymentState', 'loadGoldenPath', 'loadGraphScene',
+            'loadOpenWork', 'loadPlaneAdmission', 'loadRecentTurns', 'loadRoster', 'loadTasks'
+        ].map(name => [name, () => {}]));
+
+        const failures = {
+            'its declaration read': () => { Neo.main.addon.ShellPlane = {externalPeers: () => Promise.reject(new Error('shell-external-peers: untrusted sender'))} },
+            'its exchange read'   : () => setBridge({profileId: 'b', fleetMailboxMirror: () => { throw new Error('unreachable') }})
+        };
+
+        for (const [failing, fail] of Object.entries(failures)) {
+            const wires = [];
+
+            declare([peer('ivy')]);
+            setBridge({profileId: 'a', fleetMailboxMirror: async () => recordOf('@neo-opus-grace', '2026-12-11T21:40:00.000Z')});
+
+            const host = Object.assign(makeHost(), seams, {
+                component          : {getCatchUpPane: () => null, getMemoriesPane: () => null, getStateProvider: () => null, getWakeRoutesPane: () => null, livenessReadTimeout: 500},
+                loadOperatorIdentity: async () => null
+            });
+
+            await host.loadExternalPeers();
+
+            setBridge({profileId: 'a', fleetMailboxMirror: () => new Promise(resolve => wires.push(resolve))});
+
+            const held = host.loadExternalPeers();
+
+            await expect.poll(() => wires.length).toBe(1);
+
+            setBridge({profileId: 'b', fleetMailboxMirror: async () => ({messages: [], totalCount: 0})});
+            fail();
+            host.reconnectFleet();
+
+            expect(host.peers.get('ivy').exchangeState, `${failing} fails: profile a's record retires before b answers`).toBe('unavailable');
+
+            wires[0](recordOf('@neo-opus-ada', '2026-12-11T21:45:00.000Z'));
+            await held;
+            await expect.poll(() => host.externalPeersReadInFlight).toBe(0);
+
+            expect(host.peers.get('ivy').exchangeBy, `${failing} fails: the delayed read of profile a never lands`).toBeNull();
+            expect(host.peers.get('ivy').exchangeState).toBe('unavailable')
+        }
     });
 });

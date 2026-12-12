@@ -35,7 +35,7 @@ test.describe('harness/externalPeers — the tenant\'s declared external peers',
     test('a declared peer reads back with its link, and linkOpens follows the shell\'s external hand-off rule', () => {
         const dir = userData(JSON.stringify({peers: [
             {alias: 'ivy',  channel: 'Forum #agents', link: 'https://github.com/example/route'},
-            {alias: 'Iris', channel: 'Email',         link: 'https://example.org/route'},
+            {alias: 'iris', channel: 'Email',         link: 'https://example.org/route'},
             {alias: 'kai',  channel: 'Mailbox'}
         ]}));
 
@@ -44,7 +44,7 @@ test.describe('harness/externalPeers — the tenant\'s declared external peers',
         expect(readExternalPeers({dir})).toEqual({
             peers: [
                 {alias: 'ivy',  channel: 'Forum #agents', link: 'https://github.com/example/route', linkOpens: true},
-                {alias: 'Iris', channel: 'Email',         link: 'https://example.org/route',        linkOpens: false},
+                {alias: 'iris', channel: 'Email',         link: 'https://example.org/route',        linkOpens: false},
                 {alias: 'kai',  channel: 'Mailbox',       link: null,                               linkOpens: false}
             ],
             refusals: []
@@ -75,11 +75,30 @@ test.describe('harness/externalPeers — the tenant\'s declared external peers',
         expect(readExternalPeers({dir})).toEqual({
             peers   : [{alias: 'ivy', channel: 'Forum #agents', link: null, linkOpens: false}],
             refusals: [
-                `${EXTERNAL_PEERS_FILE} peers[1]: alias must be 1-64 letters, digits, dots, dashes or underscores`,
+                `${EXTERNAL_PEERS_FILE} peers[1]: alias must be 1-64 lowercase letters or digits, in words joined by single dashes`,
                 `${EXTERNAL_PEERS_FILE} peers[2]: channel must be text of 1-80 characters`,
                 `${EXTERNAL_PEERS_FILE} peers[3]: link must be an https URL without credentials`,
                 `${EXTERNAL_PEERS_FILE} peers[4]: link must be an https URL without credentials`,
                 `${EXTERNAL_PEERS_FILE} peers[5]: alias "ivy" is declared twice`
+            ]
+        })
+    });
+
+    test('a spelling the plane would fold into another alias\'s tag, or into the exchange tag, is left out', () => {
+        const variants = ['Ivy', 'IVY', 'iVy', 'ivy_j', 'ivy.j', 'ivyJ', 'ivy--j', '-ivy'],
+              dir      = userData(JSON.stringify({peers: [
+                  {alias: 'ivy', channel: 'Forum #agents'},
+                  ...variants.map(alias => ({alias, channel: 'Forum'})),
+                  {alias: 'exchange', channel: 'Forum'}
+              ]}));
+
+        dirs.push(dir);
+
+        expect(readExternalPeers({dir})).toEqual({
+            peers   : [{alias: 'ivy', channel: 'Forum #agents', link: null, linkOpens: false}],
+            refusals: [
+                ...variants.map((alias, index) => `${EXTERNAL_PEERS_FILE} peers[${index + 1}]: alias must be 1-64 lowercase letters or digits, in words joined by single dashes`),
+                `${EXTERNAL_PEERS_FILE} peers[${variants.length + 1}]: alias "exchange" would read every exchange record`
             ]
         })
     });

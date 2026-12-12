@@ -911,6 +911,7 @@ class LivenessController extends ViewerWakeController {
         me.loadDeploymentState();
         me.loadGoldenPath();
         me.loadGraphScene();
+        me.loadExternalPeers();
         me.ensureViewerWakeStream();
 
         cockpit.getMemoriesPane()?.onRefreshClick();

@@ -277,10 +277,10 @@ class FleetLanding extends Base {
         (AgentOS.fleet ??= {}).registryBridge = {
             ...bridge,
             profileId         : bridge?.profileId ?? null,
-            fleetMailboxMirror: async ({taggedConcepts}) => {
-                const row = exchanges[String(taggedConcepts?.[0]).replace(/^external-peer:/, '')];
+            fleetMailboxMirror: async ({taggedConcepts = []}) => {
+                const row = exchanges[taggedConcepts.find(tag => tag.startsWith('external-peer:'))?.slice('external-peer:'.length)];
 
-                return {messages: row ? [row] : [], totalCount: row ? 1 : 0}
+                return {messages: row ? [row] : [], totalCount: row ? 1 : 0, truncated: false}
             }
         };
 

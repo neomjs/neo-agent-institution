@@ -3,14 +3,14 @@ import TargetBinding from './TargetBinding.mjs';
 
 /**
  * @summary The Fleet cockpit's external-peer read: the tenant's declared peers from the shell
- * (`Neo.main.addon.ShellPlane#externalPeers`) and, per peer, the newest message tagged
- * `external-peer:<alias>` through the bridge's observer mailbox read (`fleetMailboxMirror({observer})`, the
- * mode that honours `taggedConcepts`).
+ * (`Neo.main.addon.ShellPlane#externalPeers`) and, per peer, its newest exchange record through the bridge's
+ * observer mailbox read (`fleetMailboxMirror({observer})`, the mode that honours `taggedConcepts`).
  *
  * A seat records an exchange as a wake-suppressed broadcast to `AGENT:*` tagged
  * `['external-peer-exchange', 'external-peer:<alias>']`. The plane stamps the sender, so "by <seat>" is never a
  * field a writer fills in. What the cockpit observes is that record, not the exchange, and nothing here observes
- * whether the peer is there.
+ * whether the peer is there. The observer requires every tag it is given but admits direct messages too, and
+ * cannot be narrowed to broadcasts, so the record is the newest row of the answer sent to `AGENT:*`.
  *
  * It keeps the cockpit's read laws: every wire read is bounded and counted in flight for the liveness cadence,
  * a generation fence lets the newest pass land, a read through another profile's bridge first retires the held
@@ -27,6 +27,13 @@ class ExternalPeerRead extends Base {
      * @static
      */
     static EXCHANGE_TAG = 'external-peer-exchange'
+    /**
+     * How many of the newest rows carrying both tags one read searches for the broadcast. A full page of direct
+     * messages proves nothing about the rows beyond it, so it reads `unavailable`.
+     * @member {Number} EXCHANGE_SEARCH_LIMIT=20
+     * @static
+     */
+    static EXCHANGE_SEARCH_LIMIT = 20
 
     static config = {
         /**
@@ -46,22 +53,26 @@ class ExternalPeerRead extends Base {
     }
 
     /**
-     * @summary One peer's exchange fields from its observer read: the newest record's instant and sender, `none`
-     * for an answered empty page, `unavailable` for anything else (a refusal, an unwired verb, a failed read).
+     * @summary One peer's exchange fields from its observer read: the newest broadcast's instant and sender;
+     * `none` when the answer holds every match and no broadcast; `unavailable` for anything else (a refusal, an
+     * unwired verb, a failed read, a page that may hide a broadcast beyond it).
      * @param {Object|null} answer The observer read's answer, `null` when the read failed or had no verb.
      * @returns {{exchangeAt: String|null, exchangeBy: String|null, exchangeState: String}}
      */
     static exchange(answer) {
-        let messages = answer?.messages,
-            newest   = Array.isArray(messages) ? messages[0] : null;
+        let messages = Array.isArray(answer?.messages) ? answer.messages : null,
+            record   = messages?.find(message => message.to === 'AGENT:*');
 
-        if (!Array.isArray(messages)) {
-            return {exchangeAt: null, exchangeBy: null, exchangeState: 'unavailable'}
+        if (record) {
+            return {exchangeAt: record.sentAt ?? null, exchangeBy: record.from ?? null, exchangeState: 'recorded'}
         }
 
-        return newest
-            ? {exchangeAt: newest.sentAt ?? null, exchangeBy: newest.from ?? null, exchangeState: 'recorded'}
-            : {exchangeAt: null, exchangeBy: null, exchangeState: 'none'}
+        // Without a broadcast in the page, only a page holding every match proves there is none
+        return {
+            exchangeAt   : null,
+            exchangeBy   : null,
+            exchangeState: messages && (messages.length === 0 || answer.truncated === false) ? 'none' : 'unavailable'
+        }
     }
 
     /**
@@ -102,8 +113,8 @@ class ExternalPeerRead extends Base {
     }
 
     /**
-     * @summary One declared peer as a row: the declaration plus the exchange fields of the newest message tagged
-     * with its alias. A bridge without the mirror verb reads nothing, so the record stays `unavailable`.
+     * @summary One declared peer as a row: the declaration plus the exchange fields of its newest record among
+     * the rows carrying both tags. A bridge without the mirror verb reads nothing, so the record stays `unavailable`.
      * @param {Object}                                data
      * @param {Object|undefined}                      data.bridge The bridge this pass reads through
      * @param {AgentOS.view.fleet.cockpit.Controller} data.owner  The cockpit controller
@@ -113,10 +124,10 @@ class ExternalPeerRead extends Base {
     static async readPeer({bridge, owner, peer}) {
         let answer = typeof bridge?.fleetMailboxMirror === 'function'
             ? await ExternalPeerRead.wire(owner, () => bridge.fleetMailboxMirror({
-                limit         : 1,
+                limit         : ExternalPeerRead.EXCHANGE_SEARCH_LIMIT,
                 observer      : {scope: 'all'},
                 projection    : 'compact',
-                taggedConcepts: [ExternalPeerRead.aliasTag(peer.alias)]
+                taggedConcepts: [ExternalPeerRead.EXCHANGE_TAG, ExternalPeerRead.aliasTag(peer.alias)]
             }))
             : null;
 
