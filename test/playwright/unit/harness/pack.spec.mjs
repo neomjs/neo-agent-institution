@@ -712,7 +712,7 @@ test.describe('harness pack stage', () => {
                 version     : '0.0.0',
                 exports     : {'./runtime-generation': './ai/runtimeGeneration.mjs'},
                 scripts     : {'ai:server-neural-link': 'node ./ai/mcp/server/neural-link/run-bridge.mjs'},
-                dependencies: {'@chroma-core/default-embed': '^0.1.0'}
+                dependencies: {}
             }), 'utf8');
 
             return {brain, product, root}
@@ -1114,7 +1114,7 @@ test.describe('harness pack stage', () => {
     test('the URL-imported Fleet contract stages the product pin even without a bare import, and a missing product declaration refuses', () => {
         const
             pin                = 'github:neomjs/neo-agent-brain#' + 'a'.repeat(40),
-            brainPackageJson   = {dependencies: {'@chroma-core/default-embed': '1.0.0', 'neo-agent-brain': 'wrong-owner'}},
+            brainPackageJson   = {dependencies: {'neo-agent-brain': 'wrong-owner'}},
             productPackageJson = {dependencies: {'@fortawesome/fontawesome-free': '7.0.0', 'neo-agent-brain': pin}},
             scanned            = {brain: [], product: []};
 
@@ -1192,12 +1192,12 @@ test.describe('harness pack stage', () => {
             supplemental: NO_SUPPLEMENTAL
         })).toThrow(/owners disagree on chalk: brain \^5\.6\.2 vs product \^6\.0\.0/);
 
-        // supplemental names belong to an owner too
+        // supplemental names belong to an owner too; what an owner declares and nothing imports stays out
         expect(buildOrganismManifest({
             brainPackageJson  : {...brainPackageJson, dependencies: {...brainPackageJson.dependencies, '@chroma-core/default-embed': '1.0.0'}},
             productPackageJson: {...productPackageJson, dependencies: {...productPackageJson.dependencies, 'neo-agent-brain': 'github:neomjs/neo-agent-brain#contract'}, devDependencies: {...productPackageJson.devDependencies, '@fortawesome/fontawesome-free': '7.0.0'}},
             scanned           : {brain: [], product: []}
-        }).dependencies).toEqual({'@chroma-core/default-embed': '1.0.0', '@fortawesome/fontawesome-free': '7.0.0', 'neo-agent-brain': 'github:neomjs/neo-agent-brain#contract'});
+        }).dependencies).toEqual({'@fortawesome/fontawesome-free': '7.0.0', 'neo-agent-brain': 'github:neomjs/neo-agent-brain#contract'});
 
         // No Brain authority, no manifest — never a silently broken artifact (the pre-split
         // package.brain.json was optional; the Brain root's package.json is not).

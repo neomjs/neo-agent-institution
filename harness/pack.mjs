@@ -121,10 +121,9 @@ export function assertNoInstanceOverlays(stageDir) {
 }
 
 // Dependencies the bare-import scan cannot see, each under the OWNER whose manifest declares it:
-// the product's CSS-linked fonts and URL-imported public Fleet contract, plus the Chroma embed
-// provider the Brain resolves dynamically at runtime. Renderer paths never widen runtime policy.
+// the product's CSS-linked fonts and URL-imported public Fleet contract. Renderer paths never widen
+// runtime policy.
 export const SUPPLEMENTAL_DEPENDENCIES = Object.freeze({
-    brain  : Object.freeze(['@chroma-core/default-embed']),
     product: Object.freeze(['@fortawesome/fontawesome-free', 'neo-agent-brain'])
 });
 
@@ -360,7 +359,7 @@ export function collectBarePackages({files, rootDir}) {
  * @param {{brain: String[], product: String[]}} options.scanned Bare package names per staging owner.
  * @param {Object} options.productPackageJson Parsed product package.json.
  * @param {Object} options.brainPackageJson Parsed Brain-root package.json.
- * @param {{brain: String[], product: String[]}} [options.supplemental=SUPPLEMENTAL_DEPENDENCIES]
+ * @param {{brain: String[]|undefined, product: String[]|undefined}} [options.supplemental=SUPPLEMENTAL_DEPENDENCIES]
  * @param {String[]} [options.optionalLazy=OPTIONAL_LAZY_PACKAGES]
  * @param {Object} [options.ownerExceptions=OWNER_EXCEPTIONS]
  * @param {{brain: String, engine: String}} [options.cut] The cut's commits; pins `neo.mjs` and `neo-agent-brain`.
