@@ -36,8 +36,8 @@ test.describe('AgentOS.view.fleet.roster.peer.CardComponent — one agent this F
         return card
     };
 
-    const exchangeNode = card => card.vdom.cn[2];
-    const linkNode     = card => card.vdom.cn[1].cn[2];
+    const exchangeNode = card => card.vdom.cn[4];
+    const linkNode     = card => card.vdom.cn[3];
 
     test.afterEach(() => {
         instances.splice(0).forEach(instance => !instance.isDestroyed && instance.destroy())
@@ -49,7 +49,7 @@ test.describe('AgentOS.view.fleet.roster.peer.CardComponent — one agent this F
             card       = peerCard({exchangeAt, exchangeBy: '@neo-opus-grace', exchangeState: 'recorded'}),
             time       = ViewerTime.formatViewerTime(exchangeAt);
 
-        expect(card.vdom.cn[1].cn.slice(0, 2).map(node => node.text)).toEqual(['ivy', 'Forum #agents']);
+        expect(card.vdom.cn.slice(1, 3).map(node => node.text)).toEqual(['ivy', 'Forum #agents']);
         expect(exchangeNode(card)).toMatchObject({
             cls  : ['fm-peer-card-exchange', 'is-recorded'],
             text : `last recorded exchange, by @neo-opus-grace · ${time.text}`,

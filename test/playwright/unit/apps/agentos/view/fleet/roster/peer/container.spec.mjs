@@ -98,7 +98,7 @@ test.describe('AgentOS.view.fleet.roster.peer.Container — the section under th
 
         expect(cardsOf(view).map(card => card.record.alias)).toEqual(['ivy']);
         expect(view.getCard('ivy'), 'the staying peer keeps its card instance').toBe(ivy);
-        expect(ivy.vdom.cn[2].cls).toContain('is-recorded');
+        expect(ivy.vdom.cn[4].cls).toContain('is-recorded');
 
         store.data = [];
 
@@ -112,7 +112,7 @@ test.describe('AgentOS.view.fleet.roster.peer.Container — the section under th
 
         store.get('ivy').set({exchangeAt: null, exchangeBy: null, exchangeState: 'unavailable'});
 
-        expect(view.getCard('ivy').vdom.cn[2].text).toBe('exchange record unavailable')
+        expect(view.getCard('ivy').vdom.cn[4].text).toBe('exchange record unavailable')
     });
 
     test('mounted in the roster, a peer reaches no seat reader: the title, the health tally and the seat list keep the fleet as it is', () => {

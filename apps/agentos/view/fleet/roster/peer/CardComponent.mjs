@@ -49,13 +49,11 @@ class CardComponent extends Component {
          */
         _vdom:
         {cn: [
-            {cls: ['fm-peer-card-kicker'], text: 'External peer · not run by this Fleet'},
-            {cls: ['fm-peer-card-head'], cn: [
-                {tag: 'span', cls: ['fm-peer-card-alias']},
-                {tag: 'span', cls: ['fm-peer-card-channel']},
-                {tag: 'span', cls: ['fm-peer-card-link'], removeDom: true}
-            ]},
-            {cls: ['fm-peer-card-exchange']}
+            {tag: 'span', cls: ['fm-peer-card-kicker'], text: 'External peer · not run by this Fleet'},
+            {tag: 'span', cls: ['fm-peer-card-alias']},
+            {tag: 'span', cls: ['fm-peer-card-channel']},
+            {tag: 'span', cls: ['fm-peer-card-link'], removeDom: true},
+            {tag: 'span', cls: ['fm-peer-card-exchange']}
         ]}
     }
 
@@ -79,12 +77,12 @@ class CardComponent extends Component {
             vdom     = me.vdom,
             line     = CardComponent.exchangeLine(record);
 
-        vdom.cn[1].cn[0].text = record?.alias   ?? '';
-        vdom.cn[1].cn[1].text = record?.channel ?? '';
-        vdom.cn[1].cn[2]      = CardComponent.linkNode(record);
-        vdom['aria-label']    = record ? `External peer ${record.alias}` : null;
+        vdom.cn[1].text    = record?.alias   ?? '';
+        vdom.cn[2].text    = record?.channel ?? '';
+        vdom.cn[3]         = CardComponent.linkNode(record);
+        vdom['aria-label'] = record ? `External peer ${record.alias}` : null;
 
-        Object.assign(vdom.cn[2], {cls: ['fm-peer-card-exchange', `is-${line.state}`], text: line.text, title: line.title});
+        Object.assign(vdom.cn[4], {cls: ['fm-peer-card-exchange', `is-${line.state}`], text: line.text, title: line.title});
 
         me.update()
     }

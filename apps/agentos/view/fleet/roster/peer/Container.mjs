@@ -1,5 +1,4 @@
 import CardComponent from './CardComponent.mjs';
-import Component     from '../../../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container     from '../../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 
 /**
@@ -40,24 +39,15 @@ class PeerSection extends Container {
          */
         hidden: true,
         /**
-         * The section head and the card row. Each card says itself that the Fleet does not run it, because a
-         * cold reader meets one card, not the head.
+         * The card row, with no head of its own: every pixel here comes out of the seat list above, and each card
+         * says itself that the Fleet does not run it, which is where a cold reader looks.
          * @member {Object[]} items
          */
         items: [{
-            module   : Component,
-            cls      : ['fm-peer-section-head'],
-            flex     : 'none',
-            reference: 'peer-head',
-            vdom     : {cn: [
-                {tag: 'span', cls: ['fm-peer-section-title'], text: 'External peers'},
-                {tag: 'span', cls: ['fm-peer-section-note'], text: 'agents on other platforms your seats exchange requests with'}
-            ]}
-        }, {
             ntype    : 'container',
             cls      : ['fm-peer-cards'],
             flex     : 'none',
-            layout   : {ntype: 'hbox', align: 'start', wrap: 'wrap'},
+            layout   : {ntype: 'vbox', align: 'stretch'},
             reference: 'peer-cards'
         }],
         /**

@@ -648,10 +648,10 @@ apps/agentos/view/fleet/roster/card/Controller.mjs
     6be0a97126831188336d056730b994353b18fc3a
 
 apps/agentos/view/fleet/roster/peer/CardComponent.mjs
-    3031a216a9abf98a5c4b86b13994b23cc9945e0b
+    3ad7ad4d390903d504e2909f691e3c7ad23376ec
 
 apps/agentos/view/fleet/roster/peer/Container.mjs
-    e5f782074ed9647965317cc3ca32be74cd638c85
+    b6d026e075924b32563c135346e5efc8d23f73bf
 
 apps/agentos/view/fleet/shared/FamilyRailComponent.mjs
     e96c03ae221cb5fd75f90ead1d74714ca93e5161
@@ -846,10 +846,10 @@ resources/css/src/apps/agentos/fleet/roster/card/Container.css
     3d6a3caccded28ff8ecaab5296d30a28e7a6ccb3
 
 resources/css/src/apps/agentos/fleet/roster/peer/CardComponent.css
-    6302d00fadac4be5ac81f512d4741df041dbd2b5
+    e5605cd82b7da61640b0e2be8341a6e7ce5a490c
 
 resources/css/src/apps/agentos/fleet/roster/peer/Container.css
-    cd885d0ff8bd20710eac22b7d795aacaeb693d13
+    ffd0ec4014df58c787119a4a52b24e6973d589a5
 
 resources/css/src/apps/agentos/fleet/shared/FamilyRailComponent.css
     e2f141eb5197898a3372695fb3488124f6ee0c81

@@ -1,33 +1,28 @@
-/* External peer card — deliberately NOT the agent card's anatomy: no family rail, no avatar,
-   no state dot, no controls. A dashed edge on the transparent ground says "outside this Fleet" before
-   any word does; the kicker says it in words. Token-only. */
+/* External peer card — deliberately NOT the agent card's anatomy: no family rail, no avatar, no state dot,
+   no controls. One row per peer, wrapping only on a narrow pane, because its height comes out of the seat
+   list. A dashed edge on the transparent ground says "outside this Fleet" before any word does; the kicker
+   says it in words. Token-only. */
 .fm-peer-card {
-    display       : flex;
-    flex          : 1 1 240px;
-    flex-direction: column;
-    gap           : var(--fm-space-1);
-    min-width     : 240px;
-    max-width     : 410px;   /* the seat list's minItemWidth: a peer card never outgrows a seat card */
-    padding       : var(--fm-space-3);
-    border        : 1px dashed var(--fm-line);
-    border-radius : 9px;
-    background    : transparent;
-    font          : var(--fm-text-body);
-    color         : var(--fm-ink-dim);
+    display      : flex;
+    flex-wrap    : wrap;
+    align-items  : baseline;
+    column-gap   : var(--fm-space-3);
+    row-gap      : var(--fm-space-1);
+    min-width    : 0;
+    padding      : var(--fm-space-2) var(--fm-space-3);
+    border       : 1px dashed var(--fm-line);
+    border-radius: 9px;
+    background   : transparent;
+    font         : var(--fm-text-body);
+    color        : var(--fm-ink-dim);
 }
 
+/* the words that say what the row is not: the dim ink, never the faint one */
 .fm-peer-card-kicker {
     font          : var(--fm-text-micro);
     letter-spacing: .08em;
     text-transform: uppercase;
-    color         : var(--fm-ink-faint);
-}
-
-.fm-peer-card-head {
-    display    : flex;
-    flex-wrap  : wrap;
-    align-items: baseline;
-    column-gap : var(--fm-space-2);
+    color         : var(--fm-ink-dim);
 }
 
 .fm-peer-card-alias {
@@ -35,7 +30,7 @@
     color: var(--fm-ink);
 }
 
-/* the link closes the head row and truncates within the card, never widening it */
+/* the link truncates within the row, never widening it */
 .fm-peer-card-link {
     min-width    : 0;
     max-width    : 100%;
