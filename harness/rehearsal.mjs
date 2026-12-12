@@ -7,13 +7,16 @@ import path        from 'node:path';
  * @module harness/rehearsal
  * @summary The pre-install rehearsal (`NEO_HARNESS_REHEARSAL=1`): a windowless arm of the isolated Brain smoke. A
  * candidate's own host boots its organism exactly as `smoke:brain` does, a packaged run in its runtime generation
- * with the host lanes gated off, then runs the organism's seat journey (`ai/services/fleet/seatJourney.mjs`) against
- * that fleet. Start, Stop, Start again, an unclean Fleet restart and recovery run where the 10-18 install failed only
- * after the swap: launch admission, the Bridge-token owner and custody recovery exist only on the generation path.
+ * with the host lanes gated off, probes both own-mode MCP servers (`memory-core`, `knowledge-base`) once via their
+ * `healthcheck` tool, runs the organism's seat journey (`ai/services/fleet/seatJourney.mjs`) against that fleet,
+ * and records the first own-mode backup's outcome (`exitCode` and first error line on failure). Start, Stop, Start
+ * again, an unclean Fleet restart and recovery run where the 10-18 install failed only after the swap: launch
+ * admission, the Bridge-token owner and custody recovery exist only on the generation path.
  *
- * This module holds what needs no Electron: the arm's gate, the stand-in's runtime, the candidate's identity and
- * the receipt. The verdict lands beside a packaged artifact as `<artifact>.rehearsal.json`, so an installer can ask
- * whether this exact candidate was rehearsed.
+ * This module holds what needs no Electron: the arm's gate, the stand-in's runtime, the candidate's identity, the
+ * MCP server health and first-backup row checks, and the receipt. The verdict lands beside a packaged artifact as
+ * `<artifact>.rehearsal.json` with one row per server (`servers`), one row for the first backup (`backup`), the seat
+ * journey rows, and the post-restart Start offers, so an installer can ask whether this exact candidate was rehearsed.
  * @see harness/walkControl.mjs
  */
 
@@ -41,6 +44,26 @@ export const REHEARSAL_FAMILIES = Object.freeze(['claude-desktop', 'codex-deskto
  * @type {String}
  */
 export const REHEARSAL_VIEWER = '@neo-rehearsal';
+
+/**
+ * The own-mode MCP servers a rehearsal asks for health once after boot, with the Chroma collections each server must
+ * open to pass. Missing embedding or summary providers degrade health honestly in an isolated rehearsal and must not
+ * fail a healthy build.
+ * @type {ReadonlyArray<{id: String, path: String, requiredCollections: String[]}>}
+ */
+export const REHEARSAL_SERVERS = Object.freeze([
+    Object.freeze({id: 'memory-core',    path: '/mc/mcp', requiredCollections: Object.freeze(['memories', 'summaries'])}),
+    Object.freeze({id: 'knowledge-base', path: '/kb/mcp', requiredCollections: Object.freeze(['knowledgeBase'])})
+]);
+
+const
+    BACKUP_START_MARKER = '[ProcessSupervisor] Starting agent OS backup',
+    BACKUP_END_PATTERN  = /\[ProcessSupervisor\] agent OS backup (?:exited with code|failed during|completed successfully)/,
+    BACKUP_ERROR_PREFIX = /^\[[^\]]+\]\s+\[PID:\d+\]\s+\[ERROR\]\s+\[ProcessSupervisor\]\s+/,
+    OTHER_TASK_LINE     = /^(?:Starting |.* (?:exited with code \d+|completed successfully|failed during |exceeded max runtime))/,
+    BENIGN_STDERR_LINE  = /^\[Neo\.ai\.ConfigProvider\]\s+Loaded\b/,
+    ERROR_SIGNAL_LINE   = /(?:❌|\bError\b|Failed\b|Exception\b|TypeError\b|ReferenceError\b|RangeError\b|SyntaxError\b|ECONN|ENOENT|EACCES|EPERM)/i,
+    MCP_ACCEPT          = 'application/json, text/event-stream';
 
 /**
  * @summary Whether this boot rehearses. The rehearsal acts only in the isolated Brain smoke, whose organism owns its
@@ -277,16 +300,455 @@ export async function readStartOffers({client, mapRows, seatIds}) {
 }
 
 /**
- * @summary The rehearsal's verdict. Every journey row must pass, and after the unclean restart the roster must offer
- * Start for every seat that was recovered. A failure names its seat, family and step, so a red candidate reads as
- * the defect it carries.
+ * @summary Parses a JSON or Streamable-HTTP SSE `data:` envelope without throwing on non-JSON text.
+ * @param {String} text
+ * @returns {Object|null}
+ * @private
+ */
+function parseMcpEnvelope(text) {
+    if (typeof text !== 'string' || !text.trim()) {
+        return null
+    }
+
+    try {
+        return JSON.parse(text)
+    } catch {}
+
+    for (const line of text.split(/\r?\n/)) {
+        if (!line.startsWith('data:')) continue;
+
+        try {
+            return JSON.parse(line.slice(5).trim())
+        } catch {}
+    }
+
+    return null
+}
+
+/**
+ * @summary Calls an own-mode MCP server's `healthcheck` tool once over Streamable HTTP JSON-RPC 2.0 within a single
+ * total deadline, closing the opened MCP session under a bounded close timeout (`min(timeoutMs, 2000ms)`) before returning.
  * @param {Object}      options
- * @param {Object}      options.journey `{ok, rows}` from the seat journey.
- * @param {Object|null} options.offers  From {@link readStartOffers} after the restart; `null` when it never ran.
+ * @param {String|null} [options.bearerToken=null] Seat-token bearer credential for own-mode auth.
+ * @param {Function}    [options.fetchFn=fetch] HTTP client seam.
+ * @param {Number}      [options.timeoutMs=15000] Total budget for initialize + healthcheck call.
+ * @param {String}      options.url Full Streamable HTTP endpoint (e.g. `http://127.0.0.1:<port>/kb/mcp`).
+ * @returns {Promise<Object>} Parsed healthcheck payload.
+ */
+export async function callMcpHealthcheck({bearerToken = null, fetchFn = fetch, timeoutMs = 15_000, url}) {
+    const
+        controller = new AbortController(),
+        timer      = setTimeout(() => controller.abort(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs),
+        headers    = sessionId => ({
+            Accept        : MCP_ACCEPT,
+            'Content-Type': 'application/json',
+            ...(bearerToken ? {Authorization: `Bearer ${bearerToken}`} : {}),
+            ...(sessionId ? {'mcp-session-id': sessionId} : {})
+        }),
+        postJson   = async (body, sessionId = null) => {
+            const response = await fetchFn(url, {
+                body   : JSON.stringify(body),
+                headers: headers(sessionId),
+                method : 'POST',
+                signal : controller.signal
+            });
+
+            const text = await response.text();
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}${text ? `: ${text.trim().slice(0, 200)}` : ''}`)
+            }
+
+            return {envelope: parseMcpEnvelope(text), response, text}
+        };
+
+    let sessionId = null;
+
+    try {
+        const init = await postJson({
+            id     : 1,
+            jsonrpc: '2.0',
+            method : 'initialize',
+            params : {
+                capabilities   : {},
+                clientInfo     : {name: 'neo-harness-rehearsal', version: '1.0.0'},
+                protocolVersion: '2025-03-26'
+            }
+        });
+
+        if (init.envelope?.error) {
+            throw new Error(init.envelope.error.message || 'MCP initialize failed')
+        }
+
+        sessionId = init.response.headers?.get?.('mcp-session-id') ?? null;
+
+        await fetchFn(url, {
+            body   : JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
+            headers: headers(sessionId),
+            method : 'POST',
+            signal : controller.signal
+        }).catch(() => {});
+
+        if (controller.signal.aborted) {
+            throw controller.signal.reason || new Error(`timed out after ${timeoutMs}ms`)
+        }
+
+        const call = await postJson({
+            id     : 2,
+            jsonrpc: '2.0',
+            method : 'tools/call',
+            params : {arguments: {}, name: 'healthcheck'}
+        }, sessionId);
+
+        if (!call.envelope) {
+            throw new Error('healthcheck returned a non-JSON MCP response')
+        }
+
+        if (call.envelope.error) {
+            throw new Error(call.envelope.error.message || 'MCP healthcheck call failed')
+        }
+
+        const
+            result     = call.envelope.result,
+            structured = result?.structuredContent,
+            textBlock  = Array.isArray(result?.content)
+                ? result.content.find(item => item?.type === 'text' && typeof item.text === 'string')?.text ?? ''
+                : '';
+
+        if (structured && typeof structured === 'object' && ('status' in structured || 'database' in structured)) {
+            return structured
+        }
+
+        const parsedText = parseMcpEnvelope(textBlock);
+
+        if (parsedText && typeof parsedText === 'object' && ('status' in parsedText || 'database' in parsedText)) {
+            return parsedText
+        }
+
+        if (result?.isError) {
+            throw new Error(textBlock.trim() || 'healthcheck tool returned an error')
+        }
+
+        throw new Error('healthcheck returned no structured health payload')
+    } catch (error) {
+        if (controller.signal.aborted) {
+            throw new Error(controller.signal.reason?.message || `timed out after ${timeoutMs}ms`)
+        }
+
+        throw error
+    } finally {
+        clearTimeout(timer);
+
+        if (sessionId) {
+            await fetchFn(url, {
+                headers: headers(sessionId),
+                method : 'DELETE',
+                signal : AbortSignal.timeout(Math.min(timeoutMs, 2_000))
+            }).catch(() => {})
+        }
+    }
+}
+
+/**
+ * @summary Evaluates one own-mode MCP server's healthcheck payload into a rehearsal receipt row. A missing embedding
+ * or summary provider legitimately leaves `status: 'degraded'` in an isolated rehearsal and passes as long as the
+ * server connects to its database and opens every required collection cleanly.
+ * @param {Object}      options
+ * @param {String|null} [options.error=null] Transport, timeout, or protocol error when no payload arrived.
+ * @param {Object|null} [options.payload=null] Parsed `healthcheck` tool payload.
+ * @param {String[]}    options.requiredCollections Collection keys required under `database.connection.collections`.
+ * @param {String}      options.server Server identifier (`memory-core` or `knowledge-base`).
+ * @returns {{collections: Object|null, connected: Boolean, error: String|null, ok: Boolean, server: String, status: String}}
+ */
+export function evaluateServerHealth({error = null, payload = null, requiredCollections, server}) {
+    if (error) {
+        return {collections: null, connected: false, error: String(error), ok: false, server, status: 'unreachable'}
+    }
+
+    if (!payload || typeof payload !== 'object') {
+        return {collections: null, connected: false, error: 'healthcheck returned no payload', ok: false, server, status: 'invalid'}
+    }
+
+    const
+        connection  = payload.database?.connection ?? null,
+        connected   = connection?.connected === true,
+        collections = connection?.collections ?? null,
+        details     = Array.isArray(payload.details) ? payload.details.filter(line => typeof line === 'string') : [],
+        status      = typeof payload.status === 'string' ? payload.status : 'unknown';
+
+    if (!connected) {
+        const reason = details.find(line => /database|chroma|connect|access/i.test(line))
+            || connection?.error
+            || 'database connection is not connected';
+
+        return {collections, connected: false, error: reason, ok: false, server, status}
+    }
+
+    const collectionDetailError = details.find(line => /^Failed to access collections:/i.test(line)) ?? null;
+
+    if (!collections || typeof collections !== 'object') {
+        const reason = collectionDetailError || 'healthcheck reported no collections';
+
+        return {collections: null, connected: true, error: reason, ok: false, server, status}
+    }
+
+    const collectionErrors = [];
+
+    for (const key of requiredCollections) {
+        const entry = collections[key];
+
+        if (entry?.error) {
+            collectionErrors.push(entry.error)
+        } else if (entry?.exists !== true) {
+            collectionErrors.push(`required collection '${entry?.name || key}' is missing`)
+        }
+    }
+
+    if (collectionDetailError || collectionErrors.length > 0) {
+        const reason = collectionDetailError || `Failed to access collections: ${collectionErrors.join('; ')}`;
+
+        return {collections, connected: true, error: reason, ok: false, server, status}
+    }
+
+    if (status === 'unhealthy') {
+        const reason = details.find(line => !/embedding|summarization|summary provider/i.test(line))
+            || details[0]
+            || 'server reported unhealthy';
+
+        return {collections, connected: true, error: reason, ok: false, server, status}
+    }
+
+    return {collections, connected: true, error: null, ok: true, server, status}
+}
+
+/**
+ * @summary Probes every declared own-mode MCP server once via `healthcheck` and returns one receipt row per server.
+ * A server that fails to answer within `timeoutMs` becomes a failed row naming that server and its error.
+ * @param {Object}        options
+ * @param {String|null}   [options.bearerToken=null] Seat-token bearer credential for own-mode auth.
+ * @param {Function}      [options.fetchFn=fetch] HTTP client seam.
+ * @param {String|null}   options.localPlaneBase Own-mode loopback plane base URL (`http://127.0.0.1:<port>`).
+ * @param {ReadonlyArray} [options.servers=REHEARSAL_SERVERS] Server definitions to probe.
+ * @param {Number}        [options.timeoutMs=15000] Per-server probe budget.
+ * @returns {Promise<Object[]>}
+ */
+export async function probeServerHealthRows({
+    bearerToken = null,
+    fetchFn     = fetch,
+    localPlaneBase,
+    servers     = REHEARSAL_SERVERS,
+    timeoutMs   = 15_000
+}) {
+    if (!localPlaneBase) {
+        return servers.map(({id, requiredCollections}) => evaluateServerHealth({
+            error : 'the own-mode local plane base is absent',
+            requiredCollections,
+            server: id
+        }))
+    }
+
+    const base = localPlaneBase.replace(/\/+$/, '');
+
+    return Promise.all(servers.map(async ({id, path: endpointPath, requiredCollections}) => {
+        try {
+            const payload = await callMcpHealthcheck({
+                bearerToken,
+                fetchFn,
+                timeoutMs,
+                url: `${base}${endpointPath}`
+            });
+
+            return evaluateServerHealth({payload, requiredCollections, server: id})
+        } catch (error) {
+            return evaluateServerHealth({error: error.message, requiredCollections, server: id})
+        }
+    }))
+}
+
+/**
+ * @summary Extracts the first error line emitted by the first own-mode backup run from the orchestrator log.
+ * @param {String} logText Contents of `orchestrator.log`.
+ * @returns {String|null}
+ */
+export function extractBackupFirstErrorLine(logText) {
+    if (typeof logText !== 'string' || !logText) {
+        return null
+    }
+
+    const
+        lines    = logText.split(/\r?\n/),
+        startIdx = lines.findIndex(line => line.includes(BACKUP_START_MARKER));
+
+    if (startIdx === -1) {
+        return null
+    }
+
+    let endIdx = lines.length;
+
+    for (let i = startIdx + 1; i < lines.length; i++) {
+        if (BACKUP_END_PATTERN.test(lines[i])) {
+            endIdx = i;
+            break
+        }
+    }
+
+    const candidates = [];
+
+    for (let i = startIdx + 1; i < endIdx; i++) {
+        const line = lines[i];
+
+        if (!BACKUP_ERROR_PREFIX.test(line)) continue;
+
+        const message = line.replace(BACKUP_ERROR_PREFIX, '').trim();
+
+        if (message && !OTHER_TASK_LINE.test(message) && !BENIGN_STDERR_LINE.test(message)) {
+            candidates.push(message)
+        }
+    }
+
+    if (candidates.length > 0) {
+        return candidates.find(line => ERROR_SIGNAL_LINE.test(line)) ?? candidates[0]
+    }
+
+    if (endIdx < lines.length && lines[endIdx].includes('failed during')) {
+        return lines[endIdx].replace(BACKUP_ERROR_PREFIX, '').trim() || null
+    }
+
+    return null
+}
+
+/**
+ * @summary Reads the first own-mode backup's durable task state from `orchestrator-state.json` and, on failure, its
+ * first error line from `orchestrator.log`. Returns `null` while the first backup has not yet settled.
+ * @param {Object}      options
+ * @param {String|null} [options.logPath=null] Path to `orchestrator.log`.
+ * @param {String}      options.statePath Path to `orchestrator-state.json`.
+ * @returns {{completed: Boolean, error: String|null, exitCode: Number|null, ok: Boolean, status: String}|null}
+ */
+export function readFirstBackupOutcome({logPath = null, statePath}) {
+    let parsed = null;
+
+    try {
+        if (statePath && fs.existsSync(statePath)) {
+            parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+        }
+    } catch {
+        return null
+    }
+
+    const backup = parsed?.backup;
+
+    if (!backup || typeof backup !== 'object') {
+        return null
+    }
+
+    if (backup.lastSuccessAt && !backup.lastErrorAt && !backup.failureStreakStartedAt && backup.lastExitCode === 0) {
+        return {completed: true, error: null, exitCode: 0, ok: true, status: 'ok'}
+    }
+
+    if (backup.lastErrorAt || backup.failureStreakStartedAt || (typeof backup.lastExitCode === 'number' && backup.lastExitCode !== 0)) {
+        let firstErrorLine = null;
+
+        try {
+            if (logPath && fs.existsSync(logPath)) {
+                firstErrorLine = extractBackupFirstErrorLine(fs.readFileSync(logPath, 'utf8'))
+            }
+        } catch {}
+
+        return {
+            completed: true,
+            error    : firstErrorLine || 'backup failed without an error line',
+            exitCode : typeof backup.lastExitCode === 'number' ? backup.lastExitCode : null,
+            ok       : false,
+            status   : 'failed'
+        }
+    }
+
+    if (backup.running === true) {
+        return null
+    }
+
+    if (backup.lastCompletionAt) {
+        return {
+            completed: true,
+            error    : 'the first backup completed without succeeding',
+            exitCode : typeof backup.lastExitCode === 'number' ? backup.lastExitCode : null,
+            ok       : false,
+            status   : 'skipped'
+        }
+    }
+
+    return null
+}
+
+/**
+ * @summary Waits within the rehearsal budget for the first own-mode backup to settle and returns its receipt row.
+ * @param {Object}      options
+ * @param {String|null} [options.logPath=null] Path to `orchestrator.log`.
+ * @param {Number}      [options.pollMs=200] Poll interval while the first backup is still running.
+ * @param {String}      options.statePath Path to `orchestrator-state.json`.
+ * @param {Number}      [options.timeoutMs=30000] Wait budget before reporting a timeout failure row.
+ * @returns {Promise<{completed: Boolean, error: String|null, exitCode: Number|null, ok: Boolean, status: String}>}
+ */
+export async function awaitFirstBackupOutcome({logPath = null, pollMs = 200, statePath, timeoutMs = 30_000}) {
+    const deadline = Date.now() + timeoutMs;
+
+    while (true) {
+        const outcome = readFirstBackupOutcome({logPath, statePath});
+
+        if (outcome) {
+            return outcome
+        }
+
+        if (Date.now() >= deadline) {
+            let running = false;
+
+            try {
+                if (statePath && fs.existsSync(statePath)) {
+                    running = JSON.parse(fs.readFileSync(statePath, 'utf8'))?.backup?.running === true
+                }
+            } catch {}
+
+            return {
+                completed: false,
+                error    : running
+                    ? `the first backup did not finish within ${timeoutMs}ms`
+                    : `the first backup did not run within ${timeoutMs}ms`,
+                exitCode: null,
+                ok      : false,
+                status  : running ? 'running' : 'pending'
+            }
+        }
+
+        await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(10, deadline - Date.now()))))
+    }
+}
+
+/**
+ * @summary The rehearsal's verdict. Every server health row, first-backup row, and journey row must pass, and after
+ * the unclean restart the roster must offer Start for every seat that was recovered. Each failure names its surface
+ * and error so a red candidate reads as the defect it carries.
+ * @param {Object}        options
+ * @param {Object|null}   [options.backup=null] First own-mode backup outcome row from {@link awaitFirstBackupOutcome}.
+ * @param {Object}        options.journey `{ok, rows}` from the seat journey.
+ * @param {Object|null}   options.offers  From {@link readStartOffers} after the restart; `null` when it never ran.
+ * @param {Object[]}      [options.servers=[]] Own-mode server health rows from {@link probeServerHealthRows}.
  * @returns {{failures: String[], ok: Boolean}}
  */
-export function judgeRehearsal({journey, offers}) {
-    const failures = journey.rows.filter(row => !row.ok).map(row => `${row.seat} (${row.family}) ${row.step}: ${row.reason}`);
+export function judgeRehearsal({backup = null, journey, offers, servers = []}) {
+    const failures = [];
+
+    servers.filter(row => !row.ok).forEach(row => {
+        failures.push(`server (${row.server}) health: ${row.error}`)
+    });
+
+    if (backup && !backup.ok) {
+        failures.push(`backup (exit ${backup.exitCode ?? 'unknown'}): ${backup.error}`)
+    }
+
+    journey.rows.filter(row => !row.ok).forEach(row => {
+        failures.push(`${row.seat} (${row.family}) ${row.step}: ${row.reason}`)
+    });
 
     journey.rows.filter(row => row.step === 'recover').forEach(row => {
         const offer = offers?.[row.seat];
@@ -298,34 +760,39 @@ export function judgeRehearsal({journey, offers}) {
 }
 
 /**
- * @summary Runs the organism's seat journey against the smoke's own Fleet, and reads the roster's Start offer for each
- * seat right after the unclean restart, before the journey starts it again. The harness owns every process: `reboot`
- * stops its Fleet uncleanly, awaits `beforeBoot`, boots a fresh one on the same root and returns its wire client.
- * @param {Object}   options
- * @param {Number}   options.bridgePort The run's Bridge port.
- * @param {Object}   options.client     The first Fleet's wire client.
- * @param {Function} [options.log]
- * @param {Function} options.mapRows    For {@link readStartOffers}.
- * @param {Object}   options.organism   `{runSeatJourney}` from the candidate's organism.
- * @param {Function} options.reboot     `async ({beforeBoot}) => client`.
- * @param {Object[]} options.seats      From {@link rehearsalSeats}.
- * @returns {Promise<{journey: Object, offers: Object|null, verdict: Object}>}
+ * @summary Probes own-mode MCP server health once, runs the organism's seat journey against the smoke's own Fleet,
+ * reads the roster's Start offer for each seat right after the unclean restart, and reads the first own-mode backup's
+ * outcome before computing the rehearsal verdict.
+ * @param {Object}        options
+ * @param {Function|null} [options.backup=null] `async () => backupRow` reading the first own-mode backup outcome.
+ * @param {Number}        options.bridgePort The run's Bridge port.
+ * @param {Object}        options.client     The first Fleet's wire client.
+ * @param {Function}      [options.log]
+ * @param {Function}      options.mapRows    For {@link readStartOffers}.
+ * @param {Object}        options.organism   `{runSeatJourney}` from the candidate's organism.
+ * @param {Function|null} [options.probeServers=null] `async () => serverRows` probing MC + KB health once.
+ * @param {Function}      options.reboot     `async ({beforeBoot}) => client`.
+ * @param {Object[]}      options.seats      From {@link rehearsalSeats}.
+ * @returns {Promise<{backup: Object|null, journey: Object, offers: Object|null, servers: Object[], verdict: Object}>}
  */
-export async function runRehearsal({bridgePort, client, log = () => {}, mapRows, organism, reboot, seats}) {
+export async function runRehearsal({backup = null, bridgePort, client, log = () => {}, mapRows, organism, probeServers = null, reboot, seats}) {
     let offers = null;
 
-    const journey = await organism.runSeatJourney({
-        bridgePort,
-        fleet       : client,
-        log,
-        restartFleet: async ({beforeBoot}) => {
-            const next = await reboot({beforeBoot});
+    const
+        servers = probeServers ? await probeServers() : [],
+        journey = await organism.runSeatJourney({
+            bridgePort,
+            fleet       : client,
+            log,
+            restartFleet: async ({beforeBoot}) => {
+                const next = await reboot({beforeBoot});
 
-            offers = await readStartOffers({client: next, mapRows, seatIds: seats.map(seat => seat.definition.id)});
-            return next
-        },
-        seats
-    });
+                offers = await readStartOffers({client: next, mapRows, seatIds: seats.map(seat => seat.definition.id)});
+                return next
+            },
+            seats
+        }),
+        backupRow = backup ? await backup() : null;
 
-    return {journey, offers, verdict: judgeRehearsal({journey, offers})}
+    return {backup: backupRow, journey, offers, servers, verdict: judgeRehearsal({backup: backupRow, journey, offers, servers})}
 }

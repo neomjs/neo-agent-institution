@@ -201,6 +201,7 @@ export function loadOwnModeContracts({runtimeRoot} = {}) {
         assertLoopbackPlaneBase       : ingress.assertLoopbackPlaneBase,
         ensureOwnModeSeatTokenRegistry: provisioner.ensureOwnModeSeatTokenRegistry,
         normalizeLoopbackPlaneBase    : ingress.normalizeLoopbackPlaneBase,
+        provisionOwnModeSeatToken     : provisioner.provisionOwnModeSeatToken,
         startLoopbackPlaneIngress     : ingress.startLoopbackPlaneIngress
     }));
 

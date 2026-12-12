@@ -74,6 +74,7 @@ import {
     resolveProductBrainPlan,
     resolveSmokeRoot,
     loadFleetRuntimeContracts,
+    loadOwnModeContracts,
     RENEWED_CREDENTIAL_REFUSALS,
     RETRYABLE_BOOT_REFUSALS,
     retryBrainBoot,
@@ -91,7 +92,10 @@ import {
 } from './brain.mjs';
 import {createSmokeSafeStorage, FIXTURE_PLANE_ID, startFixturePlane} from './fixturePlane.mjs';
 import {
+    awaitFirstBackupOutcome,
+    probeServerHealthRows,
     REHEARSAL_FAMILIES,
+    REHEARSAL_VIEWER,
     readCheckoutIdentity,
     readOrganismIdentity,
     rehearsalFleetEnv,
@@ -1888,15 +1892,18 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
     brainState.smokeFleet = {child: fleet, profile: fleetProfile};
 
     return {
-        bridgePort : brainState.smokeBridgePort,
+        bridgePort         : brainState.smokeBridgePort,
         chromaPort,
         fleetPort,
         isolationRoot,
+        orchestratorDataDir: resolved.orchestratorDataDir,
+        planeId            : (profile.NEO_PLANE_ID || 'neo-local-canonical').trim(),
         ...(localPlane ? {
             kbPort        : localPlane.kbPort,
             localPlaneBase: localPlane.localPlaneBase,
             localPlanePort: localPlane.localPlanePort,
-            mcPort        : localPlane.mcPort
+            mcPort        : localPlane.mcPort,
+            registryPath  : localPlane.registryPath
         } : {}),
         matrixViolations,
         mode       : plan.mode,
@@ -2080,8 +2087,11 @@ async function runRehearsalArm() {
 
         // A failed boot settles as a verdict, the way the smoke's own boot does, so teardown never rethrows it.
         brainBootPromise = bootSmokeBrain({extraEnv, fleetReadyMs: REHEARSAL_FLEET_READY_MS, beforeFleet: async (profile, resolved) => {
-            // Every rehearsal starts from an empty Fleet: a seat a reused root kept would carry an earlier run's configs
+            // Every rehearsal starts from a clean Fleet and orchestrator state so a reused smoke root never carries
+            // an earlier run's seat configs, backup schedule timestamps, or failure logs into this candidate's verdict.
             rmSync(resolved.fleetDataDir, {force: true, recursive: true});
+            rmSync(resolved.orchestratorDataDir, {force: true, recursive: true});
+            rmSync(resolved.backupPath, {force: true, recursive: true});
             await runBrainScript({env: profile, label: 'the rehearsal viewer seed', repoRoot: agentosRuntimeRoot, script: viewerSeedScript()});
             seats.forEach(({definition, repo}) => journeyModule.seedSeatCheckout({agentId: definition.id, managedRoot: profile.NEO_FLEET_AGENTS_ROOT, repoSlug: repo.repoSlug}))
         }}).catch(error => ({error: error.message, up: false}));
@@ -2155,9 +2165,33 @@ async function runRehearsalArm() {
                 return connect()
             };
 
-        const result = await runRehearsal({bridgePort: nlPort, client: connect(), log: brainLog, mapRows, organism: journeyModule, reboot, seats});
+        const
+            {provisionOwnModeSeatToken} = await loadOwnModeContracts({runtimeRoot: agentosRuntimeRoot}),
+            probeServers                = async () => {
+                const token = boot.registryPath
+                    ? (await provisionOwnModeSeatToken({
+                        agentIdentityNodeId: `AGENT_IDENTITY:${REHEARSAL_VIEWER}`,
+                        planeId            : boot.planeId,
+                        registryPath       : boot.registryPath,
+                        seatId             : 'rehearsal-health'
+                    })).token
+                    : null;
 
-        Object.assign(receipt, {journey: result.journey, startOffers: result.offers});
+                return probeServerHealthRows({
+                    bearerToken   : token,
+                    localPlaneBase: boot.localPlaneBase,
+                    timeoutMs     : REHEARSAL_FLEET_READY_MS
+                })
+            },
+            backup = () => awaitFirstBackupOutcome({
+                logPath  : path.join(boot.orchestratorDataDir, 'orchestrator.log'),
+                statePath: path.join(boot.orchestratorDataDir, 'orchestrator-state.json'),
+                timeoutMs: REHEARSAL_FLEET_READY_MS
+            });
+
+        const result = await runRehearsal({backup, bridgePort: nlPort, client: connect(), log: brainLog, mapRows, organism: journeyModule, probeServers, reboot, seats});
+
+        Object.assign(receipt, {backup: result.backup, journey: result.journey, servers: result.servers, startOffers: result.offers});
         verdict = result.verdict
     } catch (error) {
         verdict = {failures: [`the rehearsal could not run: ${error.message}`], ok: false}
