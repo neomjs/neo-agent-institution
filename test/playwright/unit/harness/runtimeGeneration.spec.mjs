@@ -1,6 +1,6 @@
 import {expect, test}                                    from '@playwright/test';
 import {execFile}                                        from 'node:child_process';
-import {cpSync}                                          from 'node:fs';
+import {cpSync, readFileSync}                            from 'node:fs';
 import {createHash}                                      from 'node:crypto';
 import fs                                                from 'node:fs/promises';
 import {tmpdir}                                          from 'node:os';
@@ -13,6 +13,7 @@ import * as runtimeVerifier                              from 'neo-agent-brain/r
 import * as runtimeReferences                            from 'neo-agent-brain/runtime-generation-lease';
 import {inspectPackageProtection, readPackageSlotRecord} from '../../../../harness/packageSlots.mjs';
 import {resolveLauncherRuntime}                          from '../../../../harness/brain.mjs';
+import {buildCodexHookLauncherSource, resolveCodexHookLauncherPath} from '../../../../harness/codexHookLauncher.mjs';
 import {retireCodexWakeArtifacts, verifierReadsBundle}   from '../../../../harness/codexWakeArtifact.mjs';
 import {stageCodexWakeArtifact}                          from '../../../../harness/packCodexWake.mjs';
 import {
@@ -552,6 +553,11 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
         expect(first.runtimeRoot).toBe(first.generation.runtimeRoot);
         expect(first.executable).toBe(first.generation.executable);
         expect(first.launchArgs).toEqual([`--neo-runtime-generation=${first.generation.directory}`]);
+        expect(first.verificationProof).toEqual(
+            typeof runtimeVerifier.formatRuntimeVerificationProof === 'function'
+                ? runtimeVerifier.formatRuntimeVerificationProof(first.generation)
+                : null
+        );
         await expect(runtimeVerifier.bindCurrentRuntime({
             args: first.launchArgs, runtimeRoot: first.runtimeRoot, executable: first.executable
         })).resolves.toEqual({runtimeRoot: first.runtimeRoot, executable: first.executable, generation: first.generation});
@@ -1522,5 +1528,109 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
             references : runtimeReferences,
             probe      : compatible
         })).rejects.toMatchObject({code: 'non-reproducible-build'});
+    });
+
+    test('materializeRuntimeGeneration inventories source and verifies an existing generation concurrently', async () => {
+        const input = await fixture(root);
+        const first = await materializeRuntimeGeneration(input);
+
+        let releaseReadEntered;
+        const readEntered = new Promise(resolve => { releaseReadEntered = resolve });
+        const order       = [];
+        const concurrentVerifier = {
+            ...runtimeVerifier,
+            async inventoryRuntimePayload(target, readonlyMode) {
+                order.push('inventory-start');
+                await readEntered;
+                return runtimeVerifier.inventoryRuntimePayload(target, readonlyMode)
+            },
+            async readRuntimeGeneration(options) {
+                order.push('read-start');
+                releaseReadEntered();
+                return runtimeVerifier.readRuntimeGeneration(options)
+            }
+        };
+
+        const second = await materializeRuntimeGeneration({...input, verifier: concurrentVerifier});
+        expect(second).toEqual(first);
+        expect(order).toEqual(['inventory-start', 'read-start']);
+    });
+
+    test('pre-quit runtime preparation leaves the running app Codex hook launcher untouched until probe-recovery after Quit', async () => {
+        const slots       = await installFixture(root);
+        const launcher    = resolveCodexHookLauncherPath({userData: slots.custodyDir});
+        const oldBytes    = '#!/usr/bin/python3 -IS\n# live-running-app-launcher\n';
+        const running     = [path.join(slots.installed.path, 'Contents/MacOS/Neo Harness')];
+
+        await fs.mkdir(path.dirname(launcher), {recursive: true, mode: 0o700});
+        await fs.writeFile(launcher, oldBytes, {mode: 0o500});
+
+        // 1. Update with the REAL publisher that stops at Quit must leave the live launcher bytes untouched.
+        const stopPlan = planInstall({...slots, running, flags: {quit: true}});
+        await expect(executePlan(stopPlan.steps, {
+            runningFn    : () => running,
+            materializeFn: input => materializeRuntimeGeneration({...input, probe: compatible}),
+            runFn(command, args) {
+                if (command === 'osascript') throw new Error('user cancelled quit');
+                return copyBundle(command, args)
+            }
+        })).rejects.toThrow(/user cancelled quit/);
+        expect(await fs.readFile(launcher, 'utf8')).toBe(oldBytes);
+        expect(readSlot(`${slots.installed.path}.installing`).exists).toBe(false);
+
+        // 2. Completing the same update writes the new launcher during probe-recovery after Quit.
+        let quitSent = false;
+        const installPlan = planInstall({...slots, running, flags: {quit: true}});
+        await executePlan(installPlan.steps, {
+            runningFn    : () => quitSent ? [] : running,
+            materializeFn: input => materializeRuntimeGeneration({...input, probe: compatible}),
+            runFn(command, args) {
+                if (command === 'osascript') {
+                    // Right before Quit, the live launcher is STILL the old bytes.
+                    expect(readFileSync(launcher, 'utf8')).toBe(oldBytes);
+                    quitSent = true;
+                    return
+                }
+                return copyBundle(command, args)
+            }
+        });
+        expect(await fs.readFile(launcher, 'utf8')).toBe(buildCodexHookLauncherSource());
+
+        // 3. Same invariant on `--restore --quit`: pre-quit refusal leaves live launcher untouched; completing writes it after Quit.
+        await fs.chmod(launcher, 0o600);
+        await fs.writeFile(launcher, oldBytes);
+        await fs.chmod(launcher, 0o500);
+
+        const afterInstallSlots = {
+            ...slots,
+            installed: readSlot(slots.installed.path),
+            rollback : readSlot(slots.rollback.path)
+        };
+        const restoreStopPlan = planInstall({...afterInstallSlots, mode: 'restore', running, flags: {quit: true}});
+        await expect(executePlan(restoreStopPlan.steps, {
+            runningFn    : () => running,
+            materializeFn: input => materializeRuntimeGeneration({...input, probe: compatible}),
+            runFn(command, args) {
+                if (command === 'osascript') throw new Error('restore quit refused');
+                return copyBundle(command, args)
+            }
+        })).rejects.toThrow(/restore quit refused/);
+        expect(await fs.readFile(launcher, 'utf8')).toBe(oldBytes);
+
+        quitSent = false;
+        const restoreOkPlan = planInstall({...afterInstallSlots, mode: 'restore', running, flags: {quit: true}});
+        await executePlan(restoreOkPlan.steps, {
+            runningFn    : () => quitSent ? [] : running,
+            materializeFn: input => materializeRuntimeGeneration({...input, probe: compatible}),
+            runFn(command, args) {
+                if (command === 'osascript') {
+                    expect(readFileSync(launcher, 'utf8')).toBe(oldBytes);
+                    quitSent = true;
+                    return
+                }
+                return copyBundle(command, args)
+            }
+        });
+        expect(await fs.readFile(launcher, 'utf8')).toBe(buildCodexHookLauncherSource());
     });
 });

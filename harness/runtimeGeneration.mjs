@@ -5,7 +5,7 @@ import path                           from 'node:path';
 import {isDeepStrictEqual, promisify} from 'node:util';
 import {pathToFileURL}                from 'node:url';
 import {createRequire}                from 'node:module';
-import {materializeCodexHookLauncher} from './codexHookLauncher.mjs';
+import {codexHookLauncherDigest, materializeCodexHookLauncher, resolveCodexHookLauncherPath} from './codexHookLauncher.mjs';
 import {publishCodexWakeArtifact}     from './codexWakeArtifact.mjs';
 
 /**
@@ -556,11 +556,15 @@ export async function probeRuntimeRecovery(candidate, snapshot, {validateSnapsho
  * @param {String} [options.platform=process.platform]
  * @param {String} [options.arch=process.arch]
  * @param {Function} [options.probe=probeRuntimeGeneration] Compatibility probe, injectable for fixtures.
+ * @param {Boolean} [options.deferCodexHookLauncher=false] When true (pre-quit installer preparation), seals the
+ *     expected Codex hook launcher digest without overwriting `<userData>/brain/hooks/codex-hook-launcher`
+ *     so a running Fleet keeps its live launcher intact if the update stops before Quit.
  * @param {Function} [options.now] Clock for the non-identity installation timestamp.
  * @returns {Promise<Object>} Verified published descriptor; never a staging or bundle fallback.
  */
 export async function materializeRuntimeGeneration({
     bundlePath, runtimeRoot, executable, directory, verifier, references, referenceGuard, signal,
+    deferCodexHookLauncher = false,
     platform = process.platform, arch = process.arch, probe = probeRuntimeGeneration, now = () => new Date()
 }) {
     if ([bundlePath, runtimeRoot, executable, directory].some(value => typeof value !== 'string' || !path.isAbsolute(value))) {
@@ -600,17 +604,35 @@ export async function materializeRuntimeGeneration({
         if (!referenceGuard && guard.release() !== true) throw refusal('runtime-reference-release-unproved', 'publication exclusion was not released');
     }
 
+    /** @summary Computes or writes the shared host Codex hook launcher depending on pre-quit deferral. */
+    async function prepareCodexHookLauncher() {
+        const assertCurrent = () => references.assertRuntimeGenerationReferences(guard, directory);
+        if (!deferCodexHookLauncher) {
+            return materializeCodexHookLauncher({directory, sourceRoot: source, assertCurrent})
+        }
+        const targetDir = path.dirname(resolveCodexHookLauncherPath({directory}));
+        if (inside(source, targetDir)) {
+            throw refusal('codex-hook-launcher-binding-invalid', 'host hook launcher must live outside the replaceable app bundle')
+        }
+        assertCurrent();
+        return {sha256: codexHookLauncherDigest()}
+    }
+
     /** @summary Reads, probes and publishes while retirement and reference acquisition are excluded. */
     async function publish() {
-        const target   = path.join(directory, identity.id);
-        const expected = await inventory(source, true);
-        const existing = await readRuntimeGeneration({directory: target, platform, arch});
+        const target = path.join(directory, identity.id);
+        const [expectedResult, existingResult] = await Promise.allSettled([
+            inventory(source, true),
+            readRuntimeGeneration({directory: target, platform, arch})
+        ]);
+        if (expectedResult.status === 'rejected') throw expectedResult.reason;
+        if (existingResult.status === 'rejected') throw existingResult.reason;
+        const expected = expectedResult.value, existing = existingResult.value;
         if (existing) {
             if (existing.payloadDigest !== expected.digest) throw refusal('non-reproducible-build', 'one package identity has different payload bytes, modes or links');
             await publishCodexWakeArtifact({directory,payload:path.join(target,PAYLOAD),entries:expected.entries,verifier,
                 assertCurrent:() => references.assertRuntimeGenerationReferences(guard,directory),removeTree:removeOwnedRuntimeTree});
-            const launcher = await materializeCodexHookLauncher({directory, sourceRoot: source,
-                assertCurrent: () => references.assertRuntimeGenerationReferences(guard, directory)});
+            const launcher = await prepareCodexHookLauncher();
             if (existing.codexHookLauncherSha256 && existing.codexHookLauncherSha256 !== launcher.sha256) {
                 throw refusal('non-reproducible-build', 'one package identity has a different Codex hook launcher digest')
             }
@@ -643,8 +665,7 @@ export async function materializeRuntimeGeneration({
             }
             await publishCodexWakeArtifact({directory,payload,entries:copied.entries,verifier,
                 assertCurrent:() => references.assertRuntimeGenerationReferences(guard,directory),removeTree:removeOwnedRuntimeTree});
-            const launcher = await materializeCodexHookLauncher({directory, sourceRoot: source,
-                assertCurrent: () => references.assertRuntimeGenerationReferences(guard, directory)});
+            const launcher = await prepareCodexHookLauncher();
             record = completeRuntimeGenerationRecord(record, observed, {codexHookLauncherSha256: launcher.sha256});
             if (record?.codexHookLauncherSha256 !== launcher.sha256) {
                 throw refusal('runtime-verifier-outdated', 'the runtime verifier did not seal codexHookLauncherSha256 into the generation record')

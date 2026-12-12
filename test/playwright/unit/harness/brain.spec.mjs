@@ -12,6 +12,7 @@ import path                                                          from 'node:
 import {fileURLToPath, pathToFileURL}                                from 'node:url';
 import {createFleetWireResponse, FLEET_WIRE_RESPONSE_STATES}         from 'neo-agent-brain/fleet-contract';
 import {launchedPlaneRecord, planeEnvFragment, probePlaneCredential} from '../../../../harness/planeConfig.mjs';
+import {PLANE_CREDENTIAL_FD}                                         from '../../../../harness/planeCredentialPipe.mjs';
 import {resolvePlaneMemberEnv}                                       from '../../../../harness/fixturePlane.mjs';
 import {
     allocatePort,
@@ -66,6 +67,8 @@ import {
     runBrainScript,
     runtimePlaneCause,
     settleBrainBootAttempt,
+    RUNTIME_VERIFICATION_FD,
+    RUNTIME_VERIFICATION_FD_ENV,
     startBrainChild,
     startTransportFact,
     stopBrainChild,
@@ -1137,6 +1140,78 @@ test.describe('harness brain lifecycle', () => {
             ])
         } finally {
             previous === undefined ? delete process.env.NEO_FLEET_PLANE_CREDENTIAL_FD : process.env.NEO_FLEET_PLANE_CREDENTIAL_FD = previous
+        }
+    });
+
+    test('startBrainChild always binds verificationProof on fd 4 (leaving fd 3 ignored without a plane record) and blanks inherited pointers', async () => {
+        const
+            previous = process.env.NEO_FLEET_RUNTIME_VERIFICATION_FD,
+            verified = {
+                id           : 'a'.repeat(64),
+                directory    : '/runtime/' + 'a'.repeat(64),
+                runtimeRoot  : '/runtime/' + 'a'.repeat(64) + '/host.runtime/organism',
+                executable   : '/runtime/' + 'a'.repeat(64) + '/host.runtime/node',
+                payloadDigest: 'b'.repeat(64),
+                compatibility: {nodeVersion: '24.19.0', moduleAbi: '148', launchProtocol: 'neo-fleet-mcp-launch/v1'}
+            },
+            proof    = {version: 1, ...verified},
+            spawned  = [],
+            spawnFn  = (command, args, options) => {
+                const written = new Map();
+                const fake = createFakeChild();
+                fake.stdio = options.stdio.map((entry, index) => index >= 3 && entry === 'pipe' ? {
+                    on() {},
+                    end(data) { written.set(index, data) }
+                } : null);
+                spawned.push({
+                    credFd : options.env.NEO_FLEET_PLANE_CREDENTIAL_FD,
+                    proofFd: options.env[RUNTIME_VERIFICATION_FD_ENV],
+                    stdio  : options.stdio,
+                    written
+                });
+                return fake
+            };
+
+        expect(proof).toEqual({version: 1, ...verified});
+        expect(RUNTIME_VERIFICATION_FD).toBe(PLANE_CREDENTIAL_FD + 1);
+
+        try {
+            process.env[RUNTIME_VERIFICATION_FD_ENV] = '4';
+
+            // Without a stored plane record (own mode / first run): fd 3 is ignored, proof stays on fd 4.
+            startBrainChild({entry: FLEET_SERVER_ENTRY, verificationProof: proof, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({credentialPipe: true, entry: FLEET_SERVER_ENTRY, verificationProof: proof, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({entry: ORCHESTRATOR_ENTRY, env: {[RUNTIME_VERIFICATION_FD_ENV]: '4'}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+
+            expect(spawned.map(({credFd, proofFd, stdio}) => ({credFd, proofFd, stdio}))).toEqual([
+                {credFd: '',  proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'pipe']},
+                {credFd: '3', proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'pipe',   'pipe']},
+                {credFd: '',  proofFd: '',  stdio: ['ignore', 'pipe', 'pipe']}
+            ]);
+            expect(spawned[0].written.has(PLANE_CREDENTIAL_FD)).toBe(false);
+            expect(JSON.parse(spawned[0].written.get(RUNTIME_VERIFICATION_FD))).toEqual(proof);
+            expect(JSON.parse(spawned[1].written.get(RUNTIME_VERIFICATION_FD))).toEqual(proof);
+            expect(spawned[2].written.size).toBe(0);
+
+            // Real child without a plane record sees no fd 3 handle and reads the exact Brain-formatted proof on fd 4.
+            writeFileSync(path.join(workDir, 'proof-reader.mjs'), [
+                'import fs from "node:fs";',
+                `const fd = Number(process.env.${RUNTIME_VERIFICATION_FD_ENV});`,
+                'const chunks = [];',
+                'const stream = fs.createReadStream(null, {fd, autoClose: true});',
+                'for await (const chunk of stream) chunks.push(chunk);',
+                'process.stdout.write(Buffer.concat(chunks).toString("utf8"));'
+            ].join('\n'));
+            const realChild = startBrainChild({entry: 'proof-reader.mjs', verificationProof: proof, ownershipTokenFn: () => 'proof-token', repoRoot: workDir});
+            try {
+                expect(realChild.stdio[PLANE_CREDENTIAL_FD]).toBeNull();
+                const [output] = await once(realChild.stdout, 'data');
+                expect(JSON.parse(String(output))).toEqual(proof);
+            } finally {
+                await stopBrainChild(realChild, {graceMs: 1000})
+            }
+        } finally {
+            previous === undefined ? delete process.env[RUNTIME_VERIFICATION_FD_ENV] : process.env[RUNTIME_VERIFICATION_FD_ENV] = previous
         }
     });
 

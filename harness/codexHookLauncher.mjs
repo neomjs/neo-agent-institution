@@ -738,6 +738,21 @@ function flushDirectory(dir) {
 }
 
 /**
+ * @summary Computes the canonical SHA-256 digest of a Codex hook launcher executable script without writing to disk.
+ * Used during pre-quit runtime preparation so the sealed record carries the exact launcher digest while
+ * leaving the running app's live host launcher untouched until after Quit.
+ * @param {String} [source] Launcher executable bytes; defaults to {@link buildCodexHookLauncherSource}.
+ * @returns {String} Lowercase 64-hex SHA-256 digest.
+ */
+export function codexHookLauncherDigest(source = buildCodexHookLauncherSource()) {
+    if (typeof source !== 'string' || !source.startsWith('#!/usr/bin/python3')) {
+        throw refusal('codex-hook-launcher-invalid', 'launcher source must be a non-empty python3 executable script')
+    }
+
+    return createHash('sha256').update(Buffer.from(source, 'utf8')).digest('hex')
+}
+
+/**
  * @summary Atomically materializes or updates `<userData>/brain/hooks/codex-hook-launcher` (`0700` dir, `0500` file).
  * Identical verified bytes are a no-op that preserves the existing inode. Refuses symlinks, foreign
  * owners, group/world-accessible directories, or destinations inside a replaceable source bundle.
@@ -753,9 +768,7 @@ function flushDirectory(dir) {
 export async function materializeCodexHookLauncher({
     hooksDir, userData, directory, sourceRoot, assertCurrent, source = buildCodexHookLauncherSource()
 } = {}) {
-    if (typeof source !== 'string' || !source.startsWith('#!/usr/bin/python3')) {
-        throw refusal('codex-hook-launcher-invalid', 'launcher source must be a non-empty python3 executable script')
-    }
+    const sha256 = codexHookLauncherDigest(source);
 
     const target    = resolveCodexHookLauncherPath({hooksDir, userData, directory});
     const targetDir = path.dirname(target);
@@ -777,8 +790,7 @@ export async function materializeCodexHookLauncher({
         }
     }
 
-    const bytes  = Buffer.from(source, 'utf8');
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const bytes = Buffer.from(source, 'utf8');
 
     let existing = null;
     try {
