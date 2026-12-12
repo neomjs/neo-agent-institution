@@ -602,9 +602,14 @@ export async function materializeRuntimeGeneration({
 
     /** @summary Reads, probes and publishes while retirement and reference acquisition are excluded. */
     async function publish() {
-        const target   = path.join(directory, identity.id);
-        const expected = await inventory(source, true);
-        const existing = await readRuntimeGeneration({directory: target, platform, arch});
+        const target = path.join(directory, identity.id);
+        const [expectedResult, existingResult] = await Promise.allSettled([
+            inventory(source, true),
+            readRuntimeGeneration({directory: target, platform, arch})
+        ]);
+        if (expectedResult.status === 'rejected') throw expectedResult.reason;
+        if (existingResult.status === 'rejected') throw existingResult.reason;
+        const expected = expectedResult.value, existing = existingResult.value;
         if (existing) {
             if (existing.payloadDigest !== expected.digest) throw refusal('non-reproducible-build', 'one package identity has different payload bytes, modes or links');
             await publishCodexWakeArtifact({directory,payload:path.join(target,PAYLOAD),entries:expected.entries,verifier,

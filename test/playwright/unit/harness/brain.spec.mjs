@@ -66,6 +66,8 @@ import {
     runBrainScript,
     runtimePlaneCause,
     settleBrainBootAttempt,
+    formatRuntimeVerificationProof,
+    RUNTIME_VERIFICATION_FD_ENV,
     startBrainChild,
     startTransportFact,
     stopBrainChild,
@@ -1137,6 +1139,75 @@ test.describe('harness brain lifecycle', () => {
             ])
         } finally {
             previous === undefined ? delete process.env.NEO_FLEET_PLANE_CREDENTIAL_FD : process.env.NEO_FLEET_PLANE_CREDENTIAL_FD = previous
+        }
+    });
+
+    test('startBrainChild pipes host-verified runtime proof over a private fd only when supplied and blanks inherited pointers', async () => {
+        const
+            previous = process.env.NEO_FLEET_RUNTIME_VERIFICATION_FD,
+            verified = {
+                id           : 'a'.repeat(64),
+                directory    : '/runtime/' + 'a'.repeat(64),
+                runtimeRoot  : '/runtime/' + 'a'.repeat(64) + '/host.runtime/organism',
+                executable   : '/runtime/' + 'a'.repeat(64) + '/host.runtime/node',
+                payloadDigest: 'b'.repeat(64),
+                compatibility: {nodeVersion: '24.19.0', moduleAbi: '148', launchProtocol: 'neo-fleet-mcp-launch/v1'}
+            },
+            spawned = [],
+            spawnFn = (command, args, options) => {
+                const written = new Map();
+                const fake = createFakeChild();
+                fake.stdio = options.stdio.map((_, index) => index >= 3 ? {
+                    on() {},
+                    end(data) { written.set(index, data) }
+                } : null);
+                spawned.push({
+                    credFd : options.env.NEO_FLEET_PLANE_CREDENTIAL_FD,
+                    proofFd: options.env[RUNTIME_VERIFICATION_FD_ENV],
+                    stdio  : options.stdio,
+                    written
+                });
+                return fake
+            };
+
+        expect(formatRuntimeVerificationProof(null)).toBeNull();
+        expect(formatRuntimeVerificationProof({...verified, payloadDigest: ''})).toBeNull();
+        expect(formatRuntimeVerificationProof(verified)).toEqual({version: 1, ...verified});
+
+        try {
+            process.env[RUNTIME_VERIFICATION_FD_ENV] = '4';
+
+            startBrainChild({entry: FLEET_SERVER_ENTRY, verifiedRuntime: verified, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({credentialPipe: true, entry: FLEET_SERVER_ENTRY, verifiedRuntime: verified, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({entry: ORCHESTRATOR_ENTRY, env: {[RUNTIME_VERIFICATION_FD_ENV]: '4'}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+
+            expect(spawned.map(({credFd, proofFd, stdio}) => ({credFd, proofFd, stdio}))).toEqual([
+                {credFd: '',  proofFd: '3', stdio: ['ignore', 'pipe', 'pipe', 'pipe']},
+                {credFd: '3', proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe']},
+                {credFd: '',  proofFd: '',  stdio: ['ignore', 'pipe', 'pipe']}
+            ]);
+            expect(JSON.parse(spawned[0].written.get(3))).toEqual({version: 1, ...verified});
+            expect(JSON.parse(spawned[1].written.get(4))).toEqual({version: 1, ...verified});
+            expect(spawned[2].written.size).toBe(0);
+
+            // Real child reads the exact proof frame from its private inherited fd and receives EOF cleanly.
+            writeFileSync(path.join(workDir, 'proof-reader.mjs'), [
+                'import fs from "node:fs";',
+                `const fd = Number(process.env.${RUNTIME_VERIFICATION_FD_ENV});`,
+                'const chunks = [];',
+                'const stream = fs.createReadStream(null, {fd, autoClose: true});',
+                'for await (const chunk of stream) chunks.push(chunk);',
+                'process.stdout.write(Buffer.concat(chunks).toString("utf8"));'
+            ].join('\n'));
+            const realChild = startBrainChild({entry: 'proof-reader.mjs', verifiedRuntime: verified, ownershipTokenFn: () => 'proof-token', repoRoot: workDir});
+            try {
+                const [output] = await once(realChild.stdout, 'data');
+                expect(JSON.parse(String(output))).toEqual({version: 1, ...verified});
+            } finally {
+                await stopBrainChild(realChild, {graceMs: 1000})
+            }
+        } finally {
+            previous === undefined ? delete process.env[RUNTIME_VERIFICATION_FD_ENV] : process.env[RUNTIME_VERIFICATION_FD_ENV] = previous
         }
     });
 

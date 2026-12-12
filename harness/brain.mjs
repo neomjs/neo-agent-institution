@@ -44,6 +44,7 @@ export const KNOWLEDGE_BASE_SERVER_ENTRY = 'ai/mcp/server/knowledge-base/mcp-ser
 export const DEFAULT_LOCAL_PLANE_PORT    = 8084;
 export const BRAIN_SHUTDOWN_GRACE_MS     = 10000;
 export const BRAIN_SHUTDOWN_MARGIN_MS    = 2000;
+export const RUNTIME_VERIFICATION_FD_ENV = 'NEO_FLEET_RUNTIME_VERIFICATION_FD';
 
 // The daemon logs this exact line when its poll loop is live (Orchestrator.start's last act) —
 // the earliest honest "the supervisor supervises" observable. The PID file is NOT it: the daemon
@@ -1243,9 +1244,35 @@ function forwardLines(child, onLog) {
 }
 
 /**
+ * @summary Projects a host-verified runtime generation into the closed proof frame sent over a private
+ * inherited pipe fd (`NEO_FLEET_RUNTIME_VERIFICATION_FD`) so the Fleet child verifies the running
+ * generation once per start without trusting forgeable env values or CLI flags.
+ * @param {Object|null} generation Verified runtime generation descriptor from {@link resolveLauncherRuntime}.
+ * @returns {Object|null} Closed frozen proof record, or `null` when required bindings are absent.
+ */
+export function formatRuntimeVerificationProof(generation) {
+    if (!generation || typeof generation !== 'object') return null;
+    const {id, directory, runtimeRoot, executable, payloadDigest, compatibility} = generation;
+    if (![id, directory, runtimeRoot, executable, payloadDigest].every(v => typeof v === 'string' && v.length > 0) ||
+        !compatibility || typeof compatibility !== 'object' || typeof compatibility.launchProtocol !== 'string' ||
+        !compatibility.launchProtocol.length) {
+        return null
+    }
+    return Object.freeze({
+        version      : 1,
+        id,
+        directory,
+        runtimeRoot,
+        executable,
+        payloadDigest,
+        compatibility: Object.freeze({...compatibility})
+    })
+}
+
+/**
  * @summary Spawns one supervised child in its own process group. Checkout mode uses system Node;
  * packaged mode selects the verified generation's executable and supplies its Node-mode environment.
- * @param {Object} options
+ * @param {Object}   options
  * @param {String}   options.repoRoot Repo root (cwd for the child).
  * @param {String}   options.entry Entry script, repo-relative.
  * @param {String[]} [options.args=[]] Script arguments, preserved after the private ownership marker.
@@ -1256,6 +1283,9 @@ function forwardLines(child, onLog) {
  *     `PLANE_CREDENTIAL_FD` and names that fd in its env; main's end is `child.stdio[PLANE_CREDENTIAL_FD]`
  *     (`harness/planeCredentialPipe.mjs`). Any other child gets the variable blanked, so an inherited one
  *     never points it at an fd it does not have.
+ * @param {Object|null} [options.verifiedRuntime=null] Verified runtime generation descriptor from the host
+ *     shell; when present, opens one private read-only pipe fd (`NEO_FLEET_RUNTIME_VERIFICATION_FD`) and
+ *     writes its closed proof frame once so the Fleet child skips redundant payload re-hashing.
  * @param {Function} [options.onLog] Receives trimmed child stdout/stderr lines.
  * @param {Function} [options.ownershipTokenFn=randomUUID] Per-spawn identity seam for tests.
  * @param {Function} [options.spawnFn=spawn] Injection seam for tests.
@@ -1266,6 +1296,7 @@ export function startBrainChild({
     entry,
     args = [],
     credentialPipe = false,
+    verifiedRuntime = null,
     env = {},
     onLog,
     ownershipTokenFn = randomUUID,
@@ -1278,16 +1309,22 @@ export function startBrainChild({
     // children onto the bundled Electron runtime — a stranger's machine has no Node); absent in
     // checkout mode, so the prepend is conditional.
     const
-        absoluteRepoRoot = path.resolve(repoRoot),
-        absoluteEntry    = path.resolve(absoluteRepoRoot, entry),
-        relativeEntry    = path.relative(absoluteRepoRoot, absoluteEntry),
-        shimsPath        = path.join(absoluteRepoRoot, 'shims'),
-        binPaths         = [
+        absoluteRepoRoot      = path.resolve(repoRoot),
+        absoluteEntry         = path.resolve(absoluteRepoRoot, entry),
+        relativeEntry         = path.relative(absoluteRepoRoot, absoluteEntry),
+        shimsPath             = path.join(absoluteRepoRoot, 'shims'),
+        binPaths              = [
             ...(fs.existsSync(shimsPath) ? [shimsPath] : []),
             path.join(absoluteRepoRoot, 'node_modules', '.bin')
         ],
-        ownershipToken   = ownershipTokenFn(),
-        runtime          = nodeRuntime();
+        ownershipToken        = ownershipTokenFn(),
+        runtime               = nodeRuntime(),
+        runtimeProof          = verifiedRuntime ? formatRuntimeVerificationProof(verifiedRuntime) : null,
+        runtimeVerificationFd = runtimeProof ? (credentialPipe ? PLANE_CREDENTIAL_FD + 1 : PLANE_CREDENTIAL_FD) : null,
+        stdio                 = ['ignore', 'pipe', 'pipe'];
+
+    if (credentialPipe) stdio.push('pipe');
+    if (runtimeProof)   stdio.push('pipe');
 
     if (relativeEntry === '..' || relativeEntry.startsWith(`..${path.sep}`) || path.isAbsolute(relativeEntry)) {
         throw new TypeError('entry must resolve inside repoRoot')
@@ -1306,12 +1343,21 @@ export function startBrainChild({
         env     : {
             ...process.env,
             ...env,
-            NEO_FLEET_PLANE_CREDENTIAL_FD: credentialPipe ? String(PLANE_CREDENTIAL_FD) : '',
+            NEO_FLEET_PLANE_CREDENTIAL_FD    : credentialPipe ? String(PLANE_CREDENTIAL_FD) : '',
+            NEO_FLEET_RUNTIME_VERIFICATION_FD: runtimeVerificationFd !== null ? String(runtimeVerificationFd) : '',
             ...runtime.env,
             PATH: `${binPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH ?? ''}`
         },
-        stdio   : credentialPipe ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe']
+        stdio
     });
+
+    if (runtimeVerificationFd !== null) {
+        const proofStream = child.stdio?.[runtimeVerificationFd];
+        if (proofStream && typeof proofStream.end === 'function') {
+            proofStream.on?.('error', () => {});
+            proofStream.end(`${JSON.stringify(runtimeProof)}\n`);
+        }
+    }
 
     // The parent persists this pair only for smoke crash recovery. The absolute entry distinguishes
     // checkouts; the argv token distinguishes this exact process instance from every later spawn.

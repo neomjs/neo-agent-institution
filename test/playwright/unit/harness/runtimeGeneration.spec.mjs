@@ -1523,4 +1523,30 @@ test.describe('harness/runtimeGeneration — verified package copies', () => {
             probe      : compatible
         })).rejects.toMatchObject({code: 'non-reproducible-build'});
     });
+
+    test('materializeRuntimeGeneration inventories source and verifies an existing generation concurrently', async () => {
+        const input = await fixture(root);
+        const first = await materializeRuntimeGeneration(input);
+
+        let releaseReadEntered;
+        const readEntered = new Promise(resolve => { releaseReadEntered = resolve });
+        const order       = [];
+        const concurrentVerifier = {
+            ...runtimeVerifier,
+            async inventoryRuntimePayload(target, readonlyMode) {
+                order.push('inventory-start');
+                await readEntered;
+                return runtimeVerifier.inventoryRuntimePayload(target, readonlyMode)
+            },
+            async readRuntimeGeneration(options) {
+                order.push('read-start');
+                releaseReadEntered();
+                return runtimeVerifier.readRuntimeGeneration(options)
+            }
+        };
+
+        const second = await materializeRuntimeGeneration({...input, verifier: concurrentVerifier});
+        expect(second).toEqual(first);
+        expect(order).toEqual(['inventory-start', 'read-start']);
+    });
 });

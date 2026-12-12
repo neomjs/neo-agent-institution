@@ -7,9 +7,10 @@
 //
 // Three facts shape every rule here:
 //   - the shell version (`0.0.1`) and bundle identifier are constant across development builds, so
-//     the organism receipt (`organism-build-info.json`) is the only identity a build has; the leg
-//     verifies the staged copy carries the artifact's receipt BEFORE any slot moves, and prints the
-//     receipt old → new;
+//     the organism receipt (`organism-build-info.json`) is the only identity a build has; on `--quit`
+//     with a running app, staging, staged receipt verification, and destination runtime preparation
+//     run BEFORE quitting so the live Fleet keeps answering seats until the atomic slot swap, and any
+//     pre-quit failure cleans up the staged copy and leaves the running app and seats untouched;
 //   - detached desktop harnesses survive FM quit. Their local MCP processes can still use the
 //     bundle, so the census includes every executable inside ANY `Neo Harness*.app` bundle;
 //     `--quit` only asks the canonical FM app to quit and remaining bundle users still refuse;
@@ -263,10 +264,17 @@ export function planInstall({mode = 'install', artifact, installed, rollback, pa
         }
     }
 
-    quit();
+    const liveQuit = running.length > 0;
 
     if (mode === 'restore') {
-        generation(rollback.path);
+        if (liveQuit) {
+            generation(rollback.path);
+            quit();
+            custodyDir && steps.push({type: 'probe-recovery'});
+        } else {
+            quit();
+            generation(rollback.path);
+        }
         // Three renames swap the two slots, so a second --restore returns to the start.
         const parkedPath = parked?.path ?? `${installed.path}.restoring`;
 
@@ -277,14 +285,17 @@ export function planInstall({mode = 'install', artifact, installed, rollback, pa
     } else {
         const staged = `${installed.path}.installing`;
 
-        // The artifact is copied beside the destination and verified THERE, so a copy that lost its
-        // receipt stops the run while both slots still hold what they held. Then the live path is
-        // replaced by one rename and is never half-written, and the displaced bundle takes the single
-        // rollback slot, replacing whatever held it — exactly one rollback, never a sibling in the
-        // applications folder.
+        // The artifact is copied beside the destination and verified THERE before any slot moves —
+        // and when the app is running (`--quit`), before the quit itself so seats stay served during
+        // copy and runtime publication and any preparation failure leaves the running app untouched.
+        if (!liveQuit) quit();
         steps.push({type: 'stage', from: artifact.path, to: staged});
         steps.push({type: 'verify', path: staged, receipt: artifact.receipt});
         generation(staged, artifact.path);
+        if (liveQuit) {
+            quit();
+            custodyDir && steps.push({type: 'probe-recovery'});
+        }
 
         if (installed.exists) {
             rollback.exists && steps.push({type: 'remove', path: rollback.path});
@@ -440,6 +451,8 @@ export async function executePlan(steps, {
         runningFn = await prepareBundleProcessCensus(binding?.custodyDir, binding?.slots);
     }
     const custody        = {before: undefined, after: undefined};
+    const quitStep       = steps.find(step => step.type === 'quit') ?? null;
+    let   quitPending    = Boolean(quitStep), stagedPath = null;
     let   generation     = null, bindings = null, requireStopped = false;
     let   continuity     = null, guard = null, transaction = null;
     let   referenceGuard = null, runtimeDirectory = null, protectionPaths = null, protectionPublished = false;
@@ -473,6 +486,30 @@ export async function executePlan(steps, {
                 throw tagStepFailure(new Error(`planned package slot changed: ${expected.path}; rebuild the plan before retrying`), 'planned-slot');
             }
         }
+    }
+
+    /** @summary Checks transaction ownership, slot bindings, and absence of off-canonical processes before Quit. */
+    function beforePrepare() {
+        try {
+            transaction?.assertCurrent();
+            verifyBindings();
+            const active = runningFn().filter(exe => !isInside(exe, quitStep.bundle));
+            if (active.length) throw tagStepFailure(new Error('bundle users appeared after planning or Quit; refusing package mutation'), 'bundle-users', active);
+            transaction?.assertCurrent();
+            verifyBindings();
+        } catch (error) { throw tagStepFailure(error, 'continuity-guard') }
+    }
+
+    /** @summary Checks destination compatibility and payload integrity against the held handoff snapshot. */
+    async function probeDestinationRecovery() {
+        if (!guard?.evidence) return;
+        if (guard.requiresRecovery !== false) {
+            await recoveryFn(generation, guard.evidence.state.snapshot, {validateSnapshot: isAdmissionSnapshot});
+        }
+        beforeMutation();
+        const verified = await verifyRuntimeFn({directory: generation.directory});
+        beforeMutation();
+        if (!isDeepStrictEqual(verified, generation)) throw new Error('destination runtime changed during compatibility verification');
     }
 
     /** @summary A stopped census and current slots are required before any destructive slot action. */
@@ -518,7 +555,9 @@ export async function executePlan(steps, {
     try {
         for (const step of steps) {
             try {
-                if (['stage', 'remove', 'runtime', 'rename', 'open'].includes(step.type)) {
+                if (quitPending && ['stage', 'runtime'].includes(step.type)) {
+                    beforePrepare();
+                } else if (['stage', 'remove', 'runtime', 'probe-recovery', 'rename', 'open'].includes(step.type)) {
                     beforeMutation();
                     if (runtimeDirectory && !referenceGuard) await holdReferences();
                 }
@@ -549,6 +588,7 @@ export async function executePlan(steps, {
                         runFn('osascript', ['-e', `tell application "${step.bundle}" to quit`]);
                         waitUntilGone(runningFn, quitTimeoutMs);
                         reopen = step.bundle;
+                        quitPending = false;
                         break;
                     case 'custody':
                         beforeMutation();
@@ -564,6 +604,7 @@ export async function executePlan(steps, {
                         break;
                     case 'stage':
                         fs.rmSync(step.to, {force: true, recursive: true});
+                        stagedPath = step.to;
                         runFn('ditto', [step.from, step.to]);
                         bindings.set(step.to, {...bindings.get(step.from), path: step.to});
                         break;
@@ -581,20 +622,20 @@ export async function executePlan(steps, {
                             references : runtimeReferences,
                             referenceGuard
                         });
-                        beforeMutation();
-                        if (guard?.evidence) {
-                            if (guard.requiresRecovery !== false) {
-                                await recoveryFn(generation, guard.evidence.state.snapshot, {validateSnapshot: isAdmissionSnapshot});
-                            }
+                        if (quitPending) {
+                            beforePrepare();
+                        } else {
                             beforeMutation();
-                            const verified = await verifyRuntimeFn({directory: generation.directory});
-                            beforeMutation();
-                            if (!isDeepStrictEqual(verified, generation)) throw new Error('destination runtime changed during compatibility verification');
+                            await probeDestinationRecovery();
                         }
+                        break;
+                    case 'probe-recovery':
+                        await probeDestinationRecovery();
                         break;
                     case 'rename':
                         fs.mkdirSync(path.dirname(step.to), {recursive: true});
                         fs.renameSync(step.from, step.to);
+                        if (step.from === stagedPath) stagedPath = null;
                         if (step.from === reopen || step.to === reopen) reopen = null;
                         moveBinding(step.from, step.to);
                         break;
@@ -635,6 +676,10 @@ export async function executePlan(steps, {
         if (bindings && transaction) verifyBindings();
         return {custody: custody.before === undefined ? null : custody, generation}
     } catch (error) {
+        if (stagedPath) {
+            try { fs.rmSync(stagedPath, {force: true, recursive: true}) } catch {}
+            stagedPath = null;
+        }
         if (!reopen) throw error;
         stopped = error;
     } finally {
@@ -671,6 +716,7 @@ const STOPPED_UPDATE_STEPS = Object.freeze({
     'stage'           : {reason: 'copying the new bundle beside the installed one failed.', next: () => 'run the same install command again; the error names the path.'},
     'verify'          : {reason: 'verifying the staged bundle failed.',                   next: () => 'rebuild the candidate, then run the install again.'},
     'runtime'         : {reason: 'preparing the verified runtime failed.',                next: () => 'run the same install command again; the log names the file if it stops here twice.'},
+    'probe-recovery'  : {reason: 'verifying the staged runtime against running-seat continuity failed.', next: () => 'run the same install command again; the log names the check if it stops here twice.'},
     'remove'          : {reason: 'clearing the previous rollback copy failed.',           next: () => 'run the same install command again; the error names the path.'}
 });
 
@@ -1042,8 +1088,9 @@ export function describeStep(step) {
         case 'remove' : return `remove  ${step.path}`;
         case 'rename' : return `move    ${step.from}\n     →  ${step.to}`;
         case 'verify' : return `verify  ${step.path} carries "${describeReceipt(step.receipt)}"`;
-        case 'runtime': return `prepare verified runtime from ${step.bundle}\n     →  ${step.directory}`;
-        case 'open'   : return `open    ${step.path}`;
+        case 'runtime'       : return `prepare verified runtime from ${step.bundle}\n     →  ${step.directory}`;
+        case 'probe-recovery': return 'verify staged runtime compatibility against the handed-off admission snapshot';
+        case 'open'          : return `open    ${step.path}`;
         default       : return step.type
     }
 }

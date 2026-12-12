@@ -115,19 +115,34 @@ test.describe('harness/install.mjs — the plan', () => {
         expect(planInstall({...baseInput(), running: runningHarnessPaths([MAIN_EXE, HELPER_EXE].join('\n'))}).reason).toBe('running')
     });
 
-    test('--quit puts the orderly quit first, the custody baseline right after it, and the comparison before --open', () => {
+    test('--quit stages, verifies, and prepares the runtime before quitting, then probes recovery and compares custody before --open', () => {
         const
             plan  = planInstall({...baseInput(), running: [MAIN_EXE], flags: {open: true, quit: true}, custodyDir: CUSTODY}),
             order = types(plan);
 
         expect(plan.ok).toBe(true);
-        expect(order.slice(0, 2)).toEqual(['quit', 'custody']);
-        expect(operations(plan)[0]).toEqual({type: 'quit', bundle: INSTALLED, paths: [MAIN_EXE]});
-        expect(operations(plan)[1]).toEqual({type: 'custody', phase: 'baseline', dir: CUSTODY});
-        expect(order.slice(-2)).toEqual(['custody', 'open']);
+        expect(order).toEqual([
+            'stage', 'verify', 'runtime',
+            'quit', 'custody', 'probe-recovery',
+            'rename', 'rename', 'verify',
+            'custody', 'open'
+        ]);
+        expect(operations(plan)[3]).toEqual({type: 'quit', bundle: INSTALLED, paths: [MAIN_EXE]});
+        expect(operations(plan)[4]).toEqual({type: 'custody', phase: 'baseline', dir: CUSTODY});
+        expect(operations(plan)[5]).toEqual({type: 'probe-recovery'});
         expect(plan.steps.at(-3)).toEqual({type: 'custody', phase: 'compare', dir: CUSTODY});
         expect(plan.steps.at(-2)).toEqual({type: 'publish-protection'});
-        expect(plan.warnings).toEqual([PEER_QUIT_WARNING])
+        expect(plan.warnings).toEqual([PEER_QUIT_WARNING]);
+
+        // --restore --quit prepares the rollback runtime before quitting and probes recovery right after quit.
+        const restorePlan = planInstall({...baseInput(), mode: 'restore', rollback: slot(ROLLBACK, PREVIOUS), running: [MAIN_EXE], flags: {open: true, quit: true}, custodyDir: CUSTODY});
+        expect(restorePlan.ok).toBe(true);
+        expect(types(restorePlan)).toEqual([
+            'runtime',
+            'quit', 'custody', 'probe-recovery',
+            'rename', 'rename', 'rename', 'verify',
+            'custody', 'open'
+        ])
     });
 
     test('a bundle whose wake artifact the trusted verifier cannot read is refused before the quit, and the refusal names the pin', () => {
@@ -420,9 +435,9 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
         const {custody: digest} = await executePlan(plan.steps, {runFn: quiet, runningFn: gone, materializeFn});
 
         expect(digest.before).toBe(digest.after);
-        expect(shutdownWrite.map(call => call.command)).toEqual(['osascript', 'ditto', 'open']);
+        expect(shutdownWrite.map(call => call.command)).toEqual(['ditto', 'osascript', 'open']);
         // The quit addresses the canonical bundle by path, never by the shared bundle identifier.
-        expect(shutdownWrite[0].args).toEqual(['-e', `tell application "${installed}" to quit`]);
+        expect(shutdownWrite[1].args).toEqual(['-e', `tell application "${installed}" to quit`]);
 
         // A write while the slots move is NOT the app's: the comparison fails and nothing relaunches.
         const
@@ -567,15 +582,17 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
         expect(slots()).toEqual(before);
     });
 
-    test('a bundle process appearing after Quit refuses before staging cleanup and reopens the app it quit', async () => {
+    test('a bundle process appearing after Quit refuses before slot mutation, cleans up staged copy, and reopens the app it quit', async () => {
         writeBundle(installed, OLD);
         writeBundle(artifact, NEW);
-        const staged = `${installed}.installing`;
-        writeBundle(staged, PREVIOUS);
+        const staged  = `${installed}.installing`;
         const running = [path.join(installed, 'Contents/MacOS', APP_NAME)];
         const plan    = planInstall({...slots(), running, flags: {quit: true, open: true}}), calls = [];
-        let   reads   = 0;
-        const error   = await executePlan(plan.steps, {runFn: runFn(calls), runningFn: () => ++reads === 1 ? [] : running}).catch(caught => caught);
+        let   quitSent = false, postQuitReads = 0;
+        const error   = await executePlan(plan.steps, {
+            runFn    : runFn(calls, {osascript: () => { quitSent = true }}),
+            runningFn: () => !quitSent ? running : ++postQuitReads === 1 ? [] : running
+        }).catch(caught => caught);
         expect(error.message.split('\n')).toEqual([
             'Update stopped before the Fleet Manager was replaced.',
             'Reason: checking that nothing still holds the old bundle failed.',
@@ -583,11 +600,57 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
             'Nothing was changed, and your Fleet Manager is open again.',
             `Next: quit ${APP_NAME}, then run the same install command again.`
         ]);
-        expect(calls.map(call => [call.command, ...call.args.slice(0, 1)])).toEqual([['osascript', '-e'], ['open', '-a']]);
-        expect(calls[1].args[1]).toBe(installed);
+        expect(calls.map(call => [call.command, ...call.args.slice(0, 1)])).toEqual([['ditto', artifact], ['osascript', '-e'], ['open', '-a']]);
+        expect(calls[2].args[1]).toBe(installed);
         expect(readSlot(installed).receipt).toEqual(OLD);
-        expect(readSlot(staged).receipt).toEqual(PREVIOUS);
+        expect(readSlot(staged).exists).toBe(false);
     });
+
+    for (const arm of [
+        {
+            name   : 'a stage copy failure before Quit',
+            custody: false,
+            options: calls => ({runFn: runFn(calls, {ditto: () => { throw new Error(`ENOSPC: no space left on device, copyfile '${installed}.installing'`) }})}),
+            match  : /failed at "copy .*": ENOSPC: no space left on device/
+        },
+        {
+            name   : 'a staged verify mismatch before Quit',
+            custody: false,
+            options: calls => ({
+                runFn: (command, args) => {
+                    calls.push({args, command});
+                    command === 'ditto' && writeBundle(args[1], receipt('1970-01-01T00:00:00.000Z'));
+                }
+            }),
+            match: /failed at "verify .*\.installing .*expected "staged 2026-10-02/
+        },
+        {
+            name   : 'a runtime prepare failure before Quit',
+            custody: true,
+            options: calls => ({runFn: runFn(calls), materializeFn: async () => { throw new Error('ENOSPC: no space left on device, copyfile runtime/server.mjs') }}),
+            match  : /failed at "prepare verified runtime .*": ENOSPC: no space left on device/
+        }
+    ]) {
+        test(`${arm.name} leaves the running app and seats untouched without quitting or reopening`, async () => {
+            writeBundle(installed, OLD);
+            writeBundle(artifact, NEW);
+            const first   = arm.custody ? openIssuer() : null;
+            const running = [path.join(installed, 'Contents/MacOS', APP_NAME)], calls = [];
+            const plan    = planInstall({...slots(), ...(arm.custody ? {custodyDir: userData} : {}), running, flags: {quit: true, open: true}});
+            try {
+                await expect(executePlan(plan.steps, {
+                    ...(arm.custody ? {continuityFn: prepareContinuity} : {}),
+                    runningFn: () => running,
+                    ...arm.options(calls)
+                })).rejects.toThrow(arm.match);
+                expect(calls.map(call => call.command)).toEqual(['ditto']);
+                expect(readSlot(installed).receipt).toEqual(OLD);
+                expect(readSlot(`${installed}.installing`).exists).toBe(false);
+                // The live issuer stayed active and undisturbed throughout pre-quit preparation failure.
+                if (first) expect(() => openIssuer()).toThrow();
+            } finally { first?.close() }
+        });
+    }
 
     for (const arm of [
         {
@@ -597,48 +660,34 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
             reason  : 'Reason: checking the planned install slot failed.',
             detail  : () => `  planned package slot changed: ${installed}; rebuild the plan before retrying`,
             next    : 'Next: run the same install command again.',
-            commands: ['osascript', 'open']
+            commands: ['ditto', 'osascript', 'open']
         },
         {
             name    : 'a continuity guard refusal after Quit',
             custody : true,
-            options : calls => ({runFn: runFn(calls), continuityFn: async () => ({hold() { throw new Error('Launch admission journal refused: held') }})}),
+            options : calls => ({
+                runFn        : runFn(calls),
+                materializeFn: async () => ({directory: root, id: 'fixture'}),
+                continuityFn : async () => ({hold() { throw new Error('Launch admission journal refused: held') }})
+            }),
             reason  : 'Reason: checking running-seat continuity failed.',
             detail  : () => '  Launch admission journal refused: held',
             next    : 'Next: run the same install command again.',
-            commands: ['osascript', 'open']
+            commands: ['ditto', 'osascript', 'open']
         },
         {
-            name    : 'a stage copy failure after Quit',
-            custody : false,
-            options : calls => ({runFn: runFn(calls, {ditto: () => { throw new Error(`ENOSPC: no space left on device, copyfile '${installed}.installing'`) }})}),
-            reason  : 'Reason: copying the new bundle beside the installed one failed.',
-            detail  : () => `  ENOSPC: no space left on device, copyfile '${installed}.installing'`,
-            next    : 'Next: run the same install command again; the error names the path.',
-            commands: ['osascript', 'ditto', 'open']
-        },
-        {
-            name    : 'a staged verify mismatch after Quit',
-            custody : false,
-            options : calls => ({
-                runFn: (command, args) => {
-                    calls.push({args, command});
-                    command === 'ditto' && writeBundle(args[1], receipt('1970-01-01T00:00:00.000Z'));
-                }
-            }),
-            reason  : 'Reason: verifying the staged bundle failed.',
-            detail  : () => expect.stringMatching(/^  carries "staged 1970-01-01.*, expected "staged 2026-10-02/),
-            next    : 'Next: rebuild the candidate, then run the install again.',
-            commands: ['osascript', 'ditto', 'open']
-        },
-        {
-            name    : 'a runtime prepare failure after Quit',
+            name    : 'a staged runtime compatibility failure after Quit',
             custody : true,
-            options : calls => ({runFn: runFn(calls), materializeFn: async () => { throw new Error('ENOSPC: no space left on device, copyfile runtime/server.mjs') }}),
-            reason  : 'Reason: preparing the verified runtime failed.',
-            detail  : () => '  ENOSPC: no space left on device, copyfile runtime/server.mjs',
-            next    : 'Next: run the same install command again; the log names the file if it stops here twice.',
-            commands: ['osascript', 'ditto', 'open']
+            options : calls => ({
+                runFn        : runFn(calls),
+                materializeFn: async () => ({directory: root, id: 'fixture'}),
+                continuityFn : async () => ({hold: () => ({evidence: {state: {snapshot}}, requiresRecovery: true, assertCurrent() {}, release: () => true})}),
+                recoveryFn   : async () => { throw new Error('destination codec refused admission snapshot') }
+            }),
+            reason  : 'Reason: verifying the staged runtime against running-seat continuity failed.',
+            detail  : () => '  destination codec refused admission snapshot',
+            next    : 'Next: run the same install command again; the log names the check if it stops here twice.',
+            commands: ['ditto', 'osascript', 'open']
         }
     ]) {
         test(`${arm.name} reopens the app with its step reason, verbatim error, and next action`, async () => {
@@ -655,6 +704,7 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
                 arm.next
             ]);
             expect(calls.map(call => call.command)).toEqual(arm.commands);
+            expect(readSlot(`${installed}.installing`).exists).toBe(false);
         });
     }
 
@@ -663,9 +713,14 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
         writeBundle(artifact, NEW);
         const running = [path.join(installed, 'Contents/MacOS', APP_NAME)];
         const plan    = planInstall({...slots(), running, flags: {quit: true}}), calls = [];
-        let   reads   = 0;
-        const error   = await executePlan(plan.steps, {runningFn: () => ++reads === 1 ? [] : running,
-            runFn: runFn(calls, {open: () => { throw new Error('LSOpenURLsWithRole() failed') }})}).catch(caught => caught);
+        let   quitSent = false, postQuitReads = 0;
+        const error   = await executePlan(plan.steps, {
+            runningFn: () => !quitSent ? running : ++postQuitReads === 1 ? [] : running,
+            runFn    : runFn(calls, {
+                osascript: () => { quitSent = true },
+                open     : () => { throw new Error('LSOpenURLsWithRole() failed') }
+            })
+        }).catch(caught => caught);
         expect(error.message.split('\n')).toEqual([
             'Update stopped before the Fleet Manager was replaced.',
             'Reason: checking that nothing still holds the old bundle failed.',
@@ -927,7 +982,7 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
         } finally { first.close() }
     });
 
-    test('an update holds the original issuer through copy and async probes, then releases before open', async () => {
+    test('an update stages and materializes before quit, then holds the handed-off issuer through probes and releases before open', async () => {
         writeBundle(installed, OLD);
         writeBundle(artifact, NEW);
         const first = openIssuer(), calls = [], events = [];
@@ -960,7 +1015,7 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
                 },
                 verifyRuntimeFn: async () => { events.push('integrity'); expect(() => openIssuer()).toThrow(); return {...candidate} }
             });
-            expect(events).toEqual(['quit', 'copy', 'materialize', 'compatibility', 'integrity', 'open']);
+            expect(events).toEqual(['copy', 'materialize', 'quit', 'compatibility', 'integrity', 'open']);
             expect(result.custody.before).toBe(result.custody.after);
             expect(readSlot(installed).receipt).toEqual(NEW);
             expect(readSlot(rollback).receipt).toEqual(OLD);
@@ -968,7 +1023,7 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
     });
 
     for (const liveIssuer of [false, true]) {
-        test(`Quit with ${liveIssuer ? 'the issuer still live' : 'a successor issuer'} refuses before staging`, async () => {
+        test(`Quit with ${liveIssuer ? 'the issuer still live' : 'a successor issuer'} refuses before slot swap and cleans up staged copy`, async () => {
             writeBundle(installed, OLD);
             writeBundle(artifact, NEW);
             const first = openIssuer(), calls = [];
@@ -976,15 +1031,20 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
             const plan = planInstall({...slots(), custodyDir: userData,
                 running: [path.join(installed, 'Contents/MacOS', APP_NAME)], flags: {quit: true, open: true}});
             try {
-                await expect(executePlan(plan.steps, {transactionFn, continuityFn: prepareContinuity, runFn: runFn(calls, {
-                    osascript: () => {
-                        if (liveIssuer) return;
-                        first.handoff(snapshot);
-                        successor = openIssuer();
-                        successor.handoff(snapshot);
-                    }
-                })})).rejects.toThrow(liveIssuer ? /held/ : /issuer-changed/);
-                expect(calls.map(row => row.command), 'the unchanged bundle it quit is opened again').toEqual(['osascript', 'open']);
+                await expect(executePlan(plan.steps, {
+                    transactionFn,
+                    continuityFn : prepareContinuity,
+                    materializeFn: async () => ({directory: path.join(root, 'fixture-runtime'), id: 'fixture-runtime'}),
+                    runFn        : runFn(calls, {
+                        osascript: () => {
+                            if (liveIssuer) return;
+                            first.handoff(snapshot);
+                            successor = openIssuer();
+                            successor.handoff(snapshot);
+                        }
+                    })
+                })).rejects.toThrow(liveIssuer ? /held/ : /issuer-changed/);
+                expect(calls.map(row => row.command), 'the unchanged bundle it quit is opened again').toEqual(['ditto', 'osascript', 'open']);
                 expect(readSlot(installed).receipt).toEqual(OLD);
                 expect(readSlot(`${installed}.installing`).exists).toBe(false);
             } finally { successor?.close(); first.close() }
