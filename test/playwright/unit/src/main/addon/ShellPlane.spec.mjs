@@ -42,6 +42,20 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
         expect(requests, 'the window id stays in the App worker\'s envelope').toEqual([{planeBase: 'http://127.0.0.1:3102'}])
     });
 
+    test('external peers come from main with no argument crossing, and a browser declares none', async () => {
+        const
+            {externalPeers} = ShellPlane.prototype,
+            calls           = [],
+            peers           = [{alias: 'ivy', channel: 'Forum #agents', link: null, linkOpens: false}];
+
+        expect(await externalPeers()).toEqual({peers: []});
+
+        globalThis.neoShell = {externalPeers: async (...args) => { calls.push(args); return {peers} }};
+
+        expect(await externalPeers({windowId: 7})).toEqual({peers});
+        expect(calls, 'the window id stays in the App worker\'s envelope').toEqual([[]])
+    });
+
     test('the six setup remotes forward their named request shapes, and answer the one no-shell refusal in a browser', async () => {
         const {setupAnswer, setupCredential, setupEffect, setupEvaluate, setupPresets, setupProbe} = ShellPlane.prototype;
 

@@ -1,0 +1,13 @@
+/* External peers — the rows of peer cards under the seat cards, for agents this Fleet does not run. Pinned
+   below the card region (flex none) and ruled off from it. It has no head: its height comes out of the seat
+   list, and every card names itself. Token-only. */
+.fm-peer-section {
+    padding-top     : var(--fm-space-2);
+    border-top      : 1px solid var(--fm-line-soft);
+    background-color: transparent;
+
+    .fm-peer-cards {
+        gap             : var(--fm-space-1);
+        background-color: transparent;
+    }
+}

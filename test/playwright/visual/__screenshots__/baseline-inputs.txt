@@ -74,6 +74,9 @@ apps/agentos/model/CatchUpEntry.mjs
 apps/agentos/model/DeploymentService.mjs
     c3264a70cd0eb80bd48aaafaa5d741624cf26d42
 
+apps/agentos/model/ExternalPeer.mjs
+    7cdb3400a3294ecb1790c898bdcd9b5911ca224e
+
 apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
 
@@ -170,6 +173,9 @@ apps/agentos/store/CatchUpEntries.mjs
 apps/agentos/store/DeploymentServices.mjs
     6719f5f1b36ae0588125cb538b4fc329dea1657f
 
+apps/agentos/store/ExternalPeers.mjs
+    2db6c847c4c9e3554fc35e9f0c25afcb7b107ce1
+
 apps/agentos/store/FleetActivityEvents.mjs
     c7458f1746e86b54af7ae41567e31795e976ec40
 
@@ -248,6 +254,9 @@ apps/agentos/util/ConfigIntentRoundTrip.mjs
 apps/agentos/util/DeploymentStateRead.mjs
     94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
 
+apps/agentos/util/ExternalPeerRead.mjs
+    5cfddbc6733374da89368e86fa6e42be0fbb5369
+
 apps/agentos/util/FamilyTokens.mjs
     9e5a1527095f73872311066053db21cf3fc6bcbd
 
@@ -282,7 +291,7 @@ apps/agentos/util/KindRegistry.mjs
     3dbea1568b0061dd900a2b354270e2509a730d1b
 
 apps/agentos/util/LivenessCadence.mjs
-    5170daaec545d0d6457b9eca2e948fb83388eb80
+    b2cf45e6ebbded9f7abf0aff26129af6cb185626
 
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
@@ -363,7 +372,7 @@ apps/agentos/util/StageWindow.mjs
     3a7d9e3626185ac8020073e9e926b7140a4a0b01
 
 apps/agentos/util/TargetBinding.mjs
-    ddc90494af462135dde3443bfa5e0c6e753f7d7b
+    cbd317e0c41dfd8bf2ebd88f20720ba473a56243
 
 apps/agentos/util/Telltale.mjs
     8643f9ab2eca6b946606f6411fa290279516550a
@@ -375,7 +384,7 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    6897dd0f21d7fca3eebe71e5a0877ba7e3ab0128
+    ecbc01ddb91ea5dc90686b201d50ce5e8ce82631
 
 apps/agentos/view/ViewportController.mjs
     efc242f2a30f11bdd90820597aa3136636db7494
@@ -408,7 +417,7 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    2a4eafb995bdcc3c2a82bc2cefc01ba081dd6796
+    f58982c0bc1e49018d2ac6a2f64c981940303978
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
@@ -420,10 +429,10 @@ apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    51b3cadefa006a978fd688ac55d1be092fe68377
+    e9c3761201fb5e3995510ad139268b9175dfeb71
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
-    52b8bfe9626cd2d1f21b8ef0b165dbeb4343d9a4
+    3a9e68edffe16698c6c93ff9bde20c525e5be4dc
 
 apps/agentos/view/fleet/cockpit/SpineBannerComponent.mjs
     b3cc52bb3cf1a3a1935762dfee82ade6af47d501
@@ -615,7 +624,7 @@ apps/agentos/view/fleet/roster/AwaitingMergeMenuList.mjs
     5c3499cd781df301ddc8350970af30cd749dc7b3
 
 apps/agentos/view/fleet/roster/Container.mjs
-    269d31099a10f74c7606f0cae2a49ac527689b10
+    9d137b077cc14b81b5b3c18f398f7c5ae9bd805e
 
 apps/agentos/view/fleet/roster/Controller.mjs
     2e6c627c5ac60b5ee9b3a7852f47d746e7e323c6
@@ -637,6 +646,12 @@ apps/agentos/view/fleet/roster/card/Container.mjs
 
 apps/agentos/view/fleet/roster/card/Controller.mjs
     6be0a97126831188336d056730b994353b18fc3a
+
+apps/agentos/view/fleet/roster/peer/CardComponent.mjs
+    3ad7ad4d390903d504e2909f691e3c7ad23376ec
+
+apps/agentos/view/fleet/roster/peer/Container.mjs
+    b6d026e075924b32563c135346e5efc8d23f73bf
 
 apps/agentos/view/fleet/shared/FamilyRailComponent.mjs
     e96c03ae221cb5fd75f90ead1d74714ca93e5161
@@ -829,6 +844,12 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
     3d6a3caccded28ff8ecaab5296d30a28e7a6ccb3
+
+resources/css/src/apps/agentos/fleet/roster/peer/CardComponent.css
+    e5605cd82b7da61640b0e2be8341a6e7ce5a490c
+
+resources/css/src/apps/agentos/fleet/roster/peer/Container.css
+    ffd0ec4014df58c787119a4a52b24e6973d589a5
 
 resources/css/src/apps/agentos/fleet/shared/FamilyRailComponent.css
     e2f141eb5197898a3372695fb3488124f6ee0c81

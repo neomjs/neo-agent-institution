@@ -39,7 +39,8 @@ class LivenessCadence extends Base {
         openWork       : 60000,
         operatorInbox  : 60000,
         recentTurns    : 60000,
-        goldenPath     : 120000
+        goldenPath     : 120000,
+        externalPeers  : 120000
     })
 
     /**
@@ -109,7 +110,8 @@ class LivenessCadence extends Base {
         openWork       : Object.freeze({load: 'loadOpenWork',        inFlight: 'openWorkReadInFlight'}),
         operatorInbox  : Object.freeze({load: 'refreshOperatorInbox', inFlight: 'operatorInboxReadInFlight', cap: 1}),
         recentTurns    : Object.freeze({load: 'loadRecentTurns',     inFlight: 'recentTurnsReadInFlight'}),
-        goldenPath     : Object.freeze({load: 'loadGoldenPath',      inFlight: 'goldenPathReadInFlight', cap: 1})
+        goldenPath     : Object.freeze({load: 'loadGoldenPath',      inFlight: 'goldenPathReadInFlight', cap: 1}),
+        externalPeers  : Object.freeze({load: 'loadExternalPeers',   inFlight: 'externalPeersReadInFlight', cap: 1})
     })
 
     static config = {

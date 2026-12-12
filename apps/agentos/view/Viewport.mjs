@@ -3,6 +3,7 @@ import AgentDefinitions    from '../store/AgentDefinitions.mjs';
 import BaseViewport        from '../../../node_modules/neo.mjs/src/container/Viewport.mjs';
 import Dashboard           from '../../../node_modules/neo.mjs/src/dashboard/Container.mjs';
 import DeploymentStateRead from '../util/DeploymentStateRead.mjs';
+import ExternalPeers       from '../store/ExternalPeers.mjs';
 import FleetAwaitingMerge  from '../store/FleetAwaitingMerge.mjs';
 import FleetCockpit        from './fleet/cockpit/Container.mjs';
 import FleetInstances      from '../store/FleetInstances.mjs';
@@ -159,6 +160,9 @@ class Viewport extends BaseViewport {
             stores: {
                 agentDefinitions: {
                     module: AgentDefinitions
+                },
+                externalPeers: {
+                    module: ExternalPeers
                 },
                 fleetAwaitingMerge: {
                     module: FleetAwaitingMerge

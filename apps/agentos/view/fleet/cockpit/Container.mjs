@@ -721,6 +721,7 @@ class FleetCockpit extends VesselContainer {
         controller.loadRoster();
         controller.loadTasks();
         controller.loadOpenWork();
+        controller.loadExternalPeers();
         controller.loadOperatorIdentity();
         controller.startLiveness();
         controller.ensureViewerWakeStream()
@@ -885,9 +886,10 @@ class FleetCockpit extends VesselContainer {
 
         switch (itemId) {
             case 'fleet':
-                // the merge queue resolved imperatively, like the inspector's stores: a provider
-                // without it seats none, and the head's button stays hidden
+                // the merge queue and the external peers resolved imperatively, like the inspector's
+                // stores: a provider without one seats none, and its surface stays hidden
                 seeds = {mergeQueueStore: me.resolveProviderStore('fleetAwaitingMerge'),
+                    peerStore: me.resolveProviderStore('externalPeers'),
                     stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[me.windowId] || Neo.config)};
                 break;
             case 'stream':

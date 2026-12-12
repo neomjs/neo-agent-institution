@@ -41,6 +41,7 @@ class ShellPlane extends Base {
         remote: {
             app: [
                 'attachPlane',
+                'externalPeers',
                 'planeStatus',
                 'probePlane',
                 'retryPlane',
@@ -79,6 +80,17 @@ class ShellPlane extends Base {
         return globalThis.neoShell?.attachPlane
             ? globalThis.neoShell.attachPlane({planeBase})
             : Promise.resolve({ok: false, reason: 'no-shell', relaunching: false})
+    }
+
+    /**
+     * @summary Reads the tenant's declared external peers from main. In a browser there is no shell and so no
+     * declaration.
+     * @returns {Promise<{peers: Object[]}>} `peers` holds `{alias, channel, link, linkOpens}` rows.
+     */
+    externalPeers() {
+        return globalThis.neoShell?.externalPeers
+            ? globalThis.neoShell.externalPeers()
+            : Promise.resolve({peers: []})
     }
 
     /**

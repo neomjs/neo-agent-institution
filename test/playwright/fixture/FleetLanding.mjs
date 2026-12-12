@@ -71,6 +71,12 @@ class FleetLanding extends Base {
          */
         definitions_: {[isDescriptor]: true, value: null, isEqual: () => false},
         /**
+         * External peers to land, `{peers, exchanges}` (`fleetSample.mjs`'s `sampleExternalPeers`): served in place of
+         * the shell's preload and as the bridge's tagged observer read, then read by the cockpit's own read.
+         * @member {Object|null} externalPeers_=null
+         */
+        externalPeers_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
          * One `/fleet/probe` plane-admission envelope to land as the owner's answer, `{snapshot}`.
          * @member {Object|null} planeAdmission_=null
          */
@@ -171,6 +177,13 @@ class FleetLanding extends Base {
     /**
      * @param {Object|null} value
      */
+    afterSetExternalPeers(value) {
+        value && this.landExternalPeers(value)
+    }
+
+    /**
+     * @param {Object|null} value
+     */
     afterSetMailbox(value) {
         value && this.serveMailbox(value.events, value.observers)
     }
@@ -243,6 +256,35 @@ class FleetLanding extends Base {
         }
 
         store.data = rows
+    }
+
+    /**
+     * @summary Serves the declaration in place of the shell's preload (the App worker's `ShellPlane` remote, for the
+     * rest of this page) and each alias's newest record as the bridge's tagged observer read, then runs the
+     * cockpit's own `loadExternalPeers`, so the rows take the production path from declaration to card.
+     * @param {Object} data
+     * @param {Object[]} data.peers The declaration, as main answers it.
+     * @param {Object} [data.exchanges={}] Alias → the newest compact record row.
+     * @returns {Promise<Object[]|null>}
+     */
+    landExternalPeers({exchanges = {}, peers}) {
+        const
+            {owner} = this,
+            bridge  = AgentOS.fleet?.registryBridge;
+
+        Neo.ns('Neo.main.addon.ShellPlane', true).externalPeers = async () => ({peers});
+
+        (AgentOS.fleet ??= {}).registryBridge = {
+            ...bridge,
+            profileId         : bridge?.profileId ?? null,
+            fleetMailboxMirror: async ({taggedConcepts = []}) => {
+                const row = exchanges[taggedConcepts.find(tag => tag.startsWith('external-peer:'))?.slice('external-peer:'.length)];
+
+                return {messages: row ? [row] : [], totalCount: row ? 1 : 0, truncated: false}
+            }
+        };
+
+        return owner.loadExternalPeers()
     }
 
     /**

@@ -15,7 +15,7 @@ process.env.UNIT_TEST_MODE = 'true';
  * @type {RegExp[]}
  */
 export const crossRepoBrainTestIgnore = [
-    /[\\/]harness[\\/](brain|fleetCapability)\.spec\.mjs$/,
+    /[\\/]harness[\\/](brain|externalPeersAliasParity|fleetCapability)\.spec\.mjs$/,
     /[\\/]apps[\\/]agentos[\\/]fleet[\\/](connectionProfiles|fleetTransport\.integration|fleetWakeStreamConsumer(?:\.live)?)\.spec\.mjs$/,
     /[\\/]apps[\\/]agentos[\\/]view[\\/]fleet[\\/]mailbox[\\/]operatorSeatConflationParity\.spec\.mjs$/
 ];

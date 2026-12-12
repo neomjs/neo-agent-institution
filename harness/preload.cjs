@@ -95,6 +95,8 @@ contextBridge.exposeInMainWorld('neoShell', {
     // Runs a boot the plane refused for a reason that is not the credential's again, with the stored
     // record: no prompt, no relaunch (§2.3.8).
     retryPlane  : () => ipcRenderer.invoke('shell-plane-retry'),
+    // The tenant's declared external peers (§2.3.13): pull-shaped, plain data the tenant wrote.
+    externalPeers: () => ipcRenderer.invoke('shell-external-peers'),
     // Seat durable-id transition, independent of the Fleet child's availability.
     seatRenameApply: request => ipcRenderer.invoke('shell-seat-rename-apply', request),
     seatRenamePlan : request => ipcRenderer.invoke('shell-seat-rename-plan', request),

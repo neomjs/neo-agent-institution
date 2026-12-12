@@ -1,4 +1,5 @@
 import ActivityObserver        from '../../../util/ActivityObserver.mjs';
+import ExternalPeerRead        from '../../../util/ExternalPeerRead.mjs';
 import FleetAdmission          from '../../../util/FleetAdmission.mjs';
 import GoldenPathEnvelope      from '../../../util/GoldenPathEnvelope.mjs';
 import GraphSceneEnvelope      from '../../../util/GraphSceneEnvelope.mjs';
@@ -139,6 +140,24 @@ class ReadingSurfacesController extends LivenessController {
      * @protected
      */
     graphSceneProfileId = null
+    /**
+     * Read-fence for the external-peer section ({@link AgentOS.util.ExternalPeerRead}).
+     * @member {Number} externalPeersReadGeneration=0
+     * @protected
+     */
+    externalPeersReadGeneration = 0
+    /**
+     * The external-peer read's unsettled wire reads, which the liveness cadence caps.
+     * @member {Number} externalPeersReadInFlight=0
+     * @protected
+     */
+    externalPeersReadInFlight = 0
+    /**
+     * The profile whose bridge answered the held exchange records ({@link AgentOS.util.TargetBinding}).
+     * @member {String|null} externalPeersProfileId=null
+     * @protected
+     */
+    externalPeersProfileId = null
 
     /**
      * @summary Relay the Activity stream's request for older events.
@@ -609,6 +628,15 @@ class ReadingSurfacesController extends LivenessController {
         this.component.getStateProvider()?.setData({graphSceneEnvelope: landed});
 
         return landed
+    }
+
+    /**
+     * @summary READ-OBSERVE: the tenant's declared external peers and each one's newest recorded exchange,
+     * landed in the provider's `externalPeers` Store ({@link AgentOS.util.ExternalPeerRead#load}).
+     * @returns {Promise<Object[]|null>} The rows landed, or `null` when nothing landed.
+     */
+    loadExternalPeers() {
+        return ExternalPeerRead.load(this)
     }
 
     /**
