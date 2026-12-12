@@ -20,9 +20,13 @@ const {default: bridge} = await loadAgentOsModule('ai/services/fleet/FleetContro
  */
 
 const
-    // the sentence, then the run's own cause: pinned to its source, so a word added between the two shows
+    // The title retains its cause even when the visible lead is shorter.
     reason = (prefix, cause) => expect.stringMatching(new RegExp(`^${prefix} · ${cause}$`)),
     lost   = 'fleet: request transport failed',
+    banner = (kind, pill, lead, sentence, action = 'Reconnect') => ({
+        kind, pill, lead, sentence, ariaLabel: sentence, action, enabled: true
+    }),
+    outage = 'Plane outage [^·–]+–[^·–]+ — recovered',
     rows   = 'sources · mailbox · 1 / 24h · 1 total',
     empty  = {title: 'Fleet · 0 agents', marker: null, emptyCta: 'Add your first agent'},
     /**
@@ -33,13 +37,14 @@ const
      */
     CENSUS = {
         cold: {
-            banner  : {kind: 'cold', pill: 'fleet offline', sentence: 'Fleet server offline — start it from the neo-agent-brain checkout'},
+            banner  : banner('cold', 'fleet offline', 'Fleet server offline', 'Fleet server offline — start it from the neo-agent-brain checkout'),
             roster  : {...empty, marker: 'not answered yet', emptyCta: null},
             activity: {head: 'not answered yet', sources: null, note: null},
             switcher: expect.stringMatching(/ — not connected$/)
         },
         unreachable: {
-            banner  : {kind: 'cold', pill: 'fleet unreachable', sentence: reason('Roster connection unavailable — no fleet data yet', lost)},
+            banner  : banner('cold', 'fleet unreachable', 'Roster connection unavailable — no fleet data yet',
+                reason('Roster connection unavailable — no fleet data yet', lost)),
             roster  : {...empty, marker: 'not answered yet', emptyCta: null},
             activity: {head: 'not answered yet', sources: null, note: null},
             switcher: expect.stringMatching(/ — not connected$/)
@@ -51,20 +56,23 @@ const
             switcher: expect.stringMatching(/ — connected$/)
         },
         stale: {
-            banner  : {kind: 'degraded', pill: 'fleet unreachable', sentence: reason('Roster connection unavailable — showing last-known data', lost)},
+            banner  : banner('degraded', 'fleet unreachable', 'Roster connection unavailable — showing last-known data',
+                reason('Roster connection unavailable — showing last-known data', lost)),
             roster  : {...empty, marker: 'stale — reconnecting'},
             activity: {head: 'stale — reconnecting', sources: rows, note: null},
             switcher: expect.stringMatching(/ — degraded$/)
         },
         'one-source-failing': {
             // the PR/lane reader's own failure, whose text carries this checkout's path
-            banner  : {kind: 'degraded', pill: 'feed partial', sentence: reason('Activity feed partial — PR lanes unavailable · mailbox available', 'pr-lane: neo: ENOENT: [^·]+')},
+            banner  : banner('degraded', 'feed partial', 'PR lanes unavailable',
+                reason(`PR lanes unavailable · mailbox available · ${outage}`, `pr-lane: neo: ENOENT: [^·]+ · ${lost} · [^·–]+–[^·–]+`), 'Recheck'),
             roster  : empty,
             activity: {head: 'partial — PR lanes unavailable', sources: rows, note: null},
             switcher: expect.stringMatching(/ — degraded: PR lanes unavailable · mailbox available$/)
         },
         degraded: {
-            banner  : {kind: 'degraded', pill: 'agent os degraded', sentence: 'Agent OS degraded — showing the cockpit over a partial organism · the wake daemon stopped answering'},
+            banner  : banner('degraded', 'agent os degraded', 'Agent OS degraded — showing the cockpit over a partial organism',
+                'Agent OS degraded — showing the cockpit over a partial organism · the wake daemon stopped answering'),
             roster  : empty,
             activity: {head: 'partial — PR lanes unavailable', sources: rows, note: null},
             switcher: expect.stringMatching(/ — degraded: PR lanes unavailable · mailbox available$/)
@@ -78,20 +86,25 @@ const
  */
 const readSurfaces = page => page.evaluate(() => {
     const
-        visible = element => Boolean(element) && element.offsetParent !== null,
+        visible = element => Boolean(element?.getClientRects().length) && element.checkVisibility({visibilityProperty: true}),
         text    = selector => {
             const element = document.querySelector(selector);
 
             return visible(element) ? element.textContent.trim() || null : null
         },
         banner  = [...document.querySelectorAll('.fm-spine-banner')].find(visible),
+        action  = document.querySelector('.fm-reconnect-button'),
         trigger = document.querySelector('.fm-instance-switcher.fm-instance-trigger');
 
     return {
         banner  : banner ? {
-            kind    : [...banner.classList].find(cls => cls.startsWith('fm-spine-banner-'))?.slice('fm-spine-banner-'.length) ?? null,
-            pill    : banner.textContent.trim(),
-            sentence: banner.getAttribute('title')
+            kind     : [...banner.classList].find(cls => cls.startsWith('fm-spine-banner-'))?.slice('fm-spine-banner-'.length) ?? null,
+            pill     : banner.textContent.trim(),
+            lead     : text('.fm-spine-banner-lead'),
+            sentence : banner.getAttribute('title'),
+            ariaLabel: banner.getAttribute('aria-label'),
+            action   : text('.fm-reconnect-button'),
+            enabled  : visible(action) && !action.matches(':disabled, [aria-disabled="true"]')
         } : null,
         roster  : {title: text('.fm-fleet-title'), marker: text('.fm-fleet-stale'), emptyCta: text('.fm-fleet-empty-cta')},
         activity: {head: text('.fm-stream-state'), sources: text('.fm-stream-sources'), note: text('.fm-stream-empty')},
@@ -161,13 +174,18 @@ test.describe('AgentOS cockpit — row 2\'s walkthrough on a fixture Fleet serve
                     message: `${state}: every surface on the page reads its census cell`, timeout: 15000, intervals: [250]
                 }).toEqual(CENSUS[state]);
 
+                if (words.banner) {
+                    expect(words.banner.ariaLabel).toBe(words.banner.sentence)
+                }
+
                 receipts[state] = {state, provocation, revisions, words};
                 await testInfo.attach(`receipt-${state}.json`, {body: JSON.stringify(receipts[state], null, 4), contentType: 'application/json'})
             };
 
-        // one A2A row from the start, so the live feed has rows a stale one can keep
+        // The adapter bounds its 24h count before calling listMessages. Give the retained row one earlier timestamp.
+        const sentAt = new Date().toISOString();
         const listMessages = async () => ({messages: [{messageId: 'MESSAGE:walkthrough', from: '@fixture-sender', to: '@e2e-operator',
-            subject: 'a row the stale feed keeps', sentAt: new Date().toISOString(), priority: 'normal'}], totalCount: 1, truncated: false, offset: 0});
+            subject: 'a row the stale feed keeps', sentAt, priority: 'normal'}], totalCount: 1, truncated: false, offset: 0});
 
         await withWalkthroughFleet(async start => {
             await wireRealFleetSources({listMessages});
@@ -225,6 +243,10 @@ test.describe('AgentOS cockpit — row 2\'s walkthrough on a fixture Fleet serve
             fleet = await start({port: fleetPort, bearerToken: fleet.bearerToken});
             await settle(async () => (await readState()).streamAdapterState, 'partial', 'one source failing leaves the activity partial');
             await receipt('one-source-failing', 'the PR/lane source reads a missing corpus while the A2A source answers');
+
+            const {startedAt, recoveredAt} = (await readState()).planeOutageNote;
+
+            expect(receipts['one-source-failing'].words.banner.sentence).toContain(`${new Date(startedAt).toISOString()}–${new Date(recoveredAt).toISOString()}`);
 
             // a browser has no lifecycle owner, so the shell's answer arrives through the cockpit's fixture handle
             await app.callMethod(cockpitId, 'controller.stopLiveness');
