@@ -44,6 +44,7 @@ export const KNOWLEDGE_BASE_SERVER_ENTRY = 'ai/mcp/server/knowledge-base/mcp-ser
 export const DEFAULT_LOCAL_PLANE_PORT    = 8084;
 export const BRAIN_SHUTDOWN_GRACE_MS     = 10000;
 export const BRAIN_SHUTDOWN_MARGIN_MS    = 2000;
+export const RUNTIME_VERIFICATION_FD     = PLANE_CREDENTIAL_FD + 1;
 export const RUNTIME_VERIFICATION_FD_ENV = 'NEO_FLEET_RUNTIME_VERIFICATION_FD';
 
 // The daemon logs this exact line when its poll loop is live (Orchestrator.start's last act) —
@@ -91,7 +92,7 @@ export function resolveAgentOsRuntimeRoot(env = process.env) {
  * @param {AbortSignal} [options.signal] Optional lifecycle cancellation while awaiting generation exclusion.
  * @param {String} [options.userData] Already-selected Electron profile root.
  * @param {Function} [options.materialize=materializeRuntimeGeneration] Runtime publisher.
- * @returns {Promise<{runtimeRoot: (String|null), executable: String, generation: (Object|null), launchArgs: String[], release: (Function|undefined)}>}
+ * @returns {Promise<{runtimeRoot: (String|null), executable: String, generation: (Object|null), launchArgs: String[], verificationProof: (Object|null), release: (Function|undefined)}>}
  */
 export async function resolveLauncherRuntime({
     brainMode, env = process.env, packaged, packagedOrganismRoot = null,
@@ -109,16 +110,20 @@ export async function resolveLauncherRuntime({
             ...(signal ? {signal} : {}),
             verifier, references
         }, {materialize});
-        const {generation} = lease;
+        const {generation}      = lease;
+        const verificationProof = typeof verifier.formatRuntimeVerificationProof === 'function'
+            ? verifier.formatRuntimeVerificationProof(generation)
+            : null;
         return {runtimeRoot: generation.runtimeRoot, executable: generation.executable, generation,
-            launchArgs: verifier.runtimeGenerationArguments(generation), release: lease.release}
+            launchArgs: verifier.runtimeGenerationArguments(generation), verificationProof, release: lease.release}
     }
 
     return {
-        runtimeRoot: brainMode || env.NEO_AGENTOS_RUNTIME_ROOT !== undefined ? resolveAgentOsRuntimeRoot(env) : null,
-        executable : env.NEO_HARNESS_NODE_BIN || 'node',
-        generation : null,
-        launchArgs : []
+        runtimeRoot      : brainMode || env.NEO_AGENTOS_RUNTIME_ROOT !== undefined ? resolveAgentOsRuntimeRoot(env) : null,
+        executable       : env.NEO_HARNESS_NODE_BIN || 'node',
+        generation       : null,
+        launchArgs       : [],
+        verificationProof: null
     }
 }
 
@@ -1244,32 +1249,6 @@ function forwardLines(child, onLog) {
 }
 
 /**
- * @summary Projects a host-verified runtime generation into the closed proof frame sent over a private
- * inherited pipe fd (`NEO_FLEET_RUNTIME_VERIFICATION_FD`) so the Fleet child verifies the running
- * generation once per start without trusting forgeable env values or CLI flags.
- * @param {Object|null} generation Verified runtime generation descriptor from {@link resolveLauncherRuntime}.
- * @returns {Object|null} Closed frozen proof record, or `null` when required bindings are absent.
- */
-export function formatRuntimeVerificationProof(generation) {
-    if (!generation || typeof generation !== 'object') return null;
-    const {id, directory, runtimeRoot, executable, payloadDigest, compatibility} = generation;
-    if (![id, directory, runtimeRoot, executable, payloadDigest].every(v => typeof v === 'string' && v.length > 0) ||
-        !compatibility || typeof compatibility !== 'object' || typeof compatibility.launchProtocol !== 'string' ||
-        !compatibility.launchProtocol.length) {
-        return null
-    }
-    return Object.freeze({
-        version      : 1,
-        id,
-        directory,
-        runtimeRoot,
-        executable,
-        payloadDigest,
-        compatibility: Object.freeze({...compatibility})
-    })
-}
-
-/**
  * @summary Spawns one supervised child in its own process group. Checkout mode uses system Node;
  * packaged mode selects the verified generation's executable and supplies its Node-mode environment.
  * @param {Object}   options
@@ -1283,9 +1262,10 @@ export function formatRuntimeVerificationProof(generation) {
  *     `PLANE_CREDENTIAL_FD` and names that fd in its env; main's end is `child.stdio[PLANE_CREDENTIAL_FD]`
  *     (`harness/planeCredentialPipe.mjs`). Any other child gets the variable blanked, so an inherited one
  *     never points it at an fd it does not have.
- * @param {Object|null} [options.verifiedRuntime=null] Verified runtime generation descriptor from the host
- *     shell; when present, opens one private read-only pipe fd (`NEO_FLEET_RUNTIME_VERIFICATION_FD`) and
- *     writes its closed proof frame once so the Fleet child skips redundant payload re-hashing.
+ * @param {Object|null} [options.verificationProof=null] Closed proof frame produced by the selected Brain's
+ *     `formatRuntimeVerificationProof(generation)`; when present, opens dedicated private pipe fd
+ *     `RUNTIME_VERIFICATION_FD` (`4`, leaving `PLANE_CREDENTIAL_FD` ignored when `!credentialPipe`) and
+ *     writes the proof frame once so the Fleet child skips redundant payload re-hashing.
  * @param {Function} [options.onLog] Receives trimmed child stdout/stderr lines.
  * @param {Function} [options.ownershipTokenFn=randomUUID] Per-spawn identity seam for tests.
  * @param {Function} [options.spawnFn=spawn] Injection seam for tests.
@@ -1296,7 +1276,7 @@ export function startBrainChild({
     entry,
     args = [],
     credentialPipe = false,
-    verifiedRuntime = null,
+    verificationProof = null,
     env = {},
     onLog,
     ownershipTokenFn = randomUUID,
@@ -1309,22 +1289,23 @@ export function startBrainChild({
     // children onto the bundled Electron runtime — a stranger's machine has no Node); absent in
     // checkout mode, so the prepend is conditional.
     const
-        absoluteRepoRoot      = path.resolve(repoRoot),
-        absoluteEntry         = path.resolve(absoluteRepoRoot, entry),
-        relativeEntry         = path.relative(absoluteRepoRoot, absoluteEntry),
-        shimsPath             = path.join(absoluteRepoRoot, 'shims'),
-        binPaths              = [
+        absoluteRepoRoot = path.resolve(repoRoot),
+        absoluteEntry    = path.resolve(absoluteRepoRoot, entry),
+        relativeEntry    = path.relative(absoluteRepoRoot, absoluteEntry),
+        shimsPath        = path.join(absoluteRepoRoot, 'shims'),
+        binPaths         = [
             ...(fs.existsSync(shimsPath) ? [shimsPath] : []),
             path.join(absoluteRepoRoot, 'node_modules', '.bin')
         ],
-        ownershipToken        = ownershipTokenFn(),
-        runtime               = nodeRuntime(),
-        runtimeProof          = verifiedRuntime ? formatRuntimeVerificationProof(verifiedRuntime) : null,
-        runtimeVerificationFd = runtimeProof ? (credentialPipe ? PLANE_CREDENTIAL_FD + 1 : PLANE_CREDENTIAL_FD) : null,
-        stdio                 = ['ignore', 'pipe', 'pipe'];
+        ownershipToken   = ownershipTokenFn(),
+        runtime          = nodeRuntime(),
+        runtimeProof     = verificationProof && typeof verificationProof === 'object' ? verificationProof : null,
+        stdio            = ['ignore', 'pipe', 'pipe'];
 
-    if (credentialPipe) stdio.push('pipe');
-    if (runtimeProof)   stdio.push('pipe');
+    // Each protocol owns a fixed fd slot: fd 3 is always the credential pipe (ignored when absent so
+    // `pipeLaunchedPlane` never mistakes the proof pipe for it), and fd 4 is always the verification proof.
+    if (credentialPipe || runtimeProof) stdio.push(credentialPipe ? 'pipe' : 'ignore');
+    if (runtimeProof)                   stdio.push('pipe');
 
     if (relativeEntry === '..' || relativeEntry.startsWith(`..${path.sep}`) || path.isAbsolute(relativeEntry)) {
         throw new TypeError('entry must resolve inside repoRoot')
@@ -1344,15 +1325,15 @@ export function startBrainChild({
             ...process.env,
             ...env,
             NEO_FLEET_PLANE_CREDENTIAL_FD    : credentialPipe ? String(PLANE_CREDENTIAL_FD) : '',
-            NEO_FLEET_RUNTIME_VERIFICATION_FD: runtimeVerificationFd !== null ? String(runtimeVerificationFd) : '',
+            NEO_FLEET_RUNTIME_VERIFICATION_FD: runtimeProof ? String(RUNTIME_VERIFICATION_FD) : '',
             ...runtime.env,
             PATH: `${binPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH ?? ''}`
         },
         stdio
     });
 
-    if (runtimeVerificationFd !== null) {
-        const proofStream = child.stdio?.[runtimeVerificationFd];
+    if (runtimeProof) {
+        const proofStream = child.stdio?.[RUNTIME_VERIFICATION_FD];
         if (proofStream && typeof proofStream.end === 'function') {
             proofStream.on?.('error', () => {});
             proofStream.end(`${JSON.stringify(runtimeProof)}\n`);

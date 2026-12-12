@@ -27,6 +27,7 @@ import os                                                                       
 import path                                                                                                      from 'node:path';
 import {fileURLToPath}                                                                                           from 'node:url';
 import {isDeepStrictEqual}                                                                                       from 'node:util';
+import {materializeCodexHookLauncher}                                                                          from './codexHookLauncher.mjs';
 import {inspectRuntimeSupport, materializeRuntimeGeneration, probeRuntimeRecovery, verifierSealsCodexHookLauncher} from './runtimeGeneration.mjs';
 import * as runtimeVerifier                                                                                      from 'neo-agent-brain/runtime-generation';
 import {holdLaunchAdmissionHandoff, holdLaunchAdmissionVacancy, isAdmissionSnapshot, readLaunchAdmissionJournal} from 'neo-agent-brain/launch-admission-journal';
@@ -433,6 +434,7 @@ function assertFirstInstallCustody(userDataDir, {held = false} = {}) {
  * @param {Function} [options.runningFn] Process census the quit step polls; defaults to the real `ps` reader
  * @param {Number} [options.quitTimeoutMs=30000]
  * @param {Function} [options.materializeFn=materializeRuntimeGeneration] Verified runtime publisher.
+ * @param {Function} [options.materializeLauncherFn=materializeCodexHookLauncher] Deferred post-quit Codex hook launcher writer.
  * @param {Function} [options.continuityFn=prepareInstallContinuity] Source-owned journal preparation.
  * @param {Function} [options.recoveryFn=probeRuntimeRecovery] Destination snapshot compatibility probe.
  * @param {Function} [options.verifyRuntimeFn=runtimeVerifier.readRuntimeGeneration] Trusted payload verifier.
@@ -442,7 +444,8 @@ function assertFirstInstallCustody(userDataDir, {held = false} = {}) {
  */
 export async function executePlan(steps, {
     runFn = run, runningFn, quitTimeoutMs = 30000,
-    materializeFn = materializeRuntimeGeneration, continuityFn = prepareInstallContinuity,
+    materializeFn = materializeRuntimeGeneration, materializeLauncherFn = materializeCodexHookLauncher,
+    continuityFn = prepareInstallContinuity,
     recoveryFn = probeRuntimeRecovery, verifyRuntimeFn = runtimeVerifier.readRuntimeGeneration,
     transactionFn = holdInstallTransaction, publishSlotsFn = publishPackageSlots
 } = {}) {
@@ -452,7 +455,7 @@ export async function executePlan(steps, {
     }
     const custody        = {before: undefined, after: undefined};
     const quitStep       = steps.find(step => step.type === 'quit') ?? null;
-    let   quitPending    = Boolean(quitStep), stagedPath = null;
+    let   quitPending    = Boolean(quitStep), stagedPath = null, deferredLauncherStep = null;
     let   generation     = null, bindings = null, requireStopped = false;
     let   continuity     = null, guard = null, transaction = null;
     let   referenceGuard = null, runtimeDirectory = null, protectionPaths = null, protectionPublished = false;
@@ -614,15 +617,17 @@ export async function executePlan(steps, {
                         break;
                     case 'runtime':
                         generation = await materializeFn({
-                            bundlePath : step.bundle,
-                            runtimeRoot: path.dirname(path.join(step.bundle, RECEIPT_RELATIVE_PATH)),
-                            executable : path.join(step.bundle, 'Contents', 'MacOS', APP_NAME),
-                            directory  : step.directory,
-                            verifier   : runtimeVerifier,
-                            references : runtimeReferences,
-                            referenceGuard
+                            bundlePath            : step.bundle,
+                            runtimeRoot           : path.dirname(path.join(step.bundle, RECEIPT_RELATIVE_PATH)),
+                            executable            : path.join(step.bundle, 'Contents', 'MacOS', APP_NAME),
+                            directory             : step.directory,
+                            verifier              : runtimeVerifier,
+                            references            : runtimeReferences,
+                            referenceGuard,
+                            ...(quitPending ? {deferCodexHookLauncher: true} : {})
                         });
                         if (quitPending) {
+                            deferredLauncherStep = {bundle: step.bundle, directory: step.directory};
                             beforePrepare();
                         } else {
                             beforeMutation();
@@ -631,6 +636,17 @@ export async function executePlan(steps, {
                         break;
                     case 'probe-recovery':
                         await probeDestinationRecovery();
+                        if (deferredLauncherStep) {
+                            const launcher = await materializeLauncherFn({
+                                directory    : deferredLauncherStep.directory,
+                                sourceRoot   : deferredLauncherStep.bundle,
+                                assertCurrent: () => runtimeReferences.assertRuntimeGenerationReferences(referenceGuard, runtimeDirectory)
+                            });
+                            if (generation?.codexHookLauncherSha256 && generation.codexHookLauncherSha256 !== launcher.sha256) {
+                                throw new Error('Codex hook launcher digest changed after runtime preparation')
+                            }
+                            deferredLauncherStep = null;
+                        }
                         break;
                     case 'rename':
                         fs.mkdirSync(path.dirname(step.to), {recursive: true});

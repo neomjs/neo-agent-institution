@@ -12,6 +12,7 @@ import path                                                          from 'node:
 import {fileURLToPath, pathToFileURL}                                from 'node:url';
 import {createFleetWireResponse, FLEET_WIRE_RESPONSE_STATES}         from 'neo-agent-brain/fleet-contract';
 import {launchedPlaneRecord, planeEnvFragment, probePlaneCredential} from '../../../../harness/planeConfig.mjs';
+import {PLANE_CREDENTIAL_FD}                                         from '../../../../harness/planeCredentialPipe.mjs';
 import {resolvePlaneMemberEnv}                                       from '../../../../harness/fixturePlane.mjs';
 import {
     allocatePort,
@@ -66,7 +67,7 @@ import {
     runBrainScript,
     runtimePlaneCause,
     settleBrainBootAttempt,
-    formatRuntimeVerificationProof,
+    RUNTIME_VERIFICATION_FD,
     RUNTIME_VERIFICATION_FD_ENV,
     startBrainChild,
     startTransportFact,
@@ -1142,7 +1143,7 @@ test.describe('harness brain lifecycle', () => {
         }
     });
 
-    test('startBrainChild pipes host-verified runtime proof over a private fd only when supplied and blanks inherited pointers', async () => {
+    test('startBrainChild always binds verificationProof on fd 4 (leaving fd 3 ignored without a plane record) and blanks inherited pointers', async () => {
         const
             previous = process.env.NEO_FLEET_RUNTIME_VERIFICATION_FD,
             verified = {
@@ -1153,11 +1154,12 @@ test.describe('harness brain lifecycle', () => {
                 payloadDigest: 'b'.repeat(64),
                 compatibility: {nodeVersion: '24.19.0', moduleAbi: '148', launchProtocol: 'neo-fleet-mcp-launch/v1'}
             },
-            spawned = [],
-            spawnFn = (command, args, options) => {
+            proof    = {version: 1, ...verified},
+            spawned  = [],
+            spawnFn  = (command, args, options) => {
                 const written = new Map();
                 const fake = createFakeChild();
-                fake.stdio = options.stdio.map((_, index) => index >= 3 ? {
+                fake.stdio = options.stdio.map((entry, index) => index >= 3 && entry === 'pipe' ? {
                     on() {},
                     end(data) { written.set(index, data) }
                 } : null);
@@ -1170,27 +1172,28 @@ test.describe('harness brain lifecycle', () => {
                 return fake
             };
 
-        expect(formatRuntimeVerificationProof(null)).toBeNull();
-        expect(formatRuntimeVerificationProof({...verified, payloadDigest: ''})).toBeNull();
-        expect(formatRuntimeVerificationProof(verified)).toEqual({version: 1, ...verified});
+        expect(proof).toEqual({version: 1, ...verified});
+        expect(RUNTIME_VERIFICATION_FD).toBe(PLANE_CREDENTIAL_FD + 1);
 
         try {
             process.env[RUNTIME_VERIFICATION_FD_ENV] = '4';
 
-            startBrainChild({entry: FLEET_SERVER_ENTRY, verifiedRuntime: verified, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
-            startBrainChild({credentialPipe: true, entry: FLEET_SERVER_ENTRY, verifiedRuntime: verified, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            // Without a stored plane record (own mode / first run): fd 3 is ignored, proof stays on fd 4.
+            startBrainChild({entry: FLEET_SERVER_ENTRY, verificationProof: proof, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({credentialPipe: true, entry: FLEET_SERVER_ENTRY, verificationProof: proof, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
             startBrainChild({entry: ORCHESTRATOR_ENTRY, env: {[RUNTIME_VERIFICATION_FD_ENV]: '4'}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
 
             expect(spawned.map(({credFd, proofFd, stdio}) => ({credFd, proofFd, stdio}))).toEqual([
-                {credFd: '',  proofFd: '3', stdio: ['ignore', 'pipe', 'pipe', 'pipe']},
-                {credFd: '3', proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe']},
+                {credFd: '',  proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'pipe']},
+                {credFd: '3', proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'pipe',   'pipe']},
                 {credFd: '',  proofFd: '',  stdio: ['ignore', 'pipe', 'pipe']}
             ]);
-            expect(JSON.parse(spawned[0].written.get(3))).toEqual({version: 1, ...verified});
-            expect(JSON.parse(spawned[1].written.get(4))).toEqual({version: 1, ...verified});
+            expect(spawned[0].written.has(PLANE_CREDENTIAL_FD)).toBe(false);
+            expect(JSON.parse(spawned[0].written.get(RUNTIME_VERIFICATION_FD))).toEqual(proof);
+            expect(JSON.parse(spawned[1].written.get(RUNTIME_VERIFICATION_FD))).toEqual(proof);
             expect(spawned[2].written.size).toBe(0);
 
-            // Real child reads the exact proof frame from its private inherited fd and receives EOF cleanly.
+            // Real child without a plane record sees no fd 3 handle and reads the exact Brain-formatted proof on fd 4.
             writeFileSync(path.join(workDir, 'proof-reader.mjs'), [
                 'import fs from "node:fs";',
                 `const fd = Number(process.env.${RUNTIME_VERIFICATION_FD_ENV});`,
@@ -1199,10 +1202,11 @@ test.describe('harness brain lifecycle', () => {
                 'for await (const chunk of stream) chunks.push(chunk);',
                 'process.stdout.write(Buffer.concat(chunks).toString("utf8"));'
             ].join('\n'));
-            const realChild = startBrainChild({entry: 'proof-reader.mjs', verifiedRuntime: verified, ownershipTokenFn: () => 'proof-token', repoRoot: workDir});
+            const realChild = startBrainChild({entry: 'proof-reader.mjs', verificationProof: proof, ownershipTokenFn: () => 'proof-token', repoRoot: workDir});
             try {
+                expect(realChild.stdio[PLANE_CREDENTIAL_FD]).toBeNull();
                 const [output] = await once(realChild.stdout, 'data');
-                expect(JSON.parse(String(output))).toEqual({version: 1, ...verified});
+                expect(JSON.parse(String(output))).toEqual(proof);
             } finally {
                 await stopBrainChild(realChild, {graceMs: 1000})
             }
