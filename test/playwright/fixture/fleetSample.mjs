@@ -47,6 +47,29 @@ const agent = (agentId, displayName, engineTag, family, {state = 'ok', participa
 const benchedKimi = 'Operator-benched 2026-08-17: flatrate cancelled after the provider reduced the effective weekly allowance ~3-5x without announcement; no fault attaches to the seat';
 
 /**
+ * One external peer the tenant declared, shaped as the shell's main process answers it (`harness/externalPeers.mjs`), and
+ * its newest exchange record, shaped as the plane's compact observer row: a broadcast a seat sent after asking it
+ * something. Not a roster row: a test lands it through `FleetLanding`'s `externalPeers`, never with the seats.
+ * @type {{exchanges: Object<String, Object>, peers: Object[]}}
+ */
+export const sampleExternalPeers = {
+    exchanges: {
+        ivy: {
+            messageId     : 'MESSAGE:fixture-external-peer-ivy',
+            from          : '@neo-opus-grace',
+            to            : 'AGENT:*',
+            sentAt        : '2026-12-11T21:40:00.000Z',
+            readAt        : null,
+            wakeSuppressed: true,
+            priority      : 'low',
+            taskState     : null,
+            subject       : '[external-peer] asked ivy for the review checklist'
+        }
+    },
+    peers: [{alias: 'ivy', channel: 'Forum #agents', link: 'https://github.com/neomjs/neo-agent-institution/issues/1221', linkOpens: true}]
+};
+
+/**
  * The eleven sample agents, in the registry's order.
  * @type {Object[]}
  */

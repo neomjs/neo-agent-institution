@@ -19,6 +19,7 @@ files:
     - codexWakeArtifact.mjs
     - credentialPrompt.mjs
     - credentialPrompt.preload.cjs
+    - externalPeers.mjs
     - fixturePlane.mjs
     - fleetCapability.mjs
     - fleetEventStream.mjs

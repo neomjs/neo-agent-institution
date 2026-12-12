@@ -5,7 +5,7 @@ export {
     test
 } from '../../node_modules/neo.mjs/test/playwright/fixtures.mjs';
 
-import {sampleActivity, sampleDefinitions, sampleRoster} from './fixture/fleetSample.mjs';
+import {sampleActivity, sampleDefinitions, sampleExternalPeers, sampleRoster} from './fixture/fleetSample.mjs';
 
 /**
  * @summary What an arm that closes a window on purpose names with `workerErrors.expect`: the components
@@ -189,6 +189,18 @@ export async function landFleetRecentTurns(page, snapshot) {
  */
 export async function landPlaneAdmission(page, snapshot) {
     await landFleet(page, {planeAdmission: {snapshot}})
+}
+
+/**
+ * @summary Lands external peers through the cockpit's own read (`FleetLanding#landExternalPeers`), by default the
+ * tests' one sample peer; resolves once a peer card renders.
+ * @param {Object} page The Playwright page.
+ * @param {Object} [sample=sampleExternalPeers] `{peers, exchanges}`.
+ * @returns {Promise<void>}
+ */
+export async function landFleetExternalPeers(page, sample = sampleExternalPeers) {
+    await landFleet(page, {externalPeers: sample});
+    await page.locator('.fm-peer-section .fm-peer-card').first().waitFor({state: 'visible', timeout: 30000})
 }
 
 /**

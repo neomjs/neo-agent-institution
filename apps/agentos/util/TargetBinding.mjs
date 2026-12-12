@@ -144,6 +144,28 @@ class TargetBinding extends Base {
     }
 
     /**
+     * @summary Retire the held exchange records when the bridge in hand belongs to another profile than the
+     * one that answered them. Each declared peer stays, because the declaration is the shell's and no profile's,
+     * and reads `unavailable` until the new profile answers, so one instance's records never stand under
+     * another's name. The read that calls this has already taken its generation.
+     * @param {AgentOS.view.fleet.cockpit.Controller} owner The cockpit controller.
+     * @param {Object} options
+     * @param {String|null} options.profileId The profile the bridge in hand is bound to.
+     * @param {AgentOS.store.ExternalPeers} options.store The provider's peer Store.
+     * @returns {Boolean} whether a retirement happened
+     */
+    static retireExternalPeers(owner, {profileId, store}) {
+        if (store.getCount() === 0 || owner.externalPeersProfileId === profileId) {
+            return false
+        }
+
+        store.items.forEach(record => record.set({exchangeAt: null, exchangeBy: null, exchangeState: 'unavailable'}));
+        owner.externalPeersProfileId = null;
+
+        return true
+    }
+
+    /**
      * @summary Retire the held open work when the bridge in hand belongs to another profile than the
      * one that answered it. The owner returns to unobserved until the new profile answers, so one
      * instance's open PRs and merge queue never stand under another's name. The read that calls this

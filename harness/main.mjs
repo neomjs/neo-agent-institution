@@ -106,6 +106,7 @@ import {
 } from './rehearsal.mjs';
 import {resolveSmokeHold, watchPlaneControl, writeWalkManifest}      from './walkControl.mjs';
 import {carriesSecret, createBootTimer, createMainLog}               from './mainLog.mjs';
+import {readExternalPeers}                                           from './externalPeers.mjs';
 import {
     createPlaneBroker,
     launchedPlaneRecord,
@@ -2281,6 +2282,26 @@ app.whenReady().then(async () => {
     ipcMain.handle('shell-plane-retry', planeBroker.retry);
     ipcMain.handle('shell-plane-verify', planeBroker.verify);
 
+    // The tenant's external peers (`harness/externalPeers.mjs`), read on every ask, so an edited file shows on
+    // the cockpit's next read. A refused entry reaches the log once per change, never a card.
+    let externalPeerRefusals = '';
+
+    ipcMain.handle('shell-external-peers', event => {
+        if (!isTrustedIpcSender(event)) {
+            throw new Error('shell-external-peers: untrusted sender')
+        }
+
+        const {peers, refusals} = readExternalPeers({dir: app.getPath('userData')}),
+              logged            = refusals.join('\n');
+
+        if (logged !== externalPeerRefusals) {
+            externalPeerRefusals = logged;
+            refusals.forEach(reason => console.warn(`HARNESS_EXTERNAL_PEERS_REFUSED ${reason}`))
+        }
+
+        return {peers}
+    });
+
     // The first-run setup broker: registered synchronously before the window opens so early renderer
     // calls never meet a missing channel; runtime modules resolve lazily once the generation is ready.
     let setupBrokerPromise = null;
@@ -2602,7 +2623,7 @@ app.whenReady().then(async () => {
 
             const
                 expectedShellKeys = [
-                    'attachPlane', 'brainHealth', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
+                    'attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
                     'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe',
                     'shellVersion', 'subscribeFleetEvents', 'verifyPlane'

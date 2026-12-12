@@ -5,6 +5,7 @@ import Component                   from '../../../../../node_modules/neo.mjs/src
 import Container                   from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import HarnessGenerationsContainer from './HarnessGenerationsContainer.mjs';
 import HealthBar                   from '../health/Container.mjs';
+import PeerSection                 from './peer/Container.mjs';
 import PlaneAdmission              from '../../../util/PlaneAdmission.mjs';
 import RosterController            from './Controller.mjs';
 import RosterList                  from './List.mjs';
@@ -139,6 +140,14 @@ class FleetGrid extends Container {
          */
         openWork_: null,
         /**
+         * The tenant's external peers (the provider's {@link AgentOS.store.ExternalPeers}), plumbed by the cockpit
+         * and handed to the peer section under the cards as given. Never this roster's store: no roster count,
+         * sort, filter or selection reads it.
+         * @member {Neo.data.Store|null} peerStore_=null
+         * @reactive
+         */
+        peerStore_: null,
+        /**
          * @member {Boolean} stageEnabled_=false Explicit development contribution.
          * @reactive
          */
@@ -249,6 +258,11 @@ class FleetGrid extends Container {
                 reference: 'empty-cta',
                 text     : 'Add your first agent'
             }]
+        }, {
+            // the agents this Fleet does not run, beneath its own: hidden while none is declared
+            module   : PeerSection,
+            flex     : 'none',
+            reference: 'external-peers'
         }]
     }
 
@@ -288,6 +302,7 @@ class FleetGrid extends Container {
         me.getReference('roster-list').store  = me.store;
         me.getReference('awaiting-merge').set({openWork: me.openWork, store: me.mergeQueueStore,
             stageEnabled: me.stageEnabled, stageOutcome: me.stageOutcome});
+        me.getReference('external-peers').store = me.peerStore;
         controller.seatViewOrdering(me.store);
 
         // a create-time capability envelope lands after the reference tree exists — explicitly,
@@ -390,6 +405,16 @@ class FleetGrid extends Container {
      */
     afterSetMergeQueueStore(value, oldValue) {
         this.isConstructed && (this.getReference('awaiting-merge').store = value)
+    }
+
+    /**
+     * Triggered after the peerStore config changed — hands the peers to the section under the cards.
+     * @param {Neo.data.Store|null} value    The new peer Store
+     * @param {Neo.data.Store|null} oldValue The previous peer Store
+     * @protected
+     */
+    afterSetPeerStore(value, oldValue) {
+        this.isConstructed && (this.getReference('external-peers').store = value)
     }
 
     /** @summary Relays the optional capability after the roster has constructed. */

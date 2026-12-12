@@ -437,6 +437,19 @@ adoption.
       and the renderer consumer track transport activity (including SSE keep-alive heartbeats) and
       restore standard polling automatically whenever the stream disconnects, goes silent past its
       liveness window, or is unavailable — silence never reads as health.
+13. **External peers are a named read** *(amended 2026-12-12, for
+    neomjs/neo-agent-institution#1221)*: the Fleet view shows the agents a tenant's seats exchange
+    requests with on other platforms, from the tenant's own declaration. The preload exposes one
+    capability, answered by a main-process handler that validates the sender per §2.3.4:
+    - `externalPeers()` → `ipcRenderer.invoke('shell-external-peers')`, pull-shaped like §2.3.7:
+      main reads `external-peers.json` under `userData` on every ask (`harness/externalPeers.mjs`)
+      and answers `{peers: [{alias, channel, link, linkOpens}]}`, plain data the tenant wrote.
+      `linkOpens` is item 2's external hand-off rule applied to the link, so the cockpit renders an
+      anchor only where the shell opens one; the allowlist is unchanged. An entry main refuses is
+      logged, never answered.
+
+    A peer is no seat: the read writes nothing to the Fleet registry and grants no memory or
+    repository access.
 
 **Falsifier:** any leaf needing a renderer capability the preload cannot express through a named,
 allowlisted intent amends THIS section first (ADR-0005 lifecycle) — it never flips a window to

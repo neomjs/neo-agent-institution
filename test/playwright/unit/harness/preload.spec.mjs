@@ -148,7 +148,7 @@ test.describe('Electron harness preload capability', () => {
         const
             {exposed, invokes} = await loadPreload(),
             request            = {method: 'listAgents', params: {}},
-            expectedShellKeys  = ['attachPlane', 'brainHealth', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
+            expectedShellKeys  = ['attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
             mainSource         = await readFile(mainPath, 'utf8'),
             smokeKeys          = mainSource.match(/expectedShellKeys\s*=\s*\[([^\]]+)\]/);
 
@@ -175,6 +175,7 @@ test.describe('Electron harness preload capability', () => {
         await exposed.value.probePlane();
         await exposed.value.attachPlane({planeBase: 'http://127.0.0.1:3102'});
         await exposed.value.retryPlane({bearer: 'must-not-cross'});
+        await exposed.value.externalPeers({alias: 'must-not-cross'});
         await exposed.value.verifyPlane();
         await exposed.value.seatRenamePlan({id: 'old-id', to: 'new-id'});
         await exposed.value.seatRenameApply({id: 'old-id', to: 'new-id', fingerprint: 'reviewed-rename'});
@@ -198,6 +199,7 @@ test.describe('Electron harness preload capability', () => {
             ['shell-plane-probe'],
             ['shell-plane-attach', {planeBase: 'http://127.0.0.1:3102'}],
             ['shell-plane-retry'],
+            ['shell-external-peers'],
             ['shell-plane-verify'],
             ['shell-seat-rename-plan', {id: 'old-id', to: 'new-id'}],
             ['shell-seat-rename-apply', {id: 'old-id', to: 'new-id', fingerprint: 'reviewed-rename'}],

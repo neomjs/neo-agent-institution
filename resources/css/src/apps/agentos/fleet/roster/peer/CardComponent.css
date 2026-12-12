@@ -1,0 +1,62 @@
+/* External peer card — deliberately NOT the agent card's anatomy: no family rail, no avatar,
+   no state dot, no controls. A dashed edge on the transparent ground says "outside this Fleet" before
+   any word does; the kicker says it in words. Token-only. */
+.fm-peer-card {
+    display       : flex;
+    flex          : 1 1 240px;
+    flex-direction: column;
+    gap           : var(--fm-space-1);
+    min-width     : 240px;
+    max-width     : 410px;   /* the seat list's minItemWidth: a peer card never outgrows a seat card */
+    padding       : var(--fm-space-3);
+    border        : 1px dashed var(--fm-line);
+    border-radius : 9px;
+    background    : transparent;
+    font          : var(--fm-text-body);
+    color         : var(--fm-ink-dim);
+}
+
+.fm-peer-card-kicker {
+    font          : var(--fm-text-micro);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color         : var(--fm-ink-faint);
+}
+
+.fm-peer-card-head {
+    display    : flex;
+    flex-wrap  : wrap;
+    align-items: baseline;
+    column-gap : var(--fm-space-2);
+}
+
+.fm-peer-card-alias {
+    font : var(--fm-text-display);
+    color: var(--fm-ink);
+}
+
+/* the link closes the head row and truncates within the card, never widening it */
+.fm-peer-card-link {
+    min-width    : 0;
+    max-width    : 100%;
+    overflow     : hidden;
+    text-overflow: ellipsis;
+    white-space  : nowrap;
+    color        : var(--fm-signal);
+
+    /* a link the shell would not open stays copyable text, never a control */
+    &.is-text {
+        color      : var(--fm-ink-dim);
+        user-select: text;
+    }
+}
+
+.fm-peer-card-exchange {
+    font : var(--fm-text-detail);
+    color: var(--fm-ink-dim);
+
+    /* a record that could not be read is named in the limited register, never left as silence */
+    &.is-unavailable {
+        color: var(--fm-state-limited);
+    }
+}
