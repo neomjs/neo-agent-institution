@@ -1554,10 +1554,11 @@ export async function assertLocalPlanePortFree({
 
 /**
  * @summary Builds the child environment for a locally supervised Streamable HTTP MC or KB server
- * bound to loopback with seat-token authentication.
+ * bound to loopback with seat-token authentication. Only this app's Fleet mints those tokens, each for a seat
+ * its operator defined, so Memory Core creates the identity a token names when the seat first speaks.
  * @param {Object} options
  * @param {Object} [options.baseEnv={}] Base environment fragment to extend.
- * @param {'mc'|'kb'} options.kind Server flavor; Memory Core disables in-process WAL drain.
+ * @param {'mc'|'kb'} options.kind Server flavor; Memory Core holds the identities and disables in-process WAL drain.
  * @param {String|null} [options.planeId=null] Optional canonical plane identifier (`NEO_PLANE_ID`).
  * @param {Number} options.port Ephemeral loopback HTTP port for the child.
  * @param {String} options.registryPath Path to the seat-token registry JSON file.
@@ -1573,8 +1574,9 @@ export function buildOwnModeMcpEnv({baseEnv = {}, kind, planeId = null, port, re
         NEO_TRANSPORT                    : 'streamable-http',
         ...(planeId ? {NEO_PLANE_ID: planeId} : {}),
         ...(kind === 'mc' ? {
-            NEO_MEMORY_WAL_IN_PROCESS_DRAIN : 'false',
-            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN: 'false'
+            NEO_AUTH_AUTO_PROVISION_IDENTITY_SOURCES: 'seat-token',
+            NEO_MEMORY_WAL_IN_PROCESS_DRAIN         : 'false',
+            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN        : 'false'
         } : {})
     }
 }

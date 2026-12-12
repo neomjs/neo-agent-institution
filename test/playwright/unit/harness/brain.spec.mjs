@@ -2032,16 +2032,18 @@ test.describe('own-mode local plane supervision & attach controls', () => {
             mcEnv        = buildOwnModeMcpEnv({baseEnv: {BASE_FLAG: '1'}, kind: 'mc', planeId: 'neo-local-canonical', port: 41001, registryPath}),
             kbEnv        = buildOwnModeMcpEnv({baseEnv: {BASE_FLAG: '1'}, kind: 'kb', planeId: 'neo-local-canonical', port: 41002, registryPath});
 
+        // Only the server that holds identities may create the one a minted token names
         expect(mcEnv).toEqual({
-            BASE_FLAG                        : '1',
-            MCP_HTTP_PORT                    : '41001',
-            NEO_AUTH_MODE                    : 'seat-token',
-            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH: registryPath,
-            NEO_MCP_LISTEN_HOST              : '127.0.0.1',
-            NEO_MEMORY_WAL_IN_PROCESS_DRAIN  : 'false',
-            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN : 'false',
-            NEO_PLANE_ID                     : 'neo-local-canonical',
-            NEO_TRANSPORT                    : 'streamable-http'
+            BASE_FLAG                               : '1',
+            MCP_HTTP_PORT                           : '41001',
+            NEO_AUTH_AUTO_PROVISION_IDENTITY_SOURCES: 'seat-token',
+            NEO_AUTH_MODE                           : 'seat-token',
+            NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH       : registryPath,
+            NEO_MCP_LISTEN_HOST                     : '127.0.0.1',
+            NEO_MEMORY_WAL_IN_PROCESS_DRAIN         : 'false',
+            NEO_MESSAGE_WAL_IN_PROCESS_DRAIN        : 'false',
+            NEO_PLANE_ID                            : 'neo-local-canonical',
+            NEO_TRANSPORT                           : 'streamable-http'
         });
         expect(kbEnv).toEqual({
             BASE_FLAG                        : '1',
