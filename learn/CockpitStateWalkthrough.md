@@ -6,7 +6,7 @@ and records one receipt per state. The census says what each surface claims to s
 says how to make it show it.
 
 It runs in two halves:
-- **The fixture half** runs on any checkout, in one e2e spec, before an operator slot is spent.
+- **The fixture half** runs the walkthrough and its companion liveness checks before the operator's slot.
 - **The operator's slot** runs on the installed candidate, for what only the installed shell or
   the team's plane can provoke.
 
@@ -15,9 +15,10 @@ It runs in two halves:
 Every receipt names what it ran on:
 - **Installed:** the `Neo Harness.app` of the day's cut, with its receipt at
   `Contents/Resources/organism/organism-build-info.json` (Brain revision, Engine pin, `stagedAt`).
-- **Fixture:** an Institution checkout, plus a Brain checkout at the pin its `package.json` names
-  for `neo-agent-brain`. The Brain checkout needs its `ai/config.mjs`, which `npm ci` writes. The
-  spec stamps both revisions into each receipt.
+- **Fixture:** record the Institution and Brain checkout revisions and the installed Engine revision.
+  For a candidate rehearsal use the three revisions in its build receipt. The package lock can differ.
+  Run `npm ci` in the Brain checkout to prepare its config. Both checkouts must resolve the same
+  physical Engine. The spec stamps the Institution and Brain revisions into each receipt.
 
 ## The six provocations
 
@@ -35,7 +36,7 @@ Every receipt names what it ran on:
 `test/playwright/e2e/agentos/CockpitStateWalkthroughNL.spec.mjs` walks the six states in that
 order on one mounted cockpit against a real Fleet server, the way `devFleetServer` composes it. In
 each state it reads every census surface on the cockpit page:
-- the spine banner (its kind, pill and sentence);
+- the spine banner (kind, pill, visible lead, full title and accessible label, action and enabled state);
 - the instance switcher's label;
 - the roster's title, marker and empty-state button;
 - the activity feed's head, sources line and empty note.
@@ -45,8 +46,14 @@ census page. A rendered word that changes fails the spec. The spec never reads t
 cell changed on either side is copied to the other by hand. Each state's words are attached to the
 run as `receipt-<state>.json`.
 
+The partial read follows a real transport loss in the fixture. The lead names the missing PR lanes.
+The title and accessible label also name the available mailbox, the missing corpus and the recovered
+outage. Compare the exact outage times to the provider's recorded interval. In the separate liveness
+journey the PR reader fails from the start, so the title carries no recovery note. That journey uses
+**Recheck** while the mailbox also fails and checks that the previous row stays visible.
+
 ```bash
-NEO_AGENTOS_RUNTIME_ROOT=/absolute/path/to/neo-agent-brain npm run test-e2e -- agentos/CockpitStateWalkthroughNL --workers=1
+NEO_AGENTOS_RUNTIME_ROOT=/absolute/path/to/neo-agent-brain npm run test-e2e -- agentos/CockpitStateWalkthroughNL agentos/FleetCockpitLivenessNL --workers=1
 ```
 
 ## What only the slot reads

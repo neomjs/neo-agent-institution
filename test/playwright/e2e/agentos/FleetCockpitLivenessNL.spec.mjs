@@ -100,20 +100,17 @@ test.describe('AgentOS fleet cockpit — the liveness owner journey (live → tr
         // ── transport KILLED: close the socket; the next TIMER tick reads connection-refused ────
         await fleet.close();
 
-        await expect.poll(async () => (await readLiveness()).gridAdapterState, {
-            message: 'the liveness timer advances the roster surface to stale on transport loss', timeout: 30000, intervals: [300]
-        }).toBe('stale');
+        // A new tick can already be connecting while both adapters retain stale data.
+        await expect.poll(readLiveness, {
+            message: 'one settled transport loss leaves both surfaces stale with their own reasons', timeout: 30000, intervals: [300]
+        }).toMatchObject({
+            gridAdapterState    : 'stale',
+            streamAdapterState  : 'stale',
+            gridDegradedReason  : expect.stringMatching(/\S/),
+            streamDegradedReason: expect.stringMatching(/\S/),
+            gridConnection      : {state: 'unreachable'}
+        });
 
-        await expect.poll(async () => (await readLiveness()).streamAdapterState, {
-            message: 'the liveness timer advances the activity surface to stale on transport loss', timeout: 30000, intervals: [300]
-        }).toBe('stale');
-
-        // a retained safe reason is held per surface (the honest WHY, not generic copy)
-        const degraded = await readLiveness();
-
-        expect(degraded.gridDegradedReason,   'the roster surface retains a safe degrade reason').toBeTruthy();
-        expect(degraded.streamDegradedReason, 'the activity surface retains a safe degrade reason').toBeTruthy();
-        expect(degraded.gridConnection.state, 'the roster read names the transport loss').toBe('unreachable');
         const [sameCockpit] = await app.queryComponent({className: 'AgentOS.view.fleet.cockpit.Container'}, ['id']);
 
         expect(sameCockpit?.properties?.id, 'the SAME cockpit instance advanced the state — no reload').toBe(cockpitId);
@@ -191,15 +188,25 @@ test.describe('AgentOS fleet cockpit — the liveness owner journey (live → tr
             await expect(page.locator('.fm-activity-row').filter({hasText: 'current partial-plane message'})).toHaveCount(1);
             await expect(page.locator('.fm-stream-state')).toHaveText('partial — PR lanes unavailable');
             await expect(page.locator('.fm-stream-state')).toHaveAttribute('title', 'rechecks every 60 s · Recheck now is in the banner · no direct producer repair here');
-            await expect(page.locator('.fm-spine-banner-degraded')).toHaveText('feed partial');
-            await expect(page.locator('.fm-spine-banner-lead')).toHaveText('Activity feed partial — PR lanes unavailable · mailbox available');
-            await expect(page.locator('.fm-reconnect-button')).toHaveText('Recheck');
+
+            const lead    = page.locator('.fm-spine-banner-lead'),
+                  pill    = page.locator('.fm-spine-banner-degraded'),
+                  recheck = page.getByRole('button', {name: 'Recheck', exact: true});
+
+            await expect(pill).toHaveText('feed partial');
+
+            await expect(lead).toBeVisible();
+            await expect(lead).toHaveText('PR lanes unavailable');
+            await expect(pill).toHaveAttribute('title', /^PR lanes unavailable · mailbox available · pr-lane: neo: ENOENT: [^·]+$/);
+            await expect(pill).toHaveAttribute('aria-label', await pill.getAttribute('title'));
+            await expect(recheck).toBeEnabled();
+
             const findActivityStore = async () => (await app.listStores()).stores
                 .find(store => store.model === 'AgentOS.model.FleetActivityEvent');
             const storeId = (await findActivityStore()).id;
 
             a2aAvailable = false;
-            await app.callMethod(cockpitId, 'controller.loadActivity');
+            await recheck.click();
             await expect.poll(async () => (await readState()).streamAdapterState).toBe('stale');
             await expect(page.locator('.fm-activity-row').filter({hasText: 'current partial-plane message'})).toHaveCount(1);
             expect((await findActivityStore()).id).toBe(storeId);
