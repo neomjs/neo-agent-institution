@@ -75,7 +75,7 @@ apps/agentos/model/DeploymentService.mjs
     c3264a70cd0eb80bd48aaafaa5d741624cf26d42
 
 apps/agentos/model/ExternalPeer.mjs
-    5624f9471d259760b3e8cb7e8fb9aada45472a0d
+    7cdb3400a3294ecb1790c898bdcd9b5911ca224e
 
 apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
@@ -255,7 +255,7 @@ apps/agentos/util/DeploymentStateRead.mjs
     94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
 
 apps/agentos/util/ExternalPeerRead.mjs
-    6a6596fabbac697981c5060a0f132cf5d5cbd529
+    5cfddbc6733374da89368e86fa6e42be0fbb5369
 
 apps/agentos/util/FamilyTokens.mjs
     9e5a1527095f73872311066053db21cf3fc6bcbd
@@ -429,7 +429,7 @@ apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    51b3cadefa006a978fd688ac55d1be092fe68377
+    e9c3761201fb5e3995510ad139268b9175dfeb71
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
     3a9e68edffe16698c6c93ff9bde20c525e5be4dc
