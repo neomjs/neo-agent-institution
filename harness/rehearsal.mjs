@@ -327,7 +327,7 @@ function parseMcpEnvelope(text) {
 
 /**
  * @summary Calls an own-mode MCP server's `healthcheck` tool once over Streamable HTTP JSON-RPC 2.0 within a single
- * total deadline, closing the opened MCP session before returning.
+ * total deadline, closing the opened MCP session under a bounded close timeout (`min(timeoutMs, 2000ms)`) before returning.
  * @param {Object}      options
  * @param {String|null} [options.bearerToken=null] Seat-token bearer credential for own-mode auth.
  * @param {Function}    [options.fetchFn=fetch] HTTP client seam.
@@ -389,6 +389,10 @@ export async function callMcpHealthcheck({bearerToken = null, fetchFn = fetch, t
             signal : controller.signal
         }).catch(() => {});
 
+        if (controller.signal.aborted) {
+            throw controller.signal.reason || new Error(`timed out after ${timeoutMs}ms`)
+        }
+
         const call = await postJson({
             id     : 2,
             jsonrpc: '2.0',
@@ -438,7 +442,8 @@ export async function callMcpHealthcheck({bearerToken = null, fetchFn = fetch, t
         if (sessionId) {
             await fetchFn(url, {
                 headers: headers(sessionId),
-                method : 'DELETE'
+                method : 'DELETE',
+                signal : AbortSignal.timeout(Math.min(timeoutMs, 2_000))
             }).catch(() => {})
         }
     }

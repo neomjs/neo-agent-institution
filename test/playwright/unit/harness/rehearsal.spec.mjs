@@ -380,7 +380,107 @@ test.describe('harness rehearsal', () => {
         await expect(callMcpHealthcheck({
             fetchFn: async () => ({headers: new Headers(), ok: false, status: 401, text: async () => 'Unauthorized'}),
             url    : 'http://127.0.0.1:41234/kb/mcp'
-        })).rejects.toThrow('HTTP 401')
+        })).rejects.toThrow('HTTP 401');
+
+        // A server that answers initialize and then hangs (including on the closing DELETE) returns within the bounded close timeout.
+        const
+            deleteSignals = [],
+            hungFetch     = async (_url, init = {}) => {
+                if (init.method === 'DELETE') {
+                    deleteSignals.push(init.signal ?? null);
+
+                    return new Promise((_, reject) => {
+                        init.signal?.addEventListener('abort', () => reject(init.signal.reason || new Error('aborted')), {once: true})
+                    })
+                }
+
+                const body = JSON.parse(init.body);
+
+                if (body.method === 'initialize') {
+                    return {
+                        headers: new Headers({'mcp-session-id': 'stuck-sess-1'}),
+                        ok     : true,
+                        status : 200,
+                        text   : async () => JSON.stringify({id: 1, jsonrpc: '2.0', result: {serverInfo: {name: 'neo-memory-core'}}})
+                    }
+                }
+
+                return new Promise((_, reject) => {
+                    if (init.signal?.aborted) {
+                        reject(init.signal.reason || new Error('aborted'));
+                        return
+                    }
+
+                    init.signal?.addEventListener('abort', () => reject(init.signal.reason || new Error('aborted')), {once: true})
+                })
+            },
+            hungStarted   = Date.now();
+
+        await expect(callMcpHealthcheck({
+            fetchFn  : hungFetch,
+            timeoutMs: 100,
+            url      : 'http://127.0.0.1:41234/mc/mcp'
+        })).rejects.toThrow('timed out after 100ms');
+
+        expect(Date.now() - hungStarted, 'unanswered DELETE aborts under its bounded timeout instead of waiting on the default HTTP timeout').toBeLessThan(2_000);
+        expect(deleteSignals).toHaveLength(1);
+        expect(deleteSignals[0]).toBeInstanceOf(AbortSignal);
+        expect(deleteSignals[0].aborted).toBe(true);
+
+        // An unanswered closing DELETE after a healthy tool call still resolves the payload within the close timeout.
+        const
+            healthyDeleteSignals = [],
+            healthyDeleteHang    = async (_url, init = {}) => {
+                if (init.method === 'DELETE') {
+                    healthyDeleteSignals.push(init.signal ?? null);
+
+                    return new Promise((_, reject) => {
+                        init.signal?.addEventListener('abort', () => reject(init.signal.reason || new Error('aborted')), {once: true})
+                    })
+                }
+
+                const body = JSON.parse(init.body);
+
+                if (body.method === 'initialize') {
+                    return {
+                        headers: new Headers({'mcp-session-id': 'ok-sess-1'}),
+                        ok     : true,
+                        status : 200,
+                        text   : async () => JSON.stringify({id: 1, jsonrpc: '2.0', result: {serverInfo: {name: 'neo-knowledge-base'}}})
+                    }
+                }
+
+                if (body.method === 'notifications/initialized') {
+                    return {headers: new Headers(), ok: true, status: 202, text: async () => ''}
+                }
+
+                return {
+                    headers: new Headers(),
+                    ok     : true,
+                    status : 200,
+                    text   : async () => JSON.stringify({
+                        id     : 2,
+                        jsonrpc: '2.0',
+                        result : {
+                            structuredContent: {
+                                database: {connection: {collections: {knowledgeBase: {count: 0, exists: true, name: 'neo-knowledge-base'}}, connected: true}},
+                                status  : 'healthy'
+                            }
+                        }
+                    })
+                }
+            },
+            healthyStarted       = Date.now(),
+            healthyPayload       = await callMcpHealthcheck({
+                fetchFn  : healthyDeleteHang,
+                timeoutMs: 100,
+                url      : 'http://127.0.0.1:41234/kb/mcp'
+            });
+
+        expect(healthyPayload.status).toBe('healthy');
+        expect(Date.now() - healthyStarted).toBeLessThan(2_000);
+        expect(healthyDeleteSignals).toHaveLength(1);
+        expect(healthyDeleteSignals[0].aborted).toBe(true)
     });
 
     test('first own-mode backup row reports exit code and first error line on failure, and passes on exit 0', async () => {
