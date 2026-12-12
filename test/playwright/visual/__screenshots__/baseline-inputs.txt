@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    eca72b8d30a4744954b06437c916bce56a79bde7
+    8e23738e674dbd563bdc0b16286414162af5c233
 
 apps/agentos/CARD-CONTRACT.md
     e5511f617dcc470fcb1e311f69cacbfcbed7ead8
@@ -879,43 +879,43 @@ resources/css/theme-neo/apps/agentos/childapps/missioncontrol/Viewport.css
     1f57eea5f4e5fb1e31c1a63f11f5e639f265619d
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs
-    6e002b73dce8562d8dff493db9688de3374b24e5
+    c5fb15dc0153eb58463224856c2446467121d11e
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-319-chromium-darwin.png
-    7806cdf96eedb3fe54fcf16058440dc924437d37
+    74c4b4d2eecd9e66cc32449f9b3a159268e11fe2
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-320-chromium-darwin.png
-    50f778e67ab9dfad9f8ddd2dbe36c4101399dc7b
+    a0c032eb6881609d45df10b3edf086318e160344
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-328-chromium-darwin.png
-    d2fced2c33cc7e276ffb91ed93497ce5bf8c1490
+    61a1664a556c882d798431f5c0a5d3e7be356348
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-narrow-294-chromium-darwin.png
-    5fff9e97f643a67595530d4caa4a65f29a20db51
+    d1104d98080b0be2d61e43987725ec6c56f9eda7
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-regular-360-chromium-darwin.png
-    8e1fb37bf10c485b4eb7c358249c15cf19d71067
+    81879dec0d07db6a5996900fdc62ed140e321af5
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-roomy-720-chromium-darwin.png
-    f49d3a376dcb42b1b7e63fb1cdababeb7cfdf2cb
+    be213928e611a17b3636bf205fced68fa264d6dd
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-319-chromium-darwin.png
-    5a791c873cd00330bfce8eaa1f6c478b27320859
+    beb99c02ef33115f46f3bea7a8ab6b34f1df7a6c
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-320-chromium-darwin.png
-    2115aba44b1f4a497b09a422f020f2c04505239d
+    290270bf16b303a069d6f4dfb346fca1ae86834d
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-boundary-328-chromium-darwin.png
-    a3b032d0ff26e29d09705db792ca857d792beadd
+    94363b8989f7f8f4d9df7f35b0f19e8c4ec2c602
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-narrow-294-chromium-darwin.png
-    2339fe2c6c76336b821bcb676034f559ea667a25
+    33641d24640ab6c2d5a7204c72b19ecc4091c49c
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-regular-360-chromium-darwin.png
-    a5b82420f58b3669579d506ce79e5a45326a1d7a
+    2645b09b4a643545b9f4037b3b35497038888d06
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-light-roomy-720-chromium-darwin.png
-    40976f3f2af0e5b655bbf521e60782d30152173a
+    faa157f09d121fcab6d9dd2a47d3c733a8bd6ff7
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs
     f8502c12838cf0e2c9bd61dbf628a1cd8a2c5f16

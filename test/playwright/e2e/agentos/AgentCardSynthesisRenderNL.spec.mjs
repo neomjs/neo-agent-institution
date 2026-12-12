@@ -107,6 +107,27 @@ const CARD_WIDTHS = [
     {label: 'roomy-720'   , width: 720, narrow: false}   // the live-AC roomy width — the wide alignment mode at full breadth
 ];
 
+/**
+ * @summary The roster List's outer margin as its Animate plugin applies it (`outerMargin`, else `itemMargin`).
+ * One column seats a card at the pinned list width less twice this, so a spec pins `width + 2 * margin`
+ * and follows the List when its margins change.
+ * @param {Object} app The Neural Link connection to `AgentOS`.
+ * @returns {Promise<Number>}
+ */
+async function rosterOuterMargin(app) {
+    let animate;
+
+    await expect.poll(async () => {
+        const plugins = await app.findInstances({className: 'Neo.list.plugin.Animate'}, ['itemMargin', 'outerMargin', 'owner.className']);
+
+        animate = [plugins].flat(2).find(plugin => plugin?.properties?.['owner.className'] === 'AgentOS.view.fleet.roster.List');
+
+        return Boolean(animate)
+    }, {message: 'the roster List carries its Animate plugin', timeout: 15000}).toBe(true);
+
+    return animate.properties.outerMargin ?? animate.properties.itemMargin
+}
+
 test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at pathological density (card-width matrix)', () => {
     test.setTimeout(150000);
 
@@ -209,26 +230,28 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
               controllerId  = viewportState.controller.id;
 
         // Capture one skin's card-width matrix by sizing the LIST's own rendered surface. Animate's
-        // one-column formula reserves two 10px outer margins, so list width = requested card width + 20.
-        // This is the production geometry path, not a retired CSS-grid track override.
+        // one-column formula reserves the List's two outer margins, so list width = requested card width
+        // + 2 × that margin. This is the production geometry path, not a retired CSS-grid track override.
+        const outer = await rosterOuterMargin(app);
+
         const captureWidthMatrix = async themeTag => {
             for (const {label, width, narrow} of CARD_WIDTHS) {
                 const scope = `${themeTag} ${label}`;
 
-                await page.evaluate(({count, width}) => {
+                await page.evaluate(({count, outer, width}) => {
                     const list = document.querySelector('.fm-fleet-cards');
 
-                    list.style.width     = `${width + 20}px`;
-                    list.style.minWidth  = `${width + 20}px`;
-                    list.style.maxWidth  = `${width + 20}px`;
+                    list.style.width     = `${width + 2 * outer}px`;
+                    list.style.minWidth  = `${width + 2 * outer}px`;
+                    list.style.maxWidth  = `${width + 2 * outer}px`;
                     // Absolute plugin items do not establish flow height, and the row is measured: a
                     // generous column until the row has settled, sized to the rendered one below.
                     list.style.height    = `${10 + count * 400}px`;
                     list.style.maxHeight = 'none'
-                }, {count: PATHOLOGICAL_ROSTER.length, width});
+                }, {count: PATHOLOGICAL_ROSTER.length, outer, width});
 
                 // EXACT poll, no tolerance: one-column plugin math is deterministic (item = pinned
-                // list width − 20px margins), and the matrix's neighbouring modes sit 1px apart —
+                // list width − both outer margins), and the matrix's neighbouring modes sit 1px apart —
                 // any band wide enough to be useful contains the PREVIOUS mode's width, turning the
                 // poll into a no-op that asserts before Animate re-derives (the 319/320 falsifier).
                 await expect.poll(async () => page.evaluate(() => {
@@ -399,7 +422,7 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         await page.emulateMedia({reducedMotion: null})
     });
 
-    test('the beacon facet across the card-width matrix: the band glyph carries it at every width, the words yield to the state line, and nothing overlaps or clips beyond the fresh control (#112)', async ({page}) => {
+    test('the beacon facet across the card-width matrix: the band glyph carries it at every width, the words yield to the state line, and nothing overlaps or clips beyond the fresh control (#112)', async ({page, neuralLink}) => {
         // Each beacon row has a control sharing every other fact, so any geometry delta is the facet's
         // own. The widest pair carries the widest ordinary state line an active seat can render (the
         // longest state word, the longest active band, a two-digit badge): the words' threshold must
@@ -440,14 +463,16 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         }).toBe(BEACON_ROSTER.length);
         await page.evaluate(() => document.fonts.ready);
 
+        const outer = await rosterOuterMargin(await neuralLink.connectToApp('AgentOS'));
+
         for (const width of WIDTHS) {
-            await page.evaluate(({count, width}) => {
+            await page.evaluate(({count, outer, width}) => {
                 const list = document.querySelector('.fm-fleet-cards');
 
-                list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 20}px`;
+                list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 2 * outer}px`;
                 list.style.height    = `${10 + count * 136}px`;
                 list.style.maxHeight = 'none'
-            }, {count: BEACON_ROSTER.length, width});
+            }, {count: BEACON_ROSTER.length, outer, width});
 
             await expect.poll(async () => page.evaluate(() => Math.round(document.querySelector('.fm-agent-card').getBoundingClientRect().width)), {
                 message: `[${width}] Animate re-seats the card at exactly ${width}px`, timeout: 15000, intervals: [100, 250]
@@ -512,7 +537,7 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         }
     });
 
-    test('the state line\'s fit across the card-width matrix: one row, members leave whole from the end, nothing past the line or under the verbs, and the card\'s height never follows its resident\'s data', async ({page}) => {
+    test('the state line\'s fit across the card-width matrix: one row, members leave whole from the end, nothing past the line or under the verbs, and the card\'s height never follows its resident\'s data', async ({page, neuralLink}) => {
         // The closed vocabularies' long rows beside the ordinary ones. Geometry-asserted, no golden.
         const presenceOf = (state, beacon = 'fresh') => ({source: 'fleet:presenceState', state, confidence: 'observed', lastSeenAt: '2026-09-04T22:00:00.000Z', beacon}),
               seat       = (id, displayName, extra) => ({
@@ -549,6 +574,8 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
 
+        const outer = await rosterOuterMargin(await neuralLink.connectToApp('AgentOS'));
+
         const seatRoster = async rows => {
                   await landFleetRoster(page, rows);
                   await expect.poll(async () => page.locator('.fm-agent-card').count(), {
@@ -556,13 +583,13 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
                   }).toBe(rows.length)
               },
               pinWidth   = async width => {
-                  await page.evaluate(({width}) => {
+                  await page.evaluate(({outer, width}) => {
                       const list = document.querySelector('.fm-fleet-cards');
 
-                      list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 20}px`;
+                      list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 2 * outer}px`;
                       list.style.height    = '1500px';
                       list.style.maxHeight = 'none'
-                  }, {width});
+                  }, {outer, width});
 
                   await expect.poll(async () => page.evaluate(() => Math.round(document.querySelector('.fm-agent-card').getBoundingClientRect().width)), {
                       message: `[${width}] Animate re-seats the card at exactly ${width}px`, timeout: 15000, intervals: [100, 250]
@@ -660,7 +687,7 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         }
     });
 
-    test('the name line\'s fit across the card-width matrix: a long name ellipsizes inside its line, the chip and the engine tag are whole or absent, and the card\'s height never follows the name', async ({page}) => {
+    test('the name line\'s fit across the card-width matrix: a long name ellipsizes inside its line, the chip and the engine tag are whole or absent, and the card\'s height never follows the name', async ({page, neuralLink}) => {
         const LONG        = 'Alexander Constantine Maximilianus',
               SHORT       = 'Ada',
               seat        = (id, displayName, engineTag) => ({
@@ -686,16 +713,17 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         }).toBe(NAME_ROSTER.length);
         await page.evaluate(() => document.fonts.ready);
 
-        const lineHeights = new Set();
+        const lineHeights = new Set(),
+              outer       = await rosterOuterMargin(await neuralLink.connectToApp('AgentOS'));
 
         for (const width of WIDTHS) {
-            await page.evaluate(({width}) => {
+            await page.evaluate(({outer, width}) => {
                 const list = document.querySelector('.fm-fleet-cards');
 
-                list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 20}px`;
+                list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 2 * outer}px`;
                 list.style.height    = '1000px';
                 list.style.maxHeight = 'none'
-            }, {width});
+            }, {outer, width});
 
             await expect.poll(async () => page.evaluate(() => Math.round(document.querySelector('.fm-agent-card').getBoundingClientRect().width)), {
                 message: `[${width}] Animate re-seats the card at exactly ${width}px`, timeout: 15000, intervals: [100, 250]
@@ -758,7 +786,7 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         expect([...lineHeights], 'the name line is one row at every width').toHaveLength(1)
     });
 
-    test('the work-row budget across the card-width matrix: a no-lane card, a one-line lane, a two-line lane and a control-live card render the same height at one width', async ({page}) => {
+    test('the work-row budget across the card-width matrix: a no-lane card, a one-line lane, a two-line lane and a control-live card render the same height at one width', async ({page, neuralLink}) => {
         const LONG_LANE   = 'feat(agentos): retire middle elision in the roster card lane row so the verbatim lane subject wraps cleanly across the two-line work budget (#801)',
               seat        = (id, displayName, extra = {}) => ({
                   agentId : id, githubUsername: `@${id}`, displayName, engineTag: 'opus-5', family: 'claude',
@@ -778,6 +806,8 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
 
+        const outer = await rosterOuterMargin(await neuralLink.connectToApp('AgentOS'));
+
         const seatRoster = async rows => {
                   await landFleetRoster(page, rows);
                   await expect.poll(async () => page.locator('.fm-agent-card').count(), {
@@ -785,13 +815,13 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
                   }).toBe(rows.length)
               },
               pinWidth   = async width => {
-                  await page.evaluate(({width}) => {
+                  await page.evaluate(({outer, width}) => {
                       const list = document.querySelector('.fm-fleet-cards');
 
-                      list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 20}px`;
+                      list.style.width = list.style.minWidth = list.style.maxWidth = `${width + 2 * outer}px`;
                       list.style.height    = '1200px';
                       list.style.maxHeight = 'none'
-                  }, {width});
+                  }, {outer, width});
 
                   await expect.poll(async () => page.evaluate(() => Math.round(document.querySelector('.fm-agent-card').getBoundingClientRect().width)), {
                       message: `[${width}] Animate re-seats the card at exactly ${width}px`, timeout: 15000, intervals: [100, 250]
@@ -855,7 +885,7 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         }
     });
 
-    test('the state-dot halo has inline-start clearance without changing row fit; Agent Detail is checked', async ({page}) => {
+    test('the state-dot halo has inline-start clearance without changing row fit; Agent Detail is checked', async ({page, neuralLink}) => {
         await page.setViewportSize({width: 900, height: 1000});
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
@@ -872,12 +902,14 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         await expect(card.locator('.fm-card-name')).toHaveText('Grace');
         await page.evaluate(() => document.fonts.ready);
 
-        await page.evaluate(() => {
+        const outer = await rosterOuterMargin(await neuralLink.connectToApp('AgentOS'));
+
+        await page.evaluate(({outer}) => {
             const list = document.querySelector('.fm-fleet-cards');
-            list.style.width = list.style.minWidth = list.style.maxWidth = '348px';
+            list.style.width = list.style.minWidth = list.style.maxWidth = `${328 + 2 * outer}px`;
             list.style.height    = '600px';
             list.style.maxHeight = 'none'
-        });
+        }, {outer});
         await expect.poll(async () => page.evaluate(() => Math.round(document.querySelector('.fm-agent-card').getBoundingClientRect().width))).toBe(328);
 
         const rosterMeasure = await page.evaluate(() => {
