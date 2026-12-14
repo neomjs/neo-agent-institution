@@ -13,6 +13,7 @@ import SeatFamilyContainer                    from './SeatFamilyContainer.mjs';
 import SeatModelContainer                   from './SeatModelContainer.mjs';
 import SeatRenameContainer                  from './SeatRenameContainer.mjs';
 import SeatRuntimeContainer                 from './SeatRuntimeContainer.mjs';
+import SeatSleepContainer                   from './SeatSleepContainer.mjs';
 import StateDot, {stateLabel, stateMeaning} from '../shared/StateDotComponent.mjs';
 import TabContainer                         from '../../../../../node_modules/neo.mjs/src/tab/Container.mjs';
 import ThoughtStreamBodyContainer           from './ThoughtStreamBodyContainer.mjs';
@@ -25,6 +26,7 @@ import OpenWorkSeat                         from '../../../util/OpenWorkSeat.mjs
 import Participation                        from '../../../util/Participation.mjs';
 import SeatExitReason                       from '../../../util/SeatExitReason.mjs';
 import SeatSessionFolder                    from '../../../util/SeatSessionFolder.mjs';
+import SeatSleep                            from '../../../util/SeatSleep.mjs';
 import SourceHealth                         from '../../../util/SourceHealth.mjs';
 import Telltale                             from '../../../util/Telltale.mjs';
 
@@ -397,7 +399,7 @@ class AgentDetail extends Container {
                 header   : {text: 'Status'},
                 reference: 'detail-panes',
                 layout   : {ntype: 'vbox', align: 'stretch'},
-                items    : [{module: SeatRuntimeContainer, reference: 'seat-runtime', flex: 'none'}, ...PANES.map(paneConfig)]
+                items    : [{module: SeatRuntimeContainer, reference: 'seat-runtime', flex: 'none'}, {module: SeatSleepContainer, reference: 'seat-sleep', flex: 'none'}, ...PANES.map(paneConfig)]
             }, {
                 // object permanence (the S5 fork-1 ruling): per-agent CONFIGURATION belongs to the
                 // agent object, so it rides the detail as a tab. The card fires `configIntent`; THIS view owns the bridge
@@ -459,6 +461,7 @@ class AgentDetail extends Container {
         Object.assign(this.vdom, {role: 'region', 'aria-label': 'Agent detail'});
         this.shellTools?.length && (this.getReference('detail-tabs').headerActions = this.shellTools);
         this.getReference('detail-repo-copy').set({handler: 'onCopyRepoPath', handlerScope: this});
+        this.getReference('seat-sleep')?.on({sleepChanged: data => this.fire('seatSleepChanged', data)});
         const configPane = this.getReference('config-pane');
 
         configPane?.set({
@@ -546,9 +549,12 @@ class AgentDetail extends Container {
         this.isConstructed && this.record && this.applyPaneFreshness()
     }
 
-    /** @summary Relays same-profile roster freshness (`'stale'|'live'`) to SeatRuntimeContainer. @protected */
+    /** @summary Relays same-profile roster freshness (`'stale'|'live'`) to SeatRuntimeContainer and SeatSleepContainer. @protected */
     afterSetRosterState(value, oldValue) {
-        this.isConstructed && (this.getReference('seat-runtime').rosterState = value)
+        if (this.isConstructed) {
+            this.getReference('seat-runtime').rosterState = value;
+            this.getReference('seat-sleep').rosterState   = value
+        }
     }
 
     /**
@@ -560,7 +566,8 @@ class AgentDetail extends Container {
      */
     afterSetNow(value, oldValue) {
         if (this.isConstructed && this.record) {
-            this.getReference('seat-runtime').now = value;
+            this.getReference('seat-runtime').now    = value;
+            this.getReference('seat-sleep').now      = value;
             this.getReference('seat-credential').now = value;
             this.applyPaneFreshness()
         }
@@ -642,6 +649,7 @@ class AgentDetail extends Container {
         // definition renders the card's honest no-definition line, never a fabricated config
         me.applyConfigRecord();
         me.getReference('seat-runtime').updateRecord(record, me.now, me.rosterState);
+        me.getReference('seat-sleep').updateRecord(record, me.now, me.rosterState);
         me.controller.syncSeatRename(record);
 
         if (!record) {
@@ -765,6 +773,10 @@ class AgentDetail extends Container {
         participation !== null && row('status', participation.replace(/_/g, ' '),
             participation === 'active' ? 'is-fresh' : participation === 'unobserved' ? 'is-unobserved' : 'is-stale',
             Participation.detailOf(record, me.rosterObservedAt));
+
+        const sleepView = SeatSleep.describe(record.sleep, {now: Number.isFinite(me.now) ? me.now : Date.now()});
+
+        sleepView && row('sleep', sleepView.ledgerText, 'is-sleeping', sleepView.title);
 
         Telltale.describeTelltaleReadout({throttle: record.throttle, wake: record.wake})
             .forEach(({axis, reason, reported, state}) => {

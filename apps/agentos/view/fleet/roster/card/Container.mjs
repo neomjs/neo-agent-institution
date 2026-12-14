@@ -75,6 +75,7 @@ import OpenWorkSeat      from '../../../../util/OpenWorkSeat.mjs';
 import Participation     from '../../../../util/Participation.mjs';
 import SeatDependencies  from '../../../../util/SeatDependencies.mjs';
 import SeatExitReason    from '../../../../util/SeatExitReason.mjs';
+import SeatSleep         from '../../../../util/SeatSleep.mjs';
 import SessionRotation   from '../../../../util/SessionRotation.mjs';
 import SourceHealth      from '../../../../util/SourceHealth.mjs';
 import Telltale          from '../../../../util/Telltale.mjs';
@@ -359,6 +360,13 @@ class AgentCard extends Container {
                 reference: 'card-lane'
             }]
         }, {
+            // intentional sleep: calm resting badge/line when asleep; hidden when awake (zero pixels)
+            ntype    : 'component',
+            cls      : ['fm-card-sleep'],
+            flex     : 'none',
+            hidden   : true,
+            reference: 'card-sleep'
+        }, {
             // the seat's session rotation (renderRotationLine): it names the fresh session once that one
             // registered, reports a refusal or a missing session, and stays hidden for a quiet seat
             ntype    : 'component',
@@ -519,6 +527,25 @@ class AgentCard extends Container {
         lane.update();
 
         return active
+    }
+
+    /**
+     * @summary Renders the seat's calm sleeping badge/line from `record.sleep`, or hides it when awake.
+     * @param {Object} record
+     * @param {Number} now The card's wall clock, for viewer-time formatting.
+     * @protected
+     */
+    renderSleepLine(record, now) {
+        const
+            badge = this.getReference('card-sleep'),
+            words = SeatSleep.describe(record.sleep, {now});
+
+        badge.set({
+            hidden: !words,
+            text  : words ? `☾ ${words.cardText}` : ''
+        });
+        badge.changeVdomRootKey('aria-label', words?.ariaLabel ?? null);
+        badge.changeVdomRootKey('title', words?.title ?? null)
     }
 
     /**
@@ -792,6 +819,7 @@ class AgentCard extends Container {
         me.getReference('card-engine').text = record.engineTag ?? '';
 
         me.refreshLaneLine(record, sources.lane);
+        me.renderSleepLine(record, now);
         me.renderRotationLine(record, now);
 
         // a badge only for a REPORTED positive count: null/absent = no stamped count → no badge.

@@ -1,0 +1,63 @@
+.fm-seat-sleep {
+    border-bottom: 1px solid var(--fm-line);
+    color        : var(--fm-ink);
+    flex         : none;
+    font         : var(--fm-text-body);
+    gap          : var(--fm-space-2);
+    min-width    : 0;
+    padding      : var(--fm-space-3);
+
+    .fm-seat-sleep-head {
+        gap: var(--fm-space-2);
+    }
+
+    .fm-seat-sleep-heading {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking);
+        text-transform: uppercase;
+    }
+
+    .fm-seat-sleep-status {
+        color        : var(--fm-ink-dim);
+        overflow-wrap: anywhere;
+
+        &.is-sleeping {
+            align-self   : flex-start;
+            background   : color-mix(in srgb, var(--fm-state-starting) 14%, transparent);
+            border       : 1px solid color-mix(in srgb, var(--fm-state-starting) 28%, var(--fm-line-soft));
+            border-radius: 6px;
+            color        : var(--fm-ink);
+            padding      : var(--fm-space-1) var(--fm-space-2);
+        }
+    }
+
+    .fm-seat-sleep-picker {
+        background   : var(--fm-panel-2);
+        border       : 1px solid var(--fm-line-soft);
+        border-radius: 6px;
+        gap          : var(--fm-space-2);
+        padding      : var(--fm-space-2);
+    }
+
+    .fm-seat-sleep-presets,
+    .fm-seat-sleep-options,
+    .fm-seat-sleep-custom-actions {
+        gap: var(--fm-space-2);
+    }
+
+    .fm-seat-sleep-custom {
+        gap: var(--fm-space-2);
+    }
+
+    .fm-seat-sleep-early-toggle.pressed {
+        border-color: var(--fm-state-starting);
+        color       : var(--fm-ink);
+    }
+
+    .fm-seat-sleep-feedback {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-detail);
+        overflow-wrap: anywhere;
+    }
+}

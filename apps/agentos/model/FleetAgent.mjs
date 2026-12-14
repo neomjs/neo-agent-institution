@@ -111,6 +111,12 @@ class FleetAgent extends Model {
             name        : 'presence',
             defaultValue: null
         }, {
+            // Intentional seat sleep projection (`{wakeAt, wakeEarly, since, reason, source}`),
+            // normalized from `row.sleep` or legacy `who_is_online.asleep` maps (`AgentOS.util.SeatSleep`).
+            // Orthogonal to presence/session state: null = awake or unobserved.
+            name        : 'sleep',
+            defaultValue: null
+        }, {
             // The seat's session rotation, as the producer answered it: `fleetWakeRoutes` `seats[].rotation`,
             // the decision on its newest sunset receipt ({@link AgentOS.util.SessionRotation}). The roster read
             // does not carry it; the cockpit writes it from the wake-routes read. null = no answer yet.

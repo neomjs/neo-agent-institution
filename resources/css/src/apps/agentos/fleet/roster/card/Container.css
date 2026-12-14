@@ -495,6 +495,22 @@
     color: var(--fm-ink-dim);
 }
 
+/* intentional sleep: calm resting badge/line — never red, warning, or unreachable tone */
+.fm-agent-card .fm-card-sleep {
+    align-self: flex-start;
+    background: color-mix(in srgb, var(--fm-state-starting) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--fm-state-starting) 28%, var(--fm-line-soft));
+    border-radius: 999px;
+    color: var(--fm-ink);
+    font: var(--fm-text-micro);
+    line-height: 1.25;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 1px 7px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .fm-agent-card {
     /* the seat's session rotation: one quiet line, the limited ink when it was refused or found no session */
 }

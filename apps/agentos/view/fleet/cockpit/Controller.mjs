@@ -836,8 +836,8 @@ class Controller extends FleetBatchController {
      * @param {Object} row One roster DTO row.
      * @returns {Object}
      */
-    mapRosterRow(row) {
-        const mapped = super.mapRosterRow(row);
+    mapRosterRow(row, asleepMap = null) {
+        const mapped = super.mapRosterRow(row, asleepMap);
 
         return {...mapped, ...OpenWorkRead.seatOpenWork(this, mapped.githubUsername)}
     }

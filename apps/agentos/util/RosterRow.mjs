@@ -1,4 +1,5 @@
 import Base         from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import SeatSleep    from './SeatSleep.mjs';
 import SourceHealth from './SourceHealth.mjs';
 
 /**
@@ -25,9 +26,10 @@ class RosterRow extends Base {
     /**
      * @summary Map one assembler DTO row onto the FleetAgent record contract.
      * @param {Object} row One cockpit DTO row.
+     * @param {Object|null} [asleepMap=null] Optional top-level `{[identity]: wakeAt}` fallback map.
      * @returns {Object} FleetAgent record field values.
      */
-    static mapRosterRow(row) {
+    static mapRosterRow(row, asleepMap = null) {
         const
             cleanupUnresolved = Boolean(row.cleanupUnresolved || row.lifecycle?.cleanupUnresolved),
             failureReason     = row.failureReason ?? row.lifecycle?.failureReason ?? null,
@@ -96,6 +98,7 @@ class RosterRow extends Base {
             sources            : sessionHealth.sources,
             state              : sessionHealth.state,
             presence           : row.presence ?? null,
+            sleep              : SeatSleep.resolveRowSleep(row, asleepMap),
             throttle           : row.throttle ?? null,
             wake               : row.wake ?? null
         }
