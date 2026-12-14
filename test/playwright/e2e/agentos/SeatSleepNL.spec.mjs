@@ -124,7 +124,7 @@ async function startSleepFleetBridge({supportSleepWrite = true} = {}) {
 }
 
 /**
- * @summary Mounted Fleet Manager E2E verification for `#1239`: renders calm sleeping badges from both
+ * @summary Mounted Fleet Manager E2E verification for sleeping seats: renders calm sleeping badges from both
  * legacy `asleep` maps and structured `row.sleep`, puts a seat to sleep via Agent Detail's preset picker,
  * wakes it early, and degrades cleanly when an older Brain answers `unsupported-method`.
  */

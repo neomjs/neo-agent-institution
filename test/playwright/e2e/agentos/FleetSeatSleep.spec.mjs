@@ -2,7 +2,7 @@ import {expect, landFleetRoster, landFleetSample, test} from '../../fixtures.mjs
 import {sampleRoster}                                   from '../../fixture/fleetSample.mjs';
 
 /**
- * @summary CI-executed browser E2E for sleeping seats in Fleet Manager (`#1239`): verifies that
+ * @summary CI-executed browser E2E for sleeping seats in Fleet Manager: verifies that
  * awake rosters render zero sleeping chrome, while structured (`{wakeAt, wakeEarly, reason}`) and
  * operator-only (`'operator'`) sleep windows render calm resting badges on roster cards and in
  * Agent Detail across dark and light skins without horizontal overflow.
