@@ -354,7 +354,7 @@ apps/agentos/util/SeatSessionFolder.mjs
     5c407e6a03f2b440af221d6a6e314aa7f89f6f53
 
 apps/agentos/util/SeatSleep.mjs
-    1151424236d9522e137f71b1585c9c9e7dd1fdb9
+    9903d8ddc9331df58311b972e11bbc6246a3a4e6
 
 apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
@@ -456,7 +456,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     ce7ebf7a5e861f453d5da6ec558bcfb147aac314
 
 apps/agentos/view/fleet/detail/Container.mjs
-    8c9ffd9b16dee2bfcff9f06621fe585c14be8068
+    463fa68b52bd9c81755b9e41a7046c17b49fb376
 
 apps/agentos/view/fleet/detail/Controller.mjs
     c2427497a318a13661fad010c3b9af9211c19a24
@@ -495,7 +495,7 @@ apps/agentos/view/fleet/detail/SeatRuntimeContainer.mjs
     ca17ccde4b6da657c2be0aa72e44c1447bc416f5
 
 apps/agentos/view/fleet/detail/SeatSleepContainer.mjs
-    7bbd93b69779d0d1eaac769ac1483f341b10d05e
+    b2e2de7a94f0e537ff7d36d4414687cbc20a4304
 
 apps/agentos/view/fleet/detail/ThoughtStreamBodyContainer.mjs
     dd4154d69698f389093890b20967879c97ecbcc4
