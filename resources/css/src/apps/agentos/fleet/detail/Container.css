@@ -407,6 +407,12 @@
         &.is-unobserved {
             color: var(--fm-ink-dim);
         }
+
+        /* intentional sleep is a calm resting state — never red, amber, or error tone */
+        &.is-sleeping {
+            background: color-mix(in srgb, var(--fm-state-starting) 16%, transparent);
+            color     : var(--fm-ink);
+        }
     }
 
     /* A 340px detail leaves 316px of content and is the last exact title + provenance row fit.

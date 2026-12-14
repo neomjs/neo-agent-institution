@@ -54,7 +54,7 @@ apps/agentos/fleet/fleetWakeStreamConsumer.mjs
     539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
-    a2bb0396821930094e8105a172023627d97af2eb
+    b3f6dedf2175e97e0585037ad8175abc606d5c2a
 
 apps/agentos/fleet/instanceRosterStorage.mjs
     2e3defe9390396da338044724a6efcf6a0bfe53e
@@ -81,7 +81,7 @@ apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
 
 apps/agentos/model/FleetAgent.mjs
-    0a1c2c69d4f4968e355d65ca32c3f561b25e35fa
+    399e453cc1138b171c429ac3c3cd025d718d70ed
 
 apps/agentos/model/FleetInstance.mjs
     a08a3ff947a378f717a41275464ce8526f6ae9d8
@@ -330,7 +330,7 @@ apps/agentos/util/RecentTurnsRead.mjs
     7b85fc2aa5be9a86ca898dda6dbc5ed8b18de2c4
 
 apps/agentos/util/RosterRow.mjs
-    6ef9e770a624d0fb2a4319c59e32edf30ba827cc
+    a158ebf555683ddf09740b1389c45ab5f077a806
 
 apps/agentos/util/SeatCredential.mjs
     06b5df76fe54a915182c0baf763ce1486f006add
@@ -352,6 +352,9 @@ apps/agentos/util/SeatModel.mjs
 
 apps/agentos/util/SeatSessionFolder.mjs
     5c407e6a03f2b440af221d6a6e314aa7f89f6f53
+
+apps/agentos/util/SeatSleep.mjs
+    1151424236d9522e137f71b1585c9c9e7dd1fdb9
 
 apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
@@ -417,19 +420,19 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    f58982c0bc1e49018d2ac6a2f64c981940303978
+    a99b5bbf7445bac2c7fa96c6aa79d597c9d9420f
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
 
 apps/agentos/view/fleet/cockpit/Controller.mjs
-    45d694b77002b45796b43f08e1a201040765ad0d
+    8d8665b5ca90cfb74a250f695ddbd4089052952e
 
 apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    e9c3761201fb5e3995510ad139268b9175dfeb71
+    b7642e2bbe15490dd481ce4552f597da708d891d
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
     3a9e68edffe16698c6c93ff9bde20c525e5be4dc
@@ -453,7 +456,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     ce7ebf7a5e861f453d5da6ec558bcfb147aac314
 
 apps/agentos/view/fleet/detail/Container.mjs
-    fbf1046d07f9ed534ba0a0e5897dbd742156ff01
+    8c9ffd9b16dee2bfcff9f06621fe585c14be8068
 
 apps/agentos/view/fleet/detail/Controller.mjs
     c2427497a318a13661fad010c3b9af9211c19a24
@@ -490,6 +493,9 @@ apps/agentos/view/fleet/detail/SeatRenameContainer.mjs
 
 apps/agentos/view/fleet/detail/SeatRuntimeContainer.mjs
     ca17ccde4b6da657c2be0aa72e44c1447bc416f5
+
+apps/agentos/view/fleet/detail/SeatSleepContainer.mjs
+    7bbd93b69779d0d1eaac769ac1483f341b10d05e
 
 apps/agentos/view/fleet/detail/ThoughtStreamBodyContainer.mjs
     dd4154d69698f389093890b20967879c97ecbcc4
@@ -642,7 +648,7 @@ apps/agentos/view/fleet/roster/SelectionModel.mjs
     0f9fcc21fa8136e8bf79c7bfd0722aef1b4f0973
 
 apps/agentos/view/fleet/roster/card/Container.mjs
-    64887fea0ed1f1e1903115ef10e3367bd4df9368
+    824417590c7f5d1392e038aa9036af14b0d20eea
 
 apps/agentos/view/fleet/roster/card/Controller.mjs
     6be0a97126831188336d056730b994353b18fc3a
@@ -750,7 +756,7 @@ resources/css/src/apps/agentos/fleet/detail/AgentReposContainer.css
     e94593ffb3e2c38a5675e9c9a06c0e71cbf358c6
 
 resources/css/src/apps/agentos/fleet/detail/Container.css
-    7e6440c484e71910e9371b351bb1a30c80496624
+    64ceb0e7dfcb38d515d80972208d0189c38ca3a6
 
 resources/css/src/apps/agentos/fleet/detail/ParticipationContainer.css
     101e96244d53a58078db0d2edbeb976aee34d5a9
@@ -775,6 +781,9 @@ resources/css/src/apps/agentos/fleet/detail/SeatModelContainer.css
 
 resources/css/src/apps/agentos/fleet/detail/SeatRuntimeContainer.css
     124c596501772e5bf99086b673eac9924bc85dc0
+
+resources/css/src/apps/agentos/fleet/detail/SeatSleepContainer.css
+    81eadb56e11e1cbcc9fdcbee2de87a82a2c9a189
 
 resources/css/src/apps/agentos/fleet/goldenpath/Container.css
     dfa7158c05ade82f8e247e77eb1f1ed720e51695
@@ -843,7 +852,7 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
-    3d6a3caccded28ff8ecaab5296d30a28e7a6ccb3
+    2ee7ffb5e2f589d854e0cd304ab2fdbb77e6fa2a
 
 resources/css/src/apps/agentos/fleet/roster/peer/CardComponent.css
     e5605cd82b7da61640b0e2be8341a6e7ce5a490c

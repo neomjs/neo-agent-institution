@@ -380,7 +380,7 @@ class LivenessController extends ViewerWakeController {
             me.gridReadInFlight++;
             read = Promise.resolve().then(() => bridge.fleetRoster());
 
-            const {capabilities, harnessGenerations, operatorPresence, rows, startGate} = await me.boundedRead(
+            const {asleep, capabilities, harnessGenerations, operatorPresence, rows, startGate} = await me.boundedRead(
                 read,
                 () => { me.gridReadInFlight-- }
             ) ?? {};
@@ -395,7 +395,7 @@ class LivenessController extends ViewerWakeController {
                 return
             }
 
-            const mapped = rows.filter(row => row?.id).map(row => me.mapRosterRow(row));
+            const mapped = rows.filter(row => row?.id).map(row => me.mapRosterRow(row, asleep));
 
             // an EMPTY answer is authoritative: nothing is seeded that it could erase, the registry
             // has no agents, and the roster's own empty state says so
@@ -630,8 +630,8 @@ class LivenessController extends ViewerWakeController {
      * @param {Object} row One cockpit DTO row.
      * @returns {Object} FleetAgent record field values.
      */
-    mapRosterRow(row) {
-        return RosterRow.mapRosterRow(row)
+    mapRosterRow(row, asleepMap = null) {
+        return RosterRow.mapRosterRow(row, asleepMap)
     }
 
     /**

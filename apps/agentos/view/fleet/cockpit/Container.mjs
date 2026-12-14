@@ -218,7 +218,7 @@ class FleetCockpit extends VesselContainer {
                 header    : {text: 'Agent detail'},
                 reference : 'agent-detail',
                 autoHidden: true,
-                listeners : {lifecycleIntent: 'onAgentLifecycleIntent', seatRenamed: 'onSeatRenamed'},
+                listeners : {lifecycleIntent: 'onAgentLifecycleIntent', seatRenamed: 'onSeatRenamed', seatSleepChanged: 'loadRoster'},
                 bind      : {...boundAgentOsBind, rosterState: data => data.gridAdapterState}
             },
             perspectives: {

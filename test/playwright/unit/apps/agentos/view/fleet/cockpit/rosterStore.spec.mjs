@@ -372,6 +372,7 @@ test.describe('Fleet cockpit — Store-backed roster (loadRoster)', () => {
             cleanupUnresolved  : false,
             // the presence axis rides the same passthrough contract as wake/throttle below
             presence: null,
+            sleep   : null,
             // no start has reported its other repositories' outcome, its checkouts' dependencies, the
             // identity it resolved, nor where its session opened
             repoOutcomes      : null,
@@ -636,6 +637,7 @@ test.describe('Fleet cockpit — Store-backed roster (loadRoster)', () => {
             participationSince   : null,
             participationStatus  : null,
             presence             : null,
+            sleep                : null,
             repoOutcomes         : null,
             dependencyOutcomes   : null,
             gitIdentity          : null,
