@@ -549,9 +549,12 @@ class AgentDetail extends Container {
         this.isConstructed && this.record && this.applyPaneFreshness()
     }
 
-    /** @summary Relays same-profile roster freshness (`'stale'|'live'`) to SeatRuntimeContainer. @protected */
+    /** @summary Relays same-profile roster freshness (`'stale'|'live'`) to SeatRuntimeContainer and SeatSleepContainer. @protected */
     afterSetRosterState(value, oldValue) {
-        this.isConstructed && (this.getReference('seat-runtime').rosterState = value)
+        if (this.isConstructed) {
+            this.getReference('seat-runtime').rosterState = value;
+            this.getReference('seat-sleep').rosterState   = value
+        }
     }
 
     /**
@@ -563,7 +566,8 @@ class AgentDetail extends Container {
      */
     afterSetNow(value, oldValue) {
         if (this.isConstructed && this.record) {
-            this.getReference('seat-runtime').now = value;
+            this.getReference('seat-runtime').now    = value;
+            this.getReference('seat-sleep').now      = value;
             this.getReference('seat-credential').now = value;
             this.applyPaneFreshness()
         }
@@ -645,7 +649,7 @@ class AgentDetail extends Container {
         // definition renders the card's honest no-definition line, never a fabricated config
         me.applyConfigRecord();
         me.getReference('seat-runtime').updateRecord(record, me.now, me.rosterState);
-        me.getReference('seat-sleep').updateRecord(record, me.now);
+        me.getReference('seat-sleep').updateRecord(record, me.now, me.rosterState);
         me.controller.syncSeatRename(record);
 
         if (!record) {

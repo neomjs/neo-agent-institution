@@ -8,6 +8,13 @@ import ViewerTime from './ViewerTime.mjs';
 const SLEEP_SOURCES = Object.freeze(['seat_sleep', 'sunset_handover']);
 
 /**
+ * Strict ISO-8601 date-time with an explicit UTC (`Z`) or numeric (`±HH:MM` / `±HHMM`) timezone
+ * designator, matching the Brain `parseWakeAt` contract.
+ * @type {RegExp}
+ */
+const ISO_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|([+-])(\d{2}):?(\d{2}))$/i;
+
+/**
  * Built-in presets offered by the Agent Detail "Sleep until…" picker.
  * @type {ReadonlyArray<Object>}
  */
@@ -81,6 +88,57 @@ class SeatSleep extends Base {
     }
 
     /**
+     * @summary Parses an operator-entered custom wake time for `setSeatSleep`, requiring either
+     * `'operator'` or a valid ISO-8601 date-time with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`).
+     * Zone-free timestamps are rejected instead of being forwarded ambiguously to the Brain; valid
+     * zoned timestamps normalize to canonical UTC ISO strings.
+     * @param {*} value
+     * @returns {String|null}
+     */
+    static parseCustomWakeAt(value) {
+        if (typeof value !== 'string') return null;
+
+        const trimmed = value.trim();
+
+        if (!trimmed) return null;
+        if (trimmed === 'operator') return 'operator';
+
+        const match = ISO_WITH_ZONE.exec(trimmed);
+
+        if (!match) return null;
+
+        const
+            year   = Number(match[1]),
+            month  = Number(match[2]),
+            day    = Number(match[3]),
+            hour   = Number(match[4]),
+            minute = Number(match[5]),
+            second = Number(match[6] ?? '0'),
+            zone   = match[7];
+
+        if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+            return null
+        }
+
+        const dateCheck = new Date(Date.UTC(year, month - 1, day));
+
+        if (dateCheck.getUTCFullYear() !== year || dateCheck.getUTCMonth() !== month - 1 || dateCheck.getUTCDate() !== day) {
+            return null
+        }
+
+        if (zone.toUpperCase() !== 'Z') {
+            const offHour = Number(match[9]),
+                  offMin  = Number(match[10]);
+
+            if (offHour > 23 || offMin > 59) return null
+        }
+
+        const ms = Date.parse(trimmed);
+
+        return Number.isFinite(ms) ? new Date(ms).toISOString() : null
+    }
+
+    /**
      * @summary Normalizes either a structured sleep object (`{wakeAt, wakeEarly?, since?, reason?, source?}`)
      * or a legacy wake-time string (`'operator'` or ISO timestamp) into one uniform shape, or `null` when
      * awake or malformed.
@@ -148,6 +206,8 @@ class SeatSleep extends Base {
 
     /**
      * @summary Computes a UTC ISO timestamp or `'operator'` for one preset from {@link AgentOS.util.SeatSleep.PRESETS}.
+     * The `morning` preset always targets the next local calendar day at `preset.hour` (default 08:00),
+     * honoring local DST transitions rather than picking today during early-morning hours.
      * @param {Object} preset
      * @param {Number} [now=Date.now()]
      * @returns {String|null}
@@ -164,13 +224,8 @@ class SeatSleep extends Base {
         }
 
         if (preset.kind === 'morning') {
-            const target = new Date(now);
-
-            target.setHours(preset.hour ?? 8, 0, 0, 0);
-
-            if (target.getTime() <= now + 3_600_000) {
-                target.setDate(target.getDate() + 1)
-            }
+            const base   = new Date(now),
+                  target = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1, preset.hour ?? 8, 0, 0, 0);
 
             return target.toISOString()
         }

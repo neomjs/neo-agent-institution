@@ -220,5 +220,253 @@ test.describe('AgentOS.view.fleet.detail.SeatSleepContainer & Card/Detail sleep 
         expect(panel.getReference('sleep-status').text).toContain('Sleeping until operator');
 
         panel.destroy()
+    });
+
+    test('rejects zone-free custom timestamps locally and normalizes zoned offsets to UTC before dispatch', async () => {
+        const
+            calls  = [],
+            record = makeRecord({agentId: 'ada', githubUsername: 'neo-opus-ada', state: 'ok', sleep: null}),
+            bridge = {
+                setSeatSleep: async params => {
+                    calls.push(params);
+                    return {
+                        changed  : true,
+                        seatSleep: {identity: params.targetIdentity, state: 'asleep', wakeAt: params.wakeAt, wakeEarly: true, source: 'seat_sleep'}
+                    }
+                }
+            },
+            panel  = Neo.create(SeatSleepContainer, {
+                appName,
+                bridgeResolver: () => bridge,
+                now           : NOW,
+                record
+            });
+
+        panel.onTogglePickerClick();
+        panel.getReference('sleep-custom-input').value = '2026-12-15T08:00:00';
+
+        expect(await panel.onApplyCustomClick()).toBe(false);
+        expect(calls).toEqual([]);
+        expect(panel.getReference('sleep-feedback').text).toContain('timezone');
+
+        panel.getReference('sleep-custom-input').value = '2026-12-15T09:00:00+01:00';
+
+        expect(await panel.onApplyCustomClick()).toBe(true);
+        expect(calls).toEqual([{
+            action        : 'sleep',
+            targetIdentity: '@neo-opus-ada',
+            wakeAt        : '2026-12-15T08:00:00.000Z',
+            wakeEarly     : true
+        }]);
+
+        panel.destroy()
+    });
+
+    test('scopes complete draft to selected seat while preserving edits across same-seat refreshes', async () => {
+        const
+            calls     = [],
+            recordA   = makeRecord({agentId: 'ada',   githubUsername: 'neo-opus-ada',   state: 'ok', sleep: null}),
+            recordA2  = makeRecord({agentId: 'ada',   githubUsername: 'neo-opus-ada',   state: 'ok', sleep: null}),
+            recordB   = makeRecord({agentId: 'grace', githubUsername: 'neo-opus-grace', state: 'ok', sleep: null}),
+            bridge    = {
+                setSeatSleep: async params => {
+                    calls.push(params);
+                    return {
+                        changed  : true,
+                        seatSleep: {
+                            identity : params.targetIdentity,
+                            state    : 'asleep',
+                            wakeAt   : params.wakeAt,
+                            wakeEarly: params.wakeEarly !== false,
+                            reason   : params.reason ?? null,
+                            source   : 'seat_sleep'
+                        }
+                    }
+                }
+            },
+            panel     = Neo.create(SeatSleepContainer, {
+                appName,
+                bridgeResolver: () => bridge,
+                now           : NOW,
+                record        : recordA
+            });
+
+        panel.onTogglePickerClick();
+        panel.onToggleWakeEarlyClick();
+        panel.getReference('sleep-reason-input').value = 'ada-budget';
+        panel.getReference('sleep-custom-input').value = '2026-12-15T08:00:00Z';
+
+        // Same-seat refreshes (in-place and fresh record instance) must keep in-progress edits intact
+        panel.updateRecord(recordA, NOW, 'live');
+        panel.updateRecord(recordA2, NOW, 'live');
+        expect(panel.pickerOpen).toBe(true);
+        expect(panel.wakeEarly).toBe(false);
+        expect(panel.getReference('sleep-reason-input').value).toBe('ada-budget');
+        expect(panel.getReference('sleep-custom-input').value).toBe('2026-12-15T08:00:00Z');
+
+        // Switching to seat B resets pickerOpen, wakeEarly, and both text fields
+        panel.record = recordB;
+        expect(panel.pickerOpen).toBe(false);
+        expect(panel.wakeEarly).toBe(true);
+        expect(panel.getReference('sleep-reason-input').value).toBeNull();
+        expect(panel.getReference('sleep-custom-input').value).toBeNull();
+
+        panel.onTogglePickerClick();
+        expect(await panel.onPresetClick({component: {presetId: '4h'}})).toBe(true);
+        expect(calls).toEqual([{
+            action        : 'sleep',
+            targetIdentity: '@neo-opus-grace',
+            wakeAt        : '2026-12-14T06:00:00.000Z',
+            wakeEarly     : true
+        }]);
+
+        panel.destroy()
+    });
+
+    test('relays roster freshness from AgentDetail, refuses pending/stale/unsupported writes, and retires pending writes on bridge swap', async () => {
+        const deferred = () => {
+            let resolve;
+            const promise = new Promise(r => { resolve = r });
+            return {promise, resolve}
+        };
+
+        const
+            bridge1Calls = [],
+            bridge2Calls = [],
+            firstGate    = deferred(),
+            bridge1      = {
+                setSeatSleep: params => {
+                    bridge1Calls.push(params);
+                    return firstGate.promise
+                }
+            },
+            bridge2      = {
+                setSeatSleep: async params => {
+                    bridge2Calls.push(params);
+                    return {
+                        changed  : true,
+                        seatSleep: {
+                            identity : params.targetIdentity,
+                            state    : 'asleep',
+                            wakeAt   : params.wakeAt,
+                            wakeEarly: params.wakeEarly !== false,
+                            source   : 'seat_sleep'
+                        }
+                    }
+                }
+            };
+
+        let activeBridge = bridge1;
+
+        const
+            record = makeRecord({agentId: 'ada', githubUsername: 'neo-opus-ada', state: 'ok', sleep: null}),
+            detail = Neo.create(AgentDetail, {appName, now: NOW, record, rosterState: 'stale'}),
+            panel  = detail.getReference('seat-sleep'),
+            events = [];
+
+        panel.bridgeResolver = () => activeBridge;
+        panel.on('sleepChanged', data => events.push(data));
+
+        // AgentDetail relays stale rosterState: controls disabled and dispatch refused
+        expect(panel.rosterState).toBe('stale');
+        expect(panel.canWriteSleep()).toBe(false);
+        expect(panel.getReference('sleep-until-button').disabled).toBe(true);
+        expect(await panel.onPresetClick({component: {presetId: '4h'}})).toBe(false);
+        expect(bridge1Calls).toEqual([]);
+
+        // Live roster re-enables dispatch
+        detail.rosterState = 'live';
+        expect(panel.rosterState).toBe('live');
+        expect(panel.canWriteSleep()).toBe(true);
+        expect(panel.getReference('sleep-until-button').disabled).toBe(false);
+
+        // Start a write on bridge1; while pending, a concurrent write is refused
+        const inflight = panel.onPresetClick({component: {presetId: '4h'}});
+
+        expect(panel.pending).toBe(true);
+        expect(await panel.onPresetClick({component: {presetId: '8h'}})).toBe(false);
+        expect(bridge1Calls).toHaveLength(1);
+
+        // Swap bridges while bridge1's promise is still outstanding, then resolve the stale promise
+        activeBridge = bridge2;
+        firstGate.resolve({
+            changed  : true,
+            seatSleep: {identity: '@neo-opus-ada', state: 'asleep', wakeAt: '2026-12-14T06:00:00.000Z', wakeEarly: true, source: 'seat_sleep'}
+        });
+
+        expect(await inflight).toBe(false);
+        expect(record.sleep).toBeNull();
+        expect(events).toEqual([]);
+        expect(panel.pending).toBe(false);
+        expect(panel.getReference('sleep-until-button').disabled).toBe(false);
+
+        // New live panel on bridge2 remains immediately operable
+        expect(await panel.onPresetClick({component: {presetId: '8h'}})).toBe(true);
+        expect(bridge2Calls).toEqual([{
+            action        : 'sleep',
+            targetIdentity: '@neo-opus-ada',
+            wakeAt        : '2026-12-14T10:00:00.000Z',
+            wakeEarly     : true
+        }]);
+        expect(record.sleep).toMatchObject({wakeAt: '2026-12-14T10:00:00.000Z'});
+        expect(events).toHaveLength(1);
+
+        // Swapping bridgeResolver while a write is still unsettled retires pending immediately without letting the old promise clobber the new write
+        const
+            gateA   = deferred(),
+            gateB   = deferred(),
+            bridgeA = {setSeatSleep: () => gateA.promise},
+            bridgeB = {setSeatSleep: () => gateB.promise};
+
+        record.set({sleep: null});
+        panel.bridgeResolver = () => bridgeA;
+
+        const writeA = panel.onPresetClick({component: {presetId: '4h'}});
+
+        expect(panel.pending).toBe(true);
+        panel.bridgeResolver = () => bridgeB;
+        expect(panel.pending).toBe(false);
+
+        const writeB = panel.onPresetClick({component: {presetId: '8h'}});
+
+        expect(panel.pending).toBe(true);
+        gateA.resolve({changed: true, seatSleep: {identity: '@neo-opus-ada', state: 'asleep', wakeAt: '2026-12-14T06:00:00.000Z', wakeEarly: true}});
+        expect(await writeA).toBe(false);
+        expect(panel.pending).toBe(true);
+        expect(record.sleep).toBeNull();
+
+        gateB.resolve({changed: true, seatSleep: {identity: '@neo-opus-ada', state: 'asleep', wakeAt: '2026-12-14T10:00:00.000Z', wakeEarly: true}});
+        expect(await writeB).toBe(true);
+        expect(panel.pending).toBe(false);
+        expect(record.sleep).toMatchObject({wakeAt: '2026-12-14T10:00:00.000Z'});
+
+        // Unsupported bridge and unwired roster refuse dispatch without calling setSeatSleep
+        const unsupportedCalls = [];
+        const unsupportedBridge = {
+            setSeatSleep: async () => {
+                unsupportedCalls.push(1);
+                throw Object.assign(new Error('unsupported'), {fleetWireState: 'unsupported-method'})
+            }
+        };
+
+        panel.bridgeResolver = () => unsupportedBridge;
+        expect(await panel.onWakeNowClick()).toBe(false);
+        expect(unsupportedCalls).toHaveLength(1);
+        expect(await panel.onWakeNowClick()).toBe(false);
+        expect(unsupportedCalls).toHaveLength(1);
+
+        const unwiredRecord = makeRecord({
+            agentId: 'clio',
+            state  : 'ok',
+            sleep  : {wakeAt: 'operator', wakeEarly: false},
+            sources: {roster: {source: 'snapshot', state: 'unwired', confidence: 'unobserved'}}
+        });
+
+        detail.record        = unwiredRecord;
+        panel.bridgeResolver = () => bridge2;
+        expect(await panel.onWakeNowClick()).toBe(false);
+        expect(bridge2Calls).toHaveLength(1);
+
+        detail.destroy()
     })
 });

@@ -39,9 +39,16 @@ class SeatSleepContainer extends Container {
         additionalThemeFiles: ['AgentOS.view.fleet.mailbox.Chips'],
         /**
          * Optional test seam resolving the Fleet registry bridge (`() => bridge`).
-         * @member {Function|null} bridgeResolver=null
+         * @member {Function|null} bridgeResolver_=null
+         * @reactive
          */
-        bridgeResolver: null,
+        bridgeResolver_: null,
+        /**
+         * Same-profile roster freshness (`'cold'|'live'|'stale'`) relayed from Agent Detail.
+         * @member {String|null} rosterState_=null
+         * @reactive
+         */
+        rosterState_: null,
         /**
          * Whether the inline "Sleep until…" preset & custom picker is open.
          * @member {Boolean} pickerOpen_=false
@@ -174,7 +181,7 @@ class SeatSleepContainer extends Container {
                     clearable      : true,
                     cls            : ['fm-seat-sleep-input'],
                     labelPosition  : 'top',
-                    labelText      : 'Custom wake time (UTC ISO)',
+                    labelText      : 'Custom wake time (ISO with Z or offset)',
                     placeholderText: 'e.g. 2026-12-15T08:00:00Z',
                     reference      : 'sleep-custom-input'
                 }, {
@@ -217,7 +224,13 @@ class SeatSleepContainer extends Container {
      */
     unsupportedBridges = new WeakSet()
     /**
-     * Generation fence preventing a stale reply from painting after seat change or a newer click.
+     * Bridge instance bound to the currently in-flight `setSeatSleep` write, if any.
+     * @member {Object|null} activeWriteBridge=null
+     * @protected
+     */
+    activeWriteBridge = null
+    /**
+     * Generation fence preventing a stale reply from painting after seat change, bridge swap, or a newer click.
      * @member {Number} writeGeneration=0
      * @protected
      */
@@ -233,7 +246,59 @@ class SeatSleepContainer extends Container {
     }
 
     /**
-     * @summary Resets transient picker/feedback state when switching seats and repaints.
+     * @summary Stable seat key used to distinguish same-seat roster refreshes from seat switches.
+     * @param {Object|null} record
+     * @returns {String|null}
+     * @protected
+     */
+    seatKey(record) {
+        return record?.agentId || SeatSleep.identityOf(record) || null
+    }
+
+    /**
+     * @summary Resets all seat-scoped picker draft inputs, toggles, and transient write state.
+     * @protected
+     */
+    resetDraft() {
+        let me = this;
+
+        if (me.isConstructed) {
+            me.getReference('sleep-reason-input')?.set({value: null});
+            me.getReference('sleep-custom-input')?.set({value: null})
+        }
+
+        me.set({
+            feedback  : null,
+            pending   : false,
+            pickerOpen: false,
+            wakeEarly : true
+        })
+    }
+
+    /**
+     * @summary Retires an in-flight write when the active Fleet bridge changes underneath the panel.
+     * @param {Object|null} [bridge=this.resolveBridge()]
+     * @returns {Object|null}
+     * @protected
+     */
+    reconcileWriteBridge(bridge = this.resolveBridge()) {
+        let me = this;
+
+        if (me.pending && me.activeWriteBridge && me.activeWriteBridge !== bridge) {
+            me.writeGeneration++;
+            me.activeWriteBridge = null;
+            me.set({
+                feedback: null,
+                pending : false
+            })
+        }
+
+        return bridge
+    }
+
+    /**
+     * @summary Resets the complete seat-scoped draft when switching seats while preserving edits
+     * across ordinary same-seat roster refreshes.
      * @param {Object|null} value
      * @param {Object|null} oldValue
      * @protected
@@ -241,16 +306,26 @@ class SeatSleepContainer extends Container {
     afterSetRecord(value, oldValue) {
         let me = this;
 
-        if (value?.agentId !== oldValue?.agentId) {
+        if (oldValue !== undefined && me.seatKey(value) !== me.seatKey(oldValue)) {
             me.writeGeneration++;
-            me.set({
-                feedback  : null,
-                pending   : false,
-                pickerOpen: false
-            })
+            me.activeWriteBridge = null;
+            me.resetDraft()
         }
 
         me.isConstructed && me.applyRecord()
+    }
+
+    /** @param {Function|null} value @param {Function|null} oldValue @protected */
+    afterSetBridgeResolver(value, oldValue) {
+        if (oldValue !== undefined) {
+            this.reconcileWriteBridge();
+            this.isConstructed && this.applyRecord()
+        }
+    }
+
+    /** @param {String|null} value @param {String|null} oldValue @protected */
+    afterSetRosterState(value, oldValue) {
+        oldValue !== undefined && this.isConstructed && this.applyRecord()
     }
 
     /** @param {Number|null} value @param {Number|null} oldValue @protected */
@@ -279,15 +354,20 @@ class SeatSleepContainer extends Container {
     }
 
     /**
-     * @summary Repaints same-record Store updates as well as seat switches.
+     * @summary Repaints same-record Store updates as well as seat switches and roster freshness changes.
      * @param {Object|null} record
      * @param {Number|null} [now=this.now]
+     * @param {String|null} [rosterState=this.rosterState]
      */
-    updateRecord(record, now = this.now) {
+    updateRecord(record, now = this.now, rosterState = this.rosterState) {
         let me = this;
 
         if (now !== me.now) {
             me.now = now
+        }
+
+        if (rosterState !== me.rosterState) {
+            me.rosterState = rosterState
         }
 
         if (me.record === record) {
@@ -309,21 +389,33 @@ class SeatSleepContainer extends Container {
     }
 
     /**
-     * @summary Whether the currently connected Fleet bridge is wired for this record and supports `setSeatSleep`.
+     * @summary Whether the currently connected Fleet bridge exposes `setSeatSleep` for a wired roster
+     * and has not answered `unsupported-method` / `not-wired`.
      * @param {Object|null} [bridge=this.resolveBridge()]
      * @param {Object|null} [record=this.record]
      * @returns {Boolean}
      * @protected
      */
-    canWriteSleep(bridge = this.resolveBridge(), record = this.record) {
+    hasSleepBridge(bridge = this.resolveBridge(), record = this.record) {
         return typeof bridge?.setSeatSleep === 'function'
             && !this.unsupportedBridges.has(bridge)
             && SourceHealth.normalizeFleetSources(record?.sources).roster.state === 'wired'
     }
 
     /**
+     * @summary Whether a sleep/wake write may currently be dispatched (wired supported bridge and non-stale roster).
+     * @param {Object|null} [bridge=this.resolveBridge()]
+     * @param {Object|null} [record=this.record]
+     * @returns {Boolean}
+     * @protected
+     */
+    canWriteSleep(bridge = this.resolveBridge(), record = this.record) {
+        return this.rosterState !== 'stale' && this.hasSleepBridge(bridge, record)
+    }
+
+    /**
      * @summary Synchronizes the resting status line, Sleep/Wake controls, and feedback line from
-     * the current record and bridge capability.
+     * the current record, roster freshness, and bridge capability.
      * @protected
      */
     applyRecord() {
@@ -336,15 +428,19 @@ class SeatSleepContainer extends Container {
         }
 
         const
-            now          = Number.isFinite(me.now) ? me.now : Date.now(),
-            sleepView    = SeatSleep.describe(record.sleep, {now}),
-            sleeping     = Boolean(sleepView),
-            target       = SeatSleep.identityOf(record),
-            bridge       = me.resolveBridge(),
-            writable     = Boolean(target) && me.canWriteSleep(bridge, record),
-            feedbackText = me.pending ? 'Saving sleep change…' : (me.feedback || '');
+            bridge         = me.reconcileWriteBridge(),
+            now            = Number.isFinite(me.now) ? me.now : Date.now(),
+            sleepView      = SeatSleep.describe(record.sleep, {now}),
+            sleeping       = Boolean(sleepView),
+            target         = SeatSleep.identityOf(record),
+            bridgeWritable = Boolean(target) && me.hasSleepBridge(bridge, record),
+            stale          = me.rosterState === 'stale',
+            writable       = bridgeWritable && !stale,
+            feedbackText   = me.pending
+                ? 'Saving sleep change…'
+                : (me.feedback || (stale && bridgeWritable ? 'Roster is stale — refresh before changing sleep.' : ''));
 
-        if (!sleeping && !writable && !feedbackText) {
+        if (!sleeping && !bridgeWritable && !feedbackText) {
             me.hidden = true;
             return
         }
@@ -352,7 +448,7 @@ class SeatSleepContainer extends Container {
         me.hidden = false;
 
         const
-            disabled   = me.pending,
+            disabled   = me.pending || stale,
             statusEl   = me.getReference('sleep-status'),
             sleepBtn   = me.getReference('sleep-until-button'),
             wakeBtn    = me.getReference('wake-now-button'),
@@ -364,7 +460,7 @@ class SeatSleepContainer extends Container {
             cls : ['fm-seat-sleep-status', ...(sleeping ? ['is-sleeping'] : [])],
             text: sleeping
                 ? `☾ ${sleepView.detailText}`
-                : writable
+                : bridgeWritable
                     ? 'Awake — normal and high-priority wakes deliver as usual.'
                     : 'Awake.'
         });
@@ -373,14 +469,14 @@ class SeatSleepContainer extends Container {
 
         sleepBtn.set({
             disabled,
-            hidden : sleeping || !writable,
-            pressed: !sleeping && me.pickerOpen
+            hidden : sleeping || !bridgeWritable,
+            pressed: !sleeping && writable && me.pickerOpen
         });
-        sleepBtn.changeVdomRootKey('aria-expanded', sleeping || !writable ? null : String(me.pickerOpen));
+        sleepBtn.changeVdomRootKey('aria-expanded', sleeping || !bridgeWritable ? null : String(writable && me.pickerOpen));
 
         wakeBtn.set({
             disabled,
-            hidden: !sleeping || !writable
+            hidden: !sleeping || !bridgeWritable
         });
 
         pickerEl.hidden = sleeping || !writable || !me.pickerOpen;
@@ -399,7 +495,7 @@ class SeatSleepContainer extends Container {
         });
         earlyBtn.changeVdomRootKey('aria-pressed', String(me.wakeEarly));
 
-        const applyBtn = me.getReference('sleep-custom-apply'),
+        const applyBtn  = me.getReference('sleep-custom-apply'),
               cancelBtn = me.getReference('sleep-picker-cancel');
 
         applyBtn && (applyBtn.disabled = disabled);
@@ -415,7 +511,10 @@ class SeatSleepContainer extends Container {
      * @summary Opens or closes the inline sleep-window picker.
      */
     onTogglePickerClick() {
-        let me = this;
+        let me     = this,
+            bridge = me.reconcileWriteBridge();
+
+        if (me.pending || !me.canWriteSleep(bridge, me.record)) return;
 
         me.set({
             feedback  : null,
@@ -437,7 +536,13 @@ class SeatSleepContainer extends Container {
      * @summary Toggles whether high-priority 1:1 DMs may wake a timed sleep window early.
      */
     onToggleWakeEarlyClick() {
-        this.wakeEarly = !this.wakeEarly
+        let me = this;
+
+        me.reconcileWriteBridge();
+
+        if (me.pending || me.rosterState === 'stale') return;
+
+        me.wakeEarly = !me.wakeEarly
     }
 
     /**
@@ -464,16 +569,23 @@ class SeatSleepContainer extends Container {
     }
 
     /**
-     * @summary Submits a custom UTC/ISO timestamp entered in the inline picker.
+     * @summary Submits a custom zoned ISO timestamp (or `'operator'`) entered in the inline picker.
      * @returns {Promise<Boolean>}
      */
     onApplyCustomClick() {
         let me     = this,
+            bridge = me.reconcileWriteBridge();
+
+        if (me.pending || !me.record || !SeatSleep.identityOf(me.record) || !me.canWriteSleep(bridge, me.record)) {
+            return Promise.resolve(false)
+        }
+
+        const
             raw    = String(me.getReference('sleep-custom-input')?.value ?? '').trim(),
-            wakeAt = SeatSleep.normalizeWakeAt(raw);
+            wakeAt = SeatSleep.parseCustomWakeAt(raw);
 
         if (!wakeAt) {
-            me.feedback = 'Enter a valid ISO timestamp (e.g. 2026-12-15T08:00:00Z) or "operator".';
+            me.feedback = 'Include a timezone (e.g. 2026-12-15T08:00:00Z or +01:00) or enter "operator".';
             return Promise.resolve(false)
         }
 
@@ -516,6 +628,8 @@ class SeatSleepContainer extends Container {
     /**
      * @summary Sends one fenced `setSeatSleep` write over the active Fleet bridge, updating the
      * record and emitting `sleepChanged` on acceptance, or surfacing bounded feedback on refusal.
+     * Refuses admission while another write is pending on the same bridge, when the roster is stale,
+     * or when the active bridge does not support `setSeatSleep`.
      * @param {Object} payload `{action, wakeAt?, wakeEarly?, reason?}`
      * @returns {Promise<Boolean>}
      * @protected
@@ -523,13 +637,17 @@ class SeatSleepContainer extends Container {
     async submitSleepChange(payload) {
         let me             = this,
             record         = me.record,
+            targetKey      = me.seatKey(record),
             targetIdentity = SeatSleep.identityOf(record),
-            bridge         = me.resolveBridge();
+            bridge         = me.reconcileWriteBridge();
 
-        if (!record || !targetIdentity) return false;
+        if (me.pending || !record || !targetIdentity || !me.canWriteSleep(bridge, record)) {
+            return false
+        }
 
         const generation = ++me.writeGeneration;
 
+        me.activeWriteBridge = bridge;
         me.set({
             feedback: null,
             pending : true
@@ -540,9 +658,22 @@ class SeatSleepContainer extends Container {
             targetIdentity
         });
 
-        if (me.isDestroyed || generation !== me.writeGeneration || me.record?.agentId !== record.agentId || bridge !== me.resolveBridge()) {
+        if (me.isDestroyed || generation !== me.writeGeneration) {
             return false
         }
+
+        if (me.seatKey(me.record) !== targetKey || bridge !== me.resolveBridge()) {
+            me.writeGeneration++;
+            me.activeWriteBridge = null;
+            me.set({
+                feedback: null,
+                pending : false
+            });
+
+            return false
+        }
+
+        me.activeWriteBridge = null;
 
         if (!outcome.ok) {
             if (outcome.unsupported && bridge) {
@@ -566,11 +697,7 @@ class SeatSleepContainer extends Container {
             record.sleep = nextSleep
         }
 
-        me.set({
-            feedback  : null,
-            pending   : false,
-            pickerOpen: false
-        });
+        me.resetDraft();
         me.applyRecord();
         me.fire('sleepChanged', {
             action        : payload.action,
