@@ -5,7 +5,6 @@
     "mainPath": "../node_modules/neo.mjs/src/Main.mjs",
     "mainThreadAddons": [
         "DragDrop",
-        "HighlightJS",
         "Navigator",
         "ResizeObserver",
         "Stylesheet"
