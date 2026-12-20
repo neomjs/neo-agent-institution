@@ -68,7 +68,7 @@
         "watch-themes": "node ./node_modules/neo.mjs/buildScripts/helpers/watchThemes.mjs"
     },
     "dependencies": {
-        "neo-agent-brain": "github:neomjs/neo-agent-brain#7f09ba21d9fd3edb4539ca7843aef4fe299c1e79",
+        "neo-agent-brain": "github:neomjs/neo-agent-brain#a475750ff836271aaec2037bcd070075e6538786",
         "neo.mjs": "github:neomjs/neo#dev"
     },
     "devDependencies": {
@@ -102,13 +102,6 @@
         "webpack-hook-plugin": "^1.0.7"
     },
     "overrides": {
-        "@huggingface/transformers": {
-            "onnxruntime-node": {
-                ".": "1.22.0",
-                "adm-zip": "0.6.1"
-            },
-            "sharp": "^0.35.5"
-        },
         "dompurify": "3.5.1",
         "lodash-es": "^4.18.0"
     }

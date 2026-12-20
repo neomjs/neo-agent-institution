@@ -900,6 +900,7 @@ function buildPlaneMemberPaths(dataRoot) {
         NEO_RECOVERY_ACTUATOR_LMS_REPLACEMENT_FAILURES_PATH: path.join(dataRoot, 'orchestrator', 'lms-replacement-failures.json'),
         NEO_RECOVERY_ACTUATOR_RUN_STATE_DIR                : path.join(dataRoot, 'orchestrator', 'recovery-runs'),
         NEO_REM_RUN_STATE_DIR                              : path.join(dataRoot, 'rem-runs'),
+        NEO_TENANT_FAMILY_ROSTER_PATH                      : path.join(dataRoot, 'tenant-family-roster.json'),
 
         // memory-core plane members: its graph is the SAME file as the orchestrator's
         NEO_AI_DAEMON_DIR                           : path.join(dataRoot, 'wake-daemon'),

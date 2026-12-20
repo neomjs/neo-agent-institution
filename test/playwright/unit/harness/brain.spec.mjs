@@ -318,7 +318,8 @@ test.describe('harness brain lifecycle', () => {
             'NEO_MEMORY_LOG_PATH',
             'NEO_MEMORY_WAL_DIR_TEST',
             'NEO_REM_RUN_STATE_DIR',
-            'NEO_TELEMETRY_DB_PATH_TEST'
+            'NEO_TELEMETRY_DB_PATH_TEST',
+            'NEO_TENANT_FAMILY_ROSTER_PATH'
         ]) {
             expect(profile[leafName].startsWith(workDir + path.sep), leafName).toBe(true)
         }
