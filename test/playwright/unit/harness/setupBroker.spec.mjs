@@ -3,7 +3,6 @@ import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import fsPromises                from 'node:fs/promises';
 import {tmpdir}                  from 'node:os';
 import path                      from 'node:path';
-import {pathToFileURL}           from 'node:url';
 import {
     CONFIG_SOURCE_PATH,
     SETUP_CHANNELS,
@@ -169,15 +168,14 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
         expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'credential', 'effect', 'evaluate', 'presets', 'probe']);
         expect(Object.values(SETUP_CHANNELS).every(channel => channel.startsWith('shell-setup-'))).toBe(true);
         expect(SETUP_MODULE_PATHS).toEqual({
-            cli               : 'ai/scripts/setup/firstRun.mjs',
-            hostEffects       : 'ai/services/fleet/hostEffects.mjs',
-            orchestration     : 'ai/services/fleet/setupOrchestration.mjs',
-            planeWitnessClient: 'ai/services/fleet/planeWitnessClient.mjs',
-            presets           : 'ai/services/fleet/placementPresets.mjs',
-            probe             : 'ai/services/fleet/probePlacement.mjs',
-            recipe            : 'ai/services/fleet/firstRunRecipe.mjs',
-            record            : 'ai/services/fleet/setupRunRecord.mjs',
-            verify            : 'ai/services/fleet/verifyEffect.mjs'
+            cli          : 'ai/scripts/setup/firstRun.mjs',
+            hostEffects  : 'ai/services/fleet/hostEffects.mjs',
+            orchestration: 'ai/services/fleet/setupOrchestration.mjs',
+            presets      : 'ai/services/fleet/placementPresets.mjs',
+            probe        : 'ai/services/fleet/probePlacement.mjs',
+            recipe       : 'ai/services/fleet/firstRunRecipe.mjs',
+            record       : 'ai/services/fleet/setupRunRecord.mjs',
+            verify       : 'ai/services/fleet/verifyEffect.mjs'
         })
     });
 
@@ -820,10 +818,7 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
             expect(rowOf(await broker.effect(trusted, {effectId}), effectId), effectId).toMatchObject({status: 'ok'})
         }
 
-        expect(world.commands.filter(command => command.startsWith('docker compose -p ')).length, 'initial compose-up plus two-phase verifier-first publication provisioning').toBe(3);
-        expect(world.journalCalls).toEqual(['init']);
-        expect(world.lineageCalls.length).toBeGreaterThanOrEqual(3);
-        expect(world.lineageCalls.every(entry => entry.hasCredential && entry.closed)).toBe(true);
+        expect(world.commands.filter(command => command.startsWith('docker compose -p ')).length, 'single compose-up invocation without retired publication restarts').toBe(1);
 
         // the witness is written and read back; its recall has not landed
         const waiting = await broker.effect(trusted, {effectId: 'verify'});
@@ -1038,52 +1033,23 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         expect(existsSync(path.join(linux.homeDir, 'Library'))).toBe(false)
     });
 
-    test('effect passes publication {setupRoot, readLineage} using consented plane-credential, closes planeWitnessClient on both success and error, and leaks no secret across IPC', async () => {
+    test('effect passes no retired publication hook to performEffects and leaks no consented secret across IPC', async () => {
         const
-            {modules}          = fakeModules(),
-            secret             = 'ghp_planeWitnessSecretNeverCrossesIpc987654',
-            witnessCalls       = [],
-            observedLineage    = {state: 'unavailable', code: 'publication-not-provisioned'},
-            seenPublications   = [];
-        let shouldThrowLineage = false;
+            {modules}       = fakeModules(),
+            secret          = 'ghp_planeWitnessSecretNeverCrossesIpc987654',
+            seenEffectCalls = [];
 
-        modules.hostEffects.createHost = ({fsModule}) => ({run: async () => ({stdout: '', stderr: ''}), fsModule: fsModule ?? fsPromises, now: Date.now});
-        modules.record.findConsent     = (record, stepId) => (record?.consents ?? []).findLast(row => row.stepId === stepId) ?? null;
-        modules.planeWitnessClient     = {
-            createPlaneWitnessClient: ({endpoint, credential}) => {
-                const call = {closed: false, credential, endpoint};
+        modules.orchestration.performEffects = async call => {
+            seenEffectCalls.push(call);
 
-                witnessCalls.push(call);
+            const next = {...call.record, receipts: [...call.record.receipts, ...call.effectIds.map(effectId => ({effectId, outcome: 'accepted'}))]};
 
-                return {
-                    close             : async () => { call.closed = true },
-                    publicationLineage: async () => {
-                        if (shouldThrowLineage) {
-                            throw new Error('lineage read failed')
-                        }
-
-                        return observedLineage
-                    }
-                }
-            }
-        };
-        modules.orchestration.performEffects = async ({record, recordPath, effectIds, publication}) => {
-            seenPublications.push(publication);
-
-            if (shouldThrowLineage) {
-                await expect(publication.readLineage()).rejects.toThrow('lineage read failed')
-            } else {
-                expect(await publication.readLineage()).toEqual(observedLineage)
-            }
-
-            const next = {...record, receipts: [...record.receipts, ...effectIds.map(effectId => ({effectId, outcome: 'accepted'}))]};
-
-            writeFileSync(recordPath, JSON.stringify(next));
+            writeFileSync(call.recordPath, JSON.stringify(next));
 
             return next
         };
 
-        const {broker, setupRoot} = createBroker({modules, prompt: async () => secret});
+        const {broker} = createBroker({modules, prompt: async () => secret});
 
         await broker.evaluate(trusted, {target: {endpoint: 'http://127.0.0.1:3102', planeId: 'plane-pub', dataRoot: '/srv/pub'}});
         const credReply = await broker.credential(trusted, {stepId: 'plane-credential'});
@@ -1095,48 +1061,17 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
 
         expect(okReply.ok).toBe(true);
         expect(JSON.stringify(okReply)).not.toContain(secret);
-        expect(seenPublications[0]?.setupRoot).toBe(setupRoot);
-        expect(witnessCalls).toEqual([{closed: true, credential: secret, endpoint: 'http://127.0.0.1:3102'}]);
-
-        shouldThrowLineage = true;
-        const errReply = await broker.effect(trusted, {effectId: 'write-env'});
-
-        expect(errReply.ok).toBe(true);
-        expect(JSON.stringify(errReply)).not.toContain(secret);
-        expect(witnessCalls).toEqual([
-            {closed: true, credential: secret, endpoint: 'http://127.0.0.1:3102'},
-            {closed: true, credential: secret, endpoint: 'http://127.0.0.1:3102'}
-        ])
+        expect(seenEffectCalls).toHaveLength(1);
+        expect(seenEffectCalls[0]).not.toHaveProperty('publication')
     });
 
-    test('a plane whose snapshot already shows another founding stops class 9 before the journal opens', async () => {
-        const {EMPTY_FOUNDING_TEXT} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/familyPublicationProvisioning.mjs')).href);
-
-        test.skip(!EMPTY_FOUNDING_TEXT, 'the Brain this runs on predates the founding protocol');
-
-        const
-            run             = await pinnedSetupHost(),
-            {broker, world} = run,
-            recordPath      = await consented(run, null);
-
-        world.publicationSnapshot = {code: 'membership-unknown', publicationObservation: {founding: {digest: 'sha256:another-founding'}}, state: 'unavailable'};
-
-        expect(rowOf(await broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
-        expect(rowOf(await broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
-
-        await broker.effect(trusted, {effectId: 'compose-up'});
-
-        expect(JSON.parse(readFileSync(recordPath, 'utf8')).class9?.failure?.code).toBe('founding-source-conflict');
-        expect(world.journalCalls, 'the installed founding is immutable: nothing is written over it').toEqual([])
-    });
-
-    test('cold setup compose-up provisions verifier-first class-9 trust and settles write-env and compose-up to ok; a fresh-run update preserves existing bound trust without clearing or re-minting it', async () => {
+    test('cold setup settles write-env and compose-up to ok without leaking secrets; a fresh-run update rewrites .env and recomposes cleanly', async () => {
         const
             run          = await pinnedSetupHost(),
-            {broker, world} = run,
-            recordPath   = await consented(run, null),
-            envFile      = path.join(run.stateRoot, 'config', 'local-agent-os.env'),
-            signerPath   = path.join(run.stateRoot, 'secrets', 'fleet-identity-publication-signer.json');
+            {broker}     = run,
+            envFile      = path.join(run.stateRoot, 'config', 'local-agent-os.env');
+
+        await consented(run, null);
 
         expect(rowOf(await broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
         expect(rowOf(await broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
@@ -1148,21 +1083,8 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         expect(rowOf(composed, 'compose-up')).toMatchObject({status: 'ok'});
         expect(JSON.stringify(composed)).not.toContain('ghp_fixtureValueNeverReal');
 
-        const
-            firstRecord  = JSON.parse(readFileSync(recordPath, 'utf8')),
-            firstCustody = readFileSync(signerPath, 'utf8'),
-            firstEnv     = readFileSync(envFile, 'utf8');
-
-        expect(firstRecord.class9?.current?.consume?.outcome).toBe('consumed');
-        expect(firstRecord.class9?.failure ?? null).toBe(null);
-        expect(firstEnv).toContain('NEO_IDENTITY_PUBLICATION_BOOT=');
-        expect(firstEnv).toContain('NEO_FLEET_IDENTITY_PUBLICATION_SIGNER_FILE=/run/secrets/fleet-identity-publication-signer');
-        expect(statSync(signerPath).mode & 0o777).toBe(0o600);
-        expect(world.journalCalls).toEqual(['init']);
-        expect(world.lineageCalls.every(entry => entry.hasCredential && entry.closed)).toBe(true);
-
         // Fresh-run update changing a host setting (desktop-wake enabled -> declined): write-env rewrites the
-        // carrier while preserving bound trust, compose-up recomposes and verifies existing custody without re-minting
+        // carrier and compose-up recomposes cleanly with the updated setting
         const fresh = await broker.evaluate(trusted, {fresh: true});
 
         expect(fresh.ok, fresh.reason).toBe(true);
@@ -1181,66 +1103,11 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         expect(updatedCompose.ok, updatedCompose.reason).toBe(true);
         expect(rowOf(updatedCompose, 'write-env')).toMatchObject({status: 'ok'});
         expect(rowOf(updatedCompose, 'compose-up')).toMatchObject({status: 'ok', receipt: 'accepted'});
-
-        const
-            freshRecord  = JSON.parse(readFileSync(fresh.evaluation.recordPath, 'utf8')),
-            originRecord = JSON.parse(readFileSync(recordPath, 'utf8')),
-            bootLineOf   = content => content.match(/^NEO_IDENTITY_PUBLICATION_BOOT=.+$/m)?.[0] ?? null;
-
-        expect(readFileSync(signerPath, 'utf8'), 'existing private custody preserved byte-for-byte').toBe(firstCustody);
-        expect(originRecord.class9?.current?.consume?.outcome).toBe('consumed');
-        expect(originRecord.class9?.current?.kid).toBe(firstRecord.class9.current.kid);
-        expect(originRecord.class9?.current?.fingerprint).toBe(firstRecord.class9.current.fingerprint);
-        expect(freshRecord.class9?.failure ?? null).toBe(null);
-        expect(world.journalCalls).toEqual(['init', 'verify']);
-        expect(bootLineOf(readFileSync(envFile, 'utf8'))).toBe(bootLineOf(firstEnv));
         expect(readFileSync(envFile, 'utf8')).toContain('wake-receiver-disabled')
     });
 
-    test('missing or unproved private custody refuses before replacing .env or composing, leaving the old carrier intact with no replacement key', async () => {
-        const
-            run             = await pinnedSetupHost(),
-            {broker, world} = run,
-            envFile         = path.join(run.stateRoot, 'config', 'local-agent-os.env'),
-            signerPath      = path.join(run.stateRoot, 'secrets', 'fleet-identity-publication-signer.json');
-
-        await consented(run, null);
-        expect(rowOf(await broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
-        expect(rowOf(await broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
-        expect(rowOf(await broker.effect(trusted, {effectId: 'compose-up'}), 'compose-up')).toMatchObject({status: 'ok'});
-
-        const
-            boundEnv      = readFileSync(envFile, 'utf8'),
-            commandsSoFar = world.commands.length;
-
-        // Remove private custody while the bound carrier remains on disk
-        rmSync(signerPath);
-
-        const fresh = await broker.evaluate(trusted, {fresh: true});
-
-        expect(fresh.ok, fresh.reason).toBe(true);
-        expect((await broker.answer(trusted, {stepId: 'preset', answer: 'local-small'})).ok).toBe(true);
-        expect((await broker.credential(trusted, {stepId: 'plane-credential'})).ok).toBe(true);
-        expect((await broker.answer(trusted, {stepId: 'desktop-wake', answer: 'enabled'})).ok).toBe(true);
-        expect(rowOf(await broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
-
-        const envRefusal = await broker.effect(trusted, {effectId: 'write-env'});
-
-        expect(envRefusal).toMatchObject({ok: false, effectId: 'write-env', reason: expect.stringContaining('existing publication custody refused')});
-
-        const composeRefusal = await broker.effect(trusted, {effectId: 'compose-up'});
-
-        expect(composeRefusal).toMatchObject({ok: false, effectId: 'compose-up', reason: expect.stringContaining('existing publication custody refused')});
-        expect(readFileSync(envFile, 'utf8'), 'old carrier left intact').toBe(boundEnv);
-        expect(world.commands.length, 'no compose-up ran after custody refusal').toBe(commandsSoFar);
-        expect(existsSync(signerPath), 'no replacement key generated').toBe(false);
-        expect(rowOf(await broker.evaluate(trusted, {}), 'done')).toMatchObject({status: 'failed', reason: expect.stringContaining('existing publication custody refused')})
-    });
-
-    test('blocked earlier effect and failed compose-up invoke zero publication provisioning', async () => {
-        const
-            blocked    = await pinnedSetupHost(),
-            signerPath = root => path.join(root.stateRoot, 'secrets', 'fleet-identity-publication-signer.json');
+    test('blocked earlier effect performs zero host changes and failed compose-up moves its receipt to failed', async () => {
+        const blocked = await pinnedSetupHost();
 
         await consented(blocked, null);
 
@@ -1248,14 +1115,10 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
 
         expect(early.ok).toBe(false);
         expect(hostChanges(blocked.world.commands)).toEqual([]);
-        expect(blocked.world.lineageCalls).toEqual([]);
-        expect(blocked.world.journalCalls).toEqual([]);
-        expect(existsSync(signerPath(blocked))).toBe(false);
 
-        const
-            failed           = await pinnedSetupHost(),
-            failedRecordPath = await consented(failed, null),
-            failedEnvFile    = path.join(failed.stateRoot, 'config', 'local-agent-os.env');
+        const failed = await pinnedSetupHost();
+
+        await consented(failed, null);
 
         expect(rowOf(await failed.broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
         expect(rowOf(await failed.broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
@@ -1266,11 +1129,6 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
 
         expect(composeFailed.ok, 'failed compose-up moved its receipt and answers the evaluated run').toBe(true);
         expect(rowOf(composeFailed, 'compose-up')).toMatchObject({status: 'failed'});
-        expect(hostChanges(failed.world.commands)).toHaveLength(1);
-        expect(failed.world.journalCalls).toEqual([]);
-        expect(failed.world.lineageCalls.every(entry => entry.hasCredential && entry.closed)).toBe(true);
-        expect(existsSync(signerPath(failed))).toBe(false);
-        expect(readFileSync(failedEnvFile, 'utf8')).not.toContain('NEO_IDENTITY_PUBLICATION_BOOT=');
-        expect(JSON.parse(readFileSync(failedRecordPath, 'utf8')).class9).toBeUndefined()
+        expect(hostChanges(failed.world.commands)).toHaveLength(1)
     })
 });

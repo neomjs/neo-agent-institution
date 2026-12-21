@@ -121,8 +121,7 @@ test.describe('harness/runtimeMaintenance — actual guarded retirement', () => 
     test('an unrevoked admission protects the original runtime even without a roster seat', async () => {
         owner.write(snapshot([], [{id: 'orphan', agentId: 'seat', identity: 'neo-gpt-sophie', state: 'active', reason: null,
             reservedAt: '2026-10-15T09:00:00Z', activatedAt: null, revokedAt: null, definitionHash: 'f'.repeat(64),
-            runtime   : verifier.runtimeGenerationPin(unused.value), credentialBindings: {}, residentBindings: {}, servers: [],
-            admittedBinding: null, admittedBindingFloor: null}]));
+            runtime   : verifier.runtimeGenerationPin(unused.value), credentialBindings: {}, residentBindings: {}, servers: []}]));
         const result = await maintain();
         expect(result.generations.find(row => row.id === unused.value.id).reasons).toContainEqual({code: 'admission-reference-held', subject: 'seat'});
     });
