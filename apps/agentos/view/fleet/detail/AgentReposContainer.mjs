@@ -358,7 +358,8 @@ class AgentReposCard extends Container {
     }
 
     /**
-     * @summary Word the independent checkout and dependency observations for one Accounts row.
+     * @summary Show checkout and dependency observations independently. A recovered seat can have
+     * both on disk even when the Fleet no longer has its last Start results.
      * @param {Object} repo Declared or retained row.
      * @param {Object} [clone] Raw clone outcome, including `via` and `at`.
      * @param {Object} [dependency] Last Start's dependency result.
@@ -375,7 +376,7 @@ class AgentReposCard extends Container {
                     ? {text: `checkout ready · ${clone.via === 'prepare' ? 'now' : 'last start'}`, title: clone.at, state: 'prepared'}
                     : clone?.state === 'failed'
                         ? {text: 'checkout failed', reason: clone.reason, state: 'failed'}
-                        : {text: 'clones at the next Start'};
+                        : {text: 'checkout status unknown'};
 
         if (repo.working) {
             const state = workingStatus?.repoSlug === repo.repoSlug ? workingStatus.state : null;
@@ -403,9 +404,11 @@ class AgentReposCard extends Container {
         const skills = dependency ? {
             text : labels[state], reason: dependency.reason, state,
             title: state === 'installing' ? SeatDependencies.liveLine(this.rosterStore?.get(this.record?.id)?.dependencyOutcomes)?.text : 'At the last Start'
-        } : clone?.state === 'prepared' && (repo.retained || clone.via !== 'prepare')
-            ? {text: 'skills unverified', reason: 'no dependency install reported'}
-            : {text: 'skills at the next Start'};
+        } : clone?.state === 'prepared'
+            ? clone.via === 'prepare' && !repo.retained
+                ? {text: 'skills at the next Start'}
+                : {text: 'skills unverified', reason: 'no dependency install reported'}
+            : {text: 'skills unverified', title: 'No installation result is available for this repository.'};
 
         return {checkout, dependency: skills}
     }

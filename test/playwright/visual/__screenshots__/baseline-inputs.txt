@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    8e23738e674dbd563bdc0b16286414162af5c233
+    896c8467eafe899a193ed851d038548659de85b3
 
 apps/agentos/CARD-CONTRACT.md
     e5511f617dcc470fcb1e311f69cacbfcbed7ead8
@@ -453,7 +453,7 @@ apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
     6d14713ed056c755dcb73ee7463d460b9ac5eace
 
 apps/agentos/view/fleet/detail/AgentReposContainer.mjs
-    ce7ebf7a5e861f453d5da6ec558bcfb147aac314
+    21b3a2175506acd766eecabc433efdbffd7ec71c
 
 apps/agentos/view/fleet/detail/Container.mjs
     463fa68b52bd9c81755b9e41a7046c17b49fb376
@@ -1044,10 +1044,10 @@ test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
-    eb01088e47d9e368ddeceace2210392c4f5899c1
+    ecbfca15d8c9792b8911a60270515973eb32cce2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280x800.png
-    cf74b37b1b60f40132a0cf5dc12049c9d1a59e0d
+    92981f0d94f869135b6313cf5d94af38cbe8b841
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
     0c8b7a83811cdadf99278f81ce86689be5935a4f
@@ -1062,7 +1062,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-addi
     ee4aef4bbac6cfb76f25cef34390254274c0b335
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-config-surface.png
-    a1d5fbc458a78af03eaa94db6458efad9384ba7f
+    dde4980d253fad2643d3e24acbda6bc0a3cc941f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/activity-stream-chips.png
     f6003f2b16856b25d32b8259099e08d9084f55ef

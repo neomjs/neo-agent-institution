@@ -95,6 +95,58 @@ test.describe('AgentOS.view.fleet.detail.AgentReposContainer — rows from the d
         })
     }
 
+    test('a recovered seat shows only its own checkout and install observations as the roster changes', () => {
+        const
+            metadata              = {repo: working, repos: [brain, skills]},
+            roster                = Neo.create(FleetRoster, {data: [
+                {agentId: 'ada', state: 'ok', repoStatus: {...working, state: 'checkout', isCheckout: true}},
+                {agentId: 'other', state: 'ok'}
+            ]}),
+            {card, record, store} = mount(metadata, roster, {harnessType: 'codex-desktop'}),
+            list                  = card.getReference('repo-list'),
+            row                   = repo => list.store.get(repo.repoSlug),
+            missing               = () => {
+                expect(row(brain).checkout.text).toBe('checkout status unknown');
+                expect(row(skills).checkout.text).toBe('checkout status unknown');
+                expect(row(working).dependency.text).toBe('skills unverified');
+                expect(row(brain).dependency.text).toBe('skills unverified');
+                expect(JSON.stringify(list.vdom)).not.toMatch(/at the next Start|checkout failed|skills prepared/);
+                expect(JSON.stringify(list.vdom)).toContain('checkout status unknown')
+            };
+
+        try {
+            expect(row(working).checkout.text).toBe('checkout ready · observed');
+            expect(row(working).checkout.title).toBeUndefined();
+            missing();
+
+            roster.get('ada').set({
+                repoOutcomes      : [{...brain, state: 'prepared', via: 'start'}, {...skills, state: 'failed', reason}],
+                dependencyOutcomes: [{...brain, state: 'installed'}]
+            });
+            expect(row(brain).checkout.text).toBe('checkout ready · last start');
+            expect(row(brain).dependency.text).toBe('skills prepared');
+            expect(row(skills).checkout).toMatchObject({text: 'checkout failed', reason});
+            expect(JSON.stringify(list.vdom)).toContain(reason);
+
+            store.add({id: 'other', githubUsername: 'other', harnessType: 'codex-desktop', metadata});
+            card.record = store.get('other');
+            expect(row(working).checkout.text).toBe('checkout unobserved');
+            missing();
+            card.record = record;
+            expect(row(skills).checkout.reason).toBe(reason);
+
+            roster.get('ada').set({repoOutcomes: null});
+            expect(row(brain).checkout.text).toBe('checkout status unknown');
+            expect(row(brain).dependency.text).toBe('skills prepared');
+            roster.get('ada').set({dependencyOutcomes: null});
+            missing()
+        } finally {
+            card.destroy();
+            store.destroy();
+            roster.destroy()
+        }
+    });
+
     test('a fresh failed clone remains visible beside an older successful install, with mixed row provenance', () => {
         const roster = Neo.create(FleetRoster, {data: [{agentId: 'ada', repoOutcomes: [
             {...brain, state: 'prepared', via: 'start'},
