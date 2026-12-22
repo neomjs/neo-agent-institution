@@ -1051,7 +1051,7 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(status().vdom.title).not.toContain('/');
 
         applySet(card, {pendingAction: null, sessionFolder: {state: 'ok', expected, next: {state: 'wrong', observed: '/Users/vega/elsewhere'}}});
-        expect(status().text).toBe('next session uses the wrong folder · pick folder');
+        expect(status().text).toBe('next session: wrong folder · pick folder');
         expect(status().cls).toContain('is-session-wrong');
         expect(status().vdom.title).not.toContain('/');
 

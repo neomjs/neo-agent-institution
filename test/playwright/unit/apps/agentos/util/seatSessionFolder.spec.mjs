@@ -91,17 +91,19 @@ test.describe('AgentOS.util.SeatSessionFolder', () => {
         expect(SeatSessionFolder.paneText(nextUnset, expected))
             .toBe("Claude Desktop has no folder selected for the next session, so a new session will open in scratch. Pick this folder in Claude's new-session box.");
         expect(SeatSessionFolder.paneText(nextUnset, otherRepo))
-            .toBe(`Claude Desktop has no folder selected for the next session, so a new session will open in scratch. This launch expected ${expected}. Pick that folder in Claude's new-session box, or Restart it on the card to launch in this repository.`);
+            .toBe(`Claude Desktop has no folder selected for the next session, so a new session will open in scratch. This launch expected ${expected}. Pick that folder in Claude's new-session box, or Restart it on the card to launch in this repository, and pick this folder there.`);
         expect(SeatSessionFolder.paneText(nextUnset, null))
             .toBe(`Claude Desktop has no folder selected for the next session, so a new session will open in scratch. This launch expected ${expected}. Pick that folder in Claude's new-session box.`);
 
         const wrongLine = SeatSessionFolder.cardLine(nextWrong);
-        expect(wrongLine.text).toBe('next session uses the wrong folder · pick folder');
+        expect(wrongLine.text).toBe('next session: wrong folder · pick folder');
         expect(wrongLine.tone).toBe('wrong');
         expect(`${wrongLine.text} ${wrongLine.title}`).not.toContain('/Users');
         expect(SeatSessionFolder.stateWord(nextWrong)).toBe('next folder wrong');
         expect(SeatSessionFolder.paneText(nextWrong, expected))
             .toBe(`Claude Desktop's next session will open in ${observed}, outside the seat's folder. Pick this folder in Claude's new-session box.`);
+        expect(SeatSessionFolder.paneText(nextWrong, otherRepo))
+            .toBe(`Claude Desktop's next session will open in ${observed}, outside the seat's folder. This launch expected ${expected}. Pick that folder in Claude's new-session box, or Restart it on the card to launch in this repository, and pick this folder there.`);
 
         // Current session wrong always outranks next unset/wrong
         expect(SeatSessionFolder.cardLine(bothWrong).text).toBe('session opened in the wrong folder · reopen');

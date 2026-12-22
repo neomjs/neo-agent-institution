@@ -32,7 +32,7 @@ class SeatSessionFolder extends Base {
     }
 
     /**
-     * @summary Resolve the winning session-folder defect in Contract Ledger priority order:
+     * @summary Resolve the winning session-folder defect in priority order:
      * current `wrong`, `next` `unset`/`wrong`, current `pending`, current `unknown`, then
      * Detail-only `next` `unknown`.
      * @param {Object|null} sessionFolder
@@ -98,7 +98,7 @@ class SeatSessionFolder extends Base {
                     title: 'Claude Desktop has no folder selected for the next session, so a new session will open in scratch. Pick the seat\'s folder in Claude\'s new-session box: Detail shows it.'
                 },
                 'next-wrong': {
-                    text : 'next session uses the wrong folder · pick folder',
+                    text : 'next session: wrong folder · pick folder',
                     title: 'Claude Desktop\'s next session will open outside the seat\'s folder. Detail shows where; pick the seat\'s folder in Claude\'s new-session box.'
                 }
             };
@@ -168,9 +168,17 @@ class SeatSessionFolder extends Base {
                 'next-wrong'     : `Pick ${folder} in Claude's new-session box`
             }[match.kind];
 
+        const
+            isNext        = match.kind === 'next-unset' || match.kind === 'next-wrong',
+            restartClause = repoPath
+                ? isNext
+                    ? ', or Restart it on the card to launch in this repository, and pick this folder there'
+                    : ', or Restart it on the card to launch in this repository'
+                : '';
+
         return here
             ? `${what} ${step}.`
-            : `${what} This launch expected ${expected}. ${step}${repoPath ? ', or Restart it on the card to launch in this repository' : ''}.`
+            : `${what} This launch expected ${expected}. ${step}${restartClause}.`
     }
 }
 
