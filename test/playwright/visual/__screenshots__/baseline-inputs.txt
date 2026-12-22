@@ -348,7 +348,7 @@ apps/agentos/util/SeatLaunchAdmission.mjs
     e0c8497c5790587b2f737d1ee1e383678f24a877
 
 apps/agentos/util/SeatModel.mjs
-    87db170d16d90414c267438018834194f52402d3
+    b1f60177751f416f0906cdf7cc0b5168621b1964
 
 apps/agentos/util/SeatSessionFolder.mjs
     5c407e6a03f2b440af221d6a6e314aa7f89f6f53

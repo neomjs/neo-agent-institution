@@ -66,7 +66,7 @@ test.describe('AgentOS.util.SeatModel — the Seat group\'s words for a seat\'s 
     test('a Claude seat\'s context window reads back from its checkout; a harness without one has no row (#1279)', () => {
         const windowRow = facts => SeatModel.row({field: 'compactWindow', harnessType: 'claude-desktop', declared: null, configured: null, ...facts});
 
-        expect(windowRow({})).toEqual({actions: ['change'], text: 'app default'});
+        expect(windowRow({})).toEqual({actions: ['change'], text: 'app default · compacts before the 750k handover'});
         expect(windowRow({configured: {compactWindow: 850000}})).toEqual({actions: ['change'], text: 'derived · reads 850k (configured on disk)'});
         expect(windowRow({declared: 1000000, configured: {compactWindow: 1000000}})).toEqual({actions: ['change'], text: 'declared 1M'});
         expect(windowRow({declared: 850000, configured: {compactWindow: 1000000}})).toEqual({
@@ -90,9 +90,9 @@ test.describe('AgentOS.util.SeatModel — the Seat group\'s words for a seat\'s 
         expect([text({field: 'reasoningEffort'}), text({field: 'model', harnessType: 'codex'})]).toEqual(['Use app default', 'Use the harness default']);
     });
 
-    test('no context window on offer compacts a seat before its handover at 750k (#1279)', () => {
+    test('no context window on offer compacts a seat before its handover (#1279)', () => {
         expect(SeatModel.contextWindows.map(size => SeatModel.valueText('compactWindow', 'claude-desktop', size))).toEqual(['850k', '1M']);
-        expect(Math.min(...SeatModel.contextWindows)).toBeGreaterThan(750000);
+        expect(Math.min(...SeatModel.contextWindows)).toBeGreaterThan(SeatModel.handoverAt);
     });
 
     test('the card speaks only for a refused start: the reason on its line, where to change it in the title', () => {

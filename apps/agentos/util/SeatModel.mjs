@@ -16,11 +16,17 @@ class SeatModel extends Base {
     static fields = Object.freeze({model: 'model', reasoningEffort: 'reasoning effort', compactWindow: 'context window'})
 
     /**
-     * The context windows on offer, in tokens. A seat hands over at 750k and the window is the net above that, so no
-     * size at or below it is offered: it would compact the seat before it can hand over.
+     * The context windows on offer, in tokens. The window is the net above {@link #handoverAt}, so no size at or below
+     * it is offered: it would compact the seat before it can hand over.
      * @type {ReadonlyArray<Number>}
      */
     static contextWindows = Object.freeze([850000, 1000000])
+
+    /**
+     * The tokens at which a seat hands its session over to a fresh one.
+     * @type {Number}
+     */
+    static handoverAt = 750000
 
     /**
      * Documented Claude effort declarations; the app applies model-specific support and caps.
@@ -76,7 +82,8 @@ class SeatModel extends Base {
      * - Desktop effort: the declaration or `app default`, with Change, even before the first Start.
      *   This is declaration readback, not an observation of the running session's effort.
      * - Nothing declared: `derived · reads <value> (configured on disk)` where the config was read, else `derived from
-     *   the harness default`, `app default` for a context window, with Change.
+     *   the harness default`, with Change. A context window says what the app's own size does to the seat instead: it
+     *   compacts before the handover. That size is the vendor's and moves, so no number stands for it.
      * - Declared and configured alike, or the config not read: `declared <value>`, with Change.
      * - Declared against a different configured value: both, and `applies at next start`, because a harness reads its
      *   config when it launches, running or not. Change, and Adopt to declare the configured value instead.
@@ -105,13 +112,12 @@ class SeatModel extends Base {
         const
             isDesktop = harnessType === 'claude-desktop',
             // Desktop takes its effort from the launch environment, so no file holds one to read back
-            reads     = isDesktop && !isWindow ? null : configured?.[field] ?? null;
+            reads     = isDesktop && !isWindow ? null : configured?.[field] ?? null,
+            unset     = isWindow ? `app default · compacts before the ${say(SeatModel.handoverAt)} handover`
+                : isDesktop ? 'app default' : 'derived from the harness default';
 
         if (!declared) {
-            return {
-                actions: ['change'],
-                text   : reads ? `derived · reads ${say(reads)} (configured on disk)` : isDesktop || isWindow ? 'app default' : 'derived from the harness default'
-            }
+            return {actions: ['change'], text: reads ? `derived · reads ${say(reads)} (configured on disk)` : unset}
         }
 
         if (!reads || reads === declared) {
