@@ -2,12 +2,32 @@ import Base                        from '../../../node_modules/neo.mjs/src/core/
 import {resolveHarnessSeatSetting} from '../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 /**
- * @summary What the Seat group in Agent Detail › Configuration says about a seat's model and reasoning effort, in
- * the design read's words: the declared value beside what the harness is configured to, never one hiding the other.
+ * @summary What the Seat group in Agent Detail › Configuration says about a seat's model, reasoning effort and context
+ * window, in the design read's words: the declared value beside what the harness is configured to, never one hiding
+ * the other.
  * @class AgentOS.util.SeatModel
  * @extends Neo.core.Base
  */
 class SeatModel extends Base {
+    /**
+     * The settings a seat declares: each record field with its row's label, in the group's order.
+     * @type {Readonly<Object<String, String>>}
+     */
+    static fields = Object.freeze({model: 'model', reasoningEffort: 'reasoning effort', compactWindow: 'context window'})
+
+    /**
+     * The context windows on offer, in tokens. The window is the net above {@link #handoverAt}, so no size at or below
+     * it is offered: it would compact the seat before it can hand over.
+     * @type {ReadonlyArray<Number>}
+     */
+    static contextWindows = Object.freeze([850000, 1000000])
+
+    /**
+     * The tokens at which a seat hands its session over to a fresh one.
+     * @type {Number}
+     */
+    static handoverAt = 750000
+
     /**
      * Documented Claude effort declarations; the app applies model-specific support and caps.
      * Extra names `xhigh`. Ultracode is a separate workflow setting, not an effort-carrier value.
@@ -28,7 +48,7 @@ class SeatModel extends Base {
      * @summary Whether Fleet can declare one field for a harness family, using the same capability
      * the Brain validates. Supporting effort does not imply model support.
      * @param {String|null} harnessType
-     * @param {'model'|'reasoningEffort'} field
+     * @param {'model'|'reasoningEffort'|'compactWindow'} field
      * @returns {Boolean}
      */
     static declarable(harnessType, field) {
@@ -36,54 +56,94 @@ class SeatModel extends Base {
     }
 
     /**
+     * @summary A field's value as the group says it: a context window as `850k` or `1M`, a Desktop effort by the app's
+     * own name, every other value as it is.
+     * @param {String}             field
+     * @param {String|null}        harnessType
+     * @param {String|Number|null} value
+     * @returns {String|Number|null}
+     */
+    static valueText(field, harnessType, value) {
+        if (field === 'compactWindow' && value) {
+            return value >= 1e6 ? `${value / 1e6}M` : `${value / 1e3}k`
+        }
+
+        return harnessType === 'claude-desktop' && Object.hasOwn(SeatModel.desktopEffortLabels, value)
+            ? SeatModel.desktopEffortLabels[value] : value
+    }
+
+    /**
      * @summary One row of the Seat group.
      *
      * - A family Fleet cannot declare for: the value its seat reported and `set per session in the app`, or before
-     *   one `set per session in the app · not read back yet`, with no action.
+     *   one `set per session in the app · not read back yet`, with no action. No row at all for a context window,
+     *   which such a harness does not know.
      * - A start refused for the declared value: `declared <value> · start refused: <the Fleet's reason>`, with Change.
      * - Desktop effort: the declaration or `app default`, with Change, even before the first Start.
      *   This is declaration readback, not an observation of the running session's effort.
      * - Nothing declared: `derived · reads <value> (configured on disk)` where the config was read, else `derived from
-     *   the harness default`, with Change.
+     *   the harness default`, with Change. A context window says what the app's own size does to the seat instead: it
+     *   compacts before the handover. That size is the vendor's and moves, so no number stands for it.
      * - Declared and configured alike, or the config not read: `declared <value>`, with Change.
      * - Declared against a different configured value: both, and `applies at next start`, because a harness reads its
      *   config when it launches, running or not. Change, and Adopt to declare the configured value instead.
-     * @param {Object}      facts
-     * @param {String}      facts.field       `model` or `reasoningEffort`
-     * @param {String|null} facts.harnessType The seat's harness family
-     * @param {String|null} facts.declared    The declared value
-     * @param {Object|null} facts.configured  `{model, reasoningEffort}` the harness's config is set to, `null` unread
-     * @param {String|null} [facts.observed]  What a seat that cannot be declared reported, when it did
-     * @param {String|null} [facts.refused]   The reason the Fleet refused the latest start for this declaration
-     * @returns {{text: String, actions: String[]}} `actions` among `change` and `adopt`
+     * @param {Object}             facts
+     * @param {String}             facts.field       One of {@link #fields}
+     * @param {String|null}        facts.harnessType The seat's harness family
+     * @param {String|Number|null} facts.declared    The declared value
+     * @param {Object|null}        facts.configured  The values the harness's config is set to by field, `null` unread
+     * @param {String|null}        [facts.observed]  What a seat that cannot be declared reported, when it did
+     * @param {String|null}        [facts.refused]   The reason the Fleet refused the latest start for this declaration
+     * @returns {{text: String, actions: String[]}|null} `actions` among `change` and `adopt`; `null` for no row
      */
     static row({field, harnessType, declared, configured, observed = null, refused = null}) {
+        const isWindow = field === 'compactWindow';
+
         if (!SeatModel.declarable(harnessType, field)) {
-            return {actions: [], text: observed ? `${observed} · set per session in the app` : 'set per session in the app · not read back yet'}
+            return isWindow ? null : {actions: [], text: observed ? `${observed} · set per session in the app` : 'set per session in the app · not read back yet'}
         }
 
-        const label = harnessType === 'claude-desktop' && Object.hasOwn(SeatModel.desktopEffortLabels, declared)
-            ? SeatModel.desktopEffortLabels[declared] : declared;
+        const say = value => SeatModel.valueText(field, harnessType, value);
 
         if (declared && refused) {
-            return {actions: ['change'], text: `declared ${label} · start refused: ${refused}`}
+            return {actions: ['change'], text: `declared ${say(declared)} · start refused: ${refused}`}
         }
 
-        if (harnessType === 'claude-desktop') {
-            return {actions: ['change'], text: declared ? `declared ${label}` : 'app default'}
-        }
-
-        const reads = configured ? configured[field] ?? null : undefined;
+        const
+            isDesktop = harnessType === 'claude-desktop',
+            // Desktop takes its effort from the launch environment, so no file holds one to read back
+            reads     = isDesktop && !isWindow ? null : configured?.[field] ?? null,
+            unset     = isWindow ? `app default · compacts before the ${say(SeatModel.handoverAt)} handover`
+                : isDesktop ? 'app default' : 'derived from the harness default';
 
         if (!declared) {
-            return {actions: ['change'], text: reads ? `derived · reads ${reads} (configured on disk)` : 'derived from the harness default'}
+            return {actions: ['change'], text: reads ? `derived · reads ${say(reads)} (configured on disk)` : unset}
         }
 
         if (!reads || reads === declared) {
-            return {actions: ['change'], text: `declared ${declared}`}
+            return {actions: ['change'], text: `declared ${say(declared)}`}
         }
 
-        return {actions: ['change', 'adopt'], text: `declared ${declared} · reads ${reads} (configured on disk) · applies at next start`}
+        return {actions: ['change', 'adopt'], text: `declared ${say(declared)} · reads ${say(reads)} (configured on disk) · applies at next start`}
+    }
+
+    /**
+     * @summary The last chip on offer, which hands a field back, named by what that leaves. For a context window that is
+     * the repository's own size, before a declaration the size on disk now, and the app's default where no file names
+     * one.
+     * @param {Object} facts `field`, `harnessType`, `declared` and `configured`, as {@link #row} reads them
+     * @returns {String}
+     */
+    static handBackText({field, harnessType, declared, configured}) {
+        if (field === 'compactWindow') {
+            const leaves = declared ? configured?.compactWindowDefault : configured?.compactWindow;
+
+            return leaves
+                ? `Use the ${declared ? 'repository default' : 'value on disk'} (${SeatModel.valueText(field, harnessType, leaves)})`
+                : 'Use app default'
+        }
+
+        return harnessType === 'claude-desktop' ? 'Use app default' : 'Use the harness default'
     }
 
     /**

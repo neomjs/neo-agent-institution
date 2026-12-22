@@ -81,6 +81,12 @@ class AgentDefinition extends Model {
             type        : 'String',
             defaultValue: null
         }, {
+            // the context window declared for a Claude seat, in tokens: its next session compacts just below it;
+            // null = none declared, so the repository's own size or the app's default counts
+            name        : 'compactWindow',
+            type        : 'Integer',
+            defaultValue: null
+        }, {
             // the seat's memory consent: the folder of an existing agent's memory to import at its first Start, or
             // 'none'; null = no choice recorded, and the Fleet imports nothing
             name        : 'memoryImport',

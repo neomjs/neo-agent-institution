@@ -63,6 +63,38 @@ test.describe('AgentOS.util.SeatModel — the Seat group\'s words for a seat\'s 
             .toBe('declared max · reads ultra (configured on disk) · applies at next start');
     });
 
+    test('a Claude seat\'s context window reads back from its checkout; a harness without one has no row (#1279)', () => {
+        const windowRow = facts => SeatModel.row({field: 'compactWindow', harnessType: 'claude-desktop', declared: null, configured: null, ...facts});
+
+        expect(windowRow({})).toEqual({actions: ['change'], text: 'app default · compacts before the 750k handover'});
+        expect(windowRow({configured: {compactWindow: 850000}})).toEqual({actions: ['change'], text: 'derived · reads 850k (configured on disk)'});
+        expect(windowRow({declared: 1000000, configured: {compactWindow: 1000000}})).toEqual({actions: ['change'], text: 'declared 1M'});
+        expect(windowRow({declared: 850000, configured: {compactWindow: 1000000}})).toEqual({
+            actions: ['change', 'adopt'],
+            text   : 'declared 850k · reads 1M (configured on disk) · applies at next start'
+        });
+
+        expect(windowRow({harnessType: 'claude-code', configured: {compactWindow: 850000}}).text).toBe('derived · reads 850k (configured on disk)');
+        expect([windowRow({harnessType: 'codex-desktop', configured: {model: 'gpt-6-sol'}}), windowRow({harnessType: null})]).toEqual([null, null]);
+    });
+
+    test('the last chip names what handing a field back leaves (#1279)', () => {
+        const text = facts => SeatModel.handBackText({field: 'compactWindow', harnessType: 'claude-desktop', declared: null, configured: null, ...facts});
+
+        expect(text({configured: {compactWindow: 850000, compactWindowDefault: 850000}})).toBe('Use the value on disk (850k)');
+        expect(text({configured: {compactWindow: 850000, compactWindowDefault: null}}), 'set by hand in the seat\'s own file').toBe('Use the value on disk (850k)');
+        // with a declaration the file holds that value, so only the repository's own size says what is left without it
+        expect(text({declared: 1000000, configured: {compactWindow: 1000000, compactWindowDefault: 850000}})).toBe('Use the repository default (850k)');
+        expect(text({declared: 1000000, configured: {compactWindow: 1000000, compactWindowDefault: null}})).toBe('Use app default');
+        expect(text({})).toBe('Use app default');
+        expect([text({field: 'reasoningEffort'}), text({field: 'model', harnessType: 'codex'})]).toEqual(['Use app default', 'Use the harness default']);
+    });
+
+    test('no context window on offer compacts a seat before its handover (#1279)', () => {
+        expect(SeatModel.contextWindows.map(size => SeatModel.valueText('compactWindow', 'claude-desktop', size))).toEqual(['850k', '1M']);
+        expect(Math.min(...SeatModel.contextWindows)).toBeGreaterThan(SeatModel.handoverAt);
+    });
+
     test('the card speaks only for a refused start: the reason on its line, where to change it in the title', () => {
         expect(SeatModel.refusal({state: 'refused', reason: 'model gpt-x is not available'})).toEqual({
             text : 'start refused: model gpt-x is not available',
@@ -98,8 +130,9 @@ test.describe('AgentOS.util.SeatModel — the Seat group\'s words for a seat\'s 
             ['claude-code', 'model'], ['claude-code', 'reasoningEffort'],
             ['claude-desktop', 'model'], ['claude-desktop', 'reasoningEffort'],
             ['opencode', 'model'], ['opencode', 'reasoningEffort'],
-            ['unknown', 'reasoningEffort'], ['claude-desktop', 'other']
+            ['unknown', 'reasoningEffort'], ['claude-desktop', 'other'],
+            ['claude-code', 'compactWindow'], ['claude-desktop', 'compactWindow'], ['codex-desktop', 'compactWindow']
         ].map(([harnessType, field]) => SeatModel.declarable(harnessType, field)))
-            .toEqual([true, true, true, true, true, true, false, true, false, false, false, false]);
+            .toEqual([true, true, true, true, true, true, false, true, false, false, false, false, true, true, false]);
     });
 });

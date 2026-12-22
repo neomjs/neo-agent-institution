@@ -91,7 +91,7 @@
     color: var(--fm-ink-dim);
     font-style: italic;
 }
-.fm-seat-model .fm-seat-model-status.is-unavailable {
+.fm-seat-model .fm-seat-model-status.is-saved, .fm-seat-model .fm-seat-model-status.is-unavailable {
     color: var(--fm-ink-dim);
 }
 .fm-seat-model .fm-seat-model-status.is-rejected {
