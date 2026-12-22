@@ -945,12 +945,14 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
             envFile    = path.join(stateRoot, 'config', 'local-agent-os.env'),
             secretsDir = path.join(stateRoot, 'secrets'),
             recordsDir = path.join(stateRoot, 'wake-receiver', 'records'),
-            initialEnv = `NEO_PLANE_ID=the-live-plane\nNEO_WAKE_RECEIVER_RECORDS_HOST_DIR=${recordsDir}\n`;
+            rosterDir  = path.join(stateRoot, 'tenant-family-roster'),
+            initialEnv = `NEO_PLANE_ID=the-live-plane\nNEO_WAKE_RECEIVER_RECORDS_HOST_DIR=${recordsDir}\nNEO_TENANT_FAMILY_ROSTER_HOST_DIR=${rosterDir}\n`;
 
         mkdirSync(path.dirname(envFile), {recursive: true});
         mkdirSync(secretsDir, {mode: 0o700, recursive: true});
         mkdirSync(path.dirname(recordsDir), {mode: 0o700, recursive: true});
         mkdirSync(recordsDir, {mode: 0o700, recursive: true});
+        mkdirSync(rosterDir, {mode: 0o700, recursive: true});
         writeFileSync(envFile, initialEnv, {mode: 0o600});
 
         for (const name of ['fleet-plane-token', 'mcp-auth-token']) {
