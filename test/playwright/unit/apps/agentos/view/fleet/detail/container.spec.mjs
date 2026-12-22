@@ -583,11 +583,32 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
         expect(session().text).toBe(`The session opened in ${observed}, so it loads none of the seat's servers, memory or hooks. This launch expected ${repoPath}. Reopen that folder in Claude's Code tab.`);
 
         // ok adds no line, and AC-3: a Brain that reports no folder state renders nothing new
-        for (const sessionFolder of [{state: 'ok', expected: repoPath}, null]) {
+        for (const sessionFolder of [{state: 'ok', expected: repoPath}, {state: 'ok', expected: repoPath, next: {state: 'ok'}}, null]) {
             applySet(detail, {repoPath, sessionFolder});
             expect(part('detail-seat-folder').hidden).toBe(true);
             expect(session()).toBeNull()
         }
+
+        // Hand-moved session (state ok) with next unset/wrong uses is-wrong attention styling in Detail
+        applySet(detail, {repoPath, sessionFolder: {state: 'ok', expected: repoPath, next: {state: 'unset'}}});
+        expect(part('detail-seat-folder').hidden).toBe(false);
+        expect(words()).toBe('next folder unset · see Repository');
+        expect(part('detail-seat-folder').vdom.cn[0].cls).toContain('is-wrong');
+        expect(session().cls).toContain('is-wrong');
+        expect(session().text).toBe("Claude Desktop has no folder selected for the next session, so a new session will open in scratch. Pick this folder in Claude's new-session box.");
+
+        applySet(detail, {repoPath, sessionFolder: {state: 'ok', expected: repoPath, next: {state: 'wrong', observed}}});
+        expect(words()).toBe('next folder wrong · see Repository');
+        expect(part('detail-seat-folder').vdom.cn[0].cls).toContain('is-wrong');
+        expect(session().cls).toContain('is-wrong');
+        expect(session().text).toBe(`Claude Desktop's next session will open in ${observed}, outside the seat's folder. Pick this folder in Claude's new-session box.`);
+
+        // next unknown renders in Detail with is-unknown styling and reason only
+        applySet(detail, {repoPath, sessionFolder: {state: 'ok', expected: repoPath, next: {state: 'unknown', reason: 'the seat has no Local Storage store yet'}}});
+        expect(words()).toBe('next folder unknown · see Repository');
+        expect(part('detail-seat-folder').vdom.cn[0].cls).toContain('is-unknown');
+        expect(session().cls).toContain('is-unknown');
+        expect(session().text).toBe("Where Claude Desktop's next session will open is unknown: the seat has no Local Storage store yet.");
 
         detail.destroy()
     });
