@@ -351,7 +351,7 @@ apps/agentos/util/SeatModel.mjs
     b1f60177751f416f0906cdf7cc0b5168621b1964
 
 apps/agentos/util/SeatSessionFolder.mjs
-    216804919d1cac32677a3468ef2622c9a0de9f61
+    782b625c523207c482d7aefcc7662d7bda31e1f7
 
 apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
