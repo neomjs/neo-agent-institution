@@ -66,7 +66,7 @@ apps/agentos/index.html
     9ab6324cf458c8002667cd12b4ba1dd928ee33b6
 
 apps/agentos/model/AgentDefinition.mjs
-    621d4a44cd6fc5e2291e7c7ebf31230498e06f09
+    a6396d35412249db4913196f5fe7562aa41385a6
 
 apps/agentos/model/CatchUpEntry.mjs
     29fd958061be44385f2c1fcd6548a40d619b0533
@@ -81,7 +81,7 @@ apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
 
 apps/agentos/model/FleetAgent.mjs
-    399e453cc1138b171c429ac3c3cd025d718d70ed
+    f6ba9e6d2368d446e40a3dede510f53ebc9da412
 
 apps/agentos/model/FleetInstance.mjs
     a08a3ff947a378f717a41275464ce8526f6ae9d8
@@ -249,7 +249,7 @@ apps/agentos/util/CockpitPerspectives.mjs
     3ed04a7ad2f738a1c382921a51a807516d906e7a
 
 apps/agentos/util/ConfigIntentRoundTrip.mjs
-    304f0ae0f77b480f206457cbca31765b7edec1b9
+    bb126d8d2699b975233af379a48c0c67c403665d
 
 apps/agentos/util/DeploymentStateRead.mjs
     94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
@@ -348,7 +348,7 @@ apps/agentos/util/SeatLaunchAdmission.mjs
     e0c8497c5790587b2f737d1ee1e383678f24a877
 
 apps/agentos/util/SeatModel.mjs
-    5c11aa54560f60972c0f7652ab44561247e79a34
+    87db170d16d90414c267438018834194f52402d3
 
 apps/agentos/util/SeatSessionFolder.mjs
     5c407e6a03f2b440af221d6a6e314aa7f89f6f53
@@ -459,7 +459,7 @@ apps/agentos/view/fleet/detail/Container.mjs
     463fa68b52bd9c81755b9e41a7046c17b49fb376
 
 apps/agentos/view/fleet/detail/Controller.mjs
-    c2427497a318a13661fad010c3b9af9211c19a24
+    7a5a0008a691091c76b15b279fa2c797ca54e059
 
 apps/agentos/view/fleet/detail/ParticipationContainer.mjs
     fe9568eec6dfeab5b1d751f906fac5986be28dd7
@@ -486,13 +486,16 @@ apps/agentos/view/fleet/detail/SeatMemoryContainer.mjs
     75394bfe3f6850e8a2a51409766918888b2d3af1
 
 apps/agentos/view/fleet/detail/SeatModelContainer.mjs
-    22af72f60fd82bacf88dc107f1b6882f90f2a0c8
+    7371f1ebc304bc4253f580fe522e792ce289d825
 
 apps/agentos/view/fleet/detail/SeatRenameContainer.mjs
     0f8b44b34a4e531fec2ee41db18547ac63b0671f
 
 apps/agentos/view/fleet/detail/SeatRuntimeContainer.mjs
     ca17ccde4b6da657c2be0aa72e44c1447bc416f5
+
+apps/agentos/view/fleet/detail/SeatSettingsController.mjs
+    3816fd9c10f07ca704d4085ef6275fb99b11b94b
 
 apps/agentos/view/fleet/detail/SeatSleepContainer.mjs
     b2e2de7a94f0e537ff7d36d4414687cbc20a4304
@@ -777,7 +780,7 @@ resources/css/src/apps/agentos/fleet/detail/SeatMemoryContainer.css
     3e605dbae7eebc8f9c866c04f08ee83aaea115da
 
 resources/css/src/apps/agentos/fleet/detail/SeatModelContainer.css
-    c5d0bb8d432692ab1f25a6f0766a890a8311c6e6
+    a73af02fe449699bc3fc0abff65dd57529ef534e
 
 resources/css/src/apps/agentos/fleet/detail/SeatRuntimeContainer.css
     124c596501772e5bf99086b673eac9924bc85dc0
@@ -1038,7 +1041,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     7efe9494bcba4891a28cf8b803a139a20479d0df
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    30ea658df27de655d6560bf421226c68591bef53
+    fdeab3105bf09d47a5fcad5a04fd9700f01967a3
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
@@ -1449,13 +1452,19 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-memory-r
     99c45847f2caa7dd9428a6be787da1ae571ca2c1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-effort-light.png
-    95f0cbc88231b49eb0e6d46e333d72132a9ddd1c
+    153c5ba0fa482b2d79bd7b12b042240ce52ff636
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-effort.png
-    8081b755a9d41d843bccee31bc3653036b2cc0d7
+    f30c137828b67a0748f20836ddce4a6fc88daf32
+
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-window-light.png
+    3939f90d85176d70bcfe0c31855cb3f3fcee28c0
+
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-window.png
+    2e3d6fdcf555b1444ab78b6956ff6a7c9d9827e8
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app.png
-    604216eded1d47c23477548f5c49aa9e7de410a0
+    d540f8dbf61310ce1f69f1df72a24ee80dde4b66
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-declared.png
     98f040903f3c6116d6b49603e8c3b6ffa8ed5a12
