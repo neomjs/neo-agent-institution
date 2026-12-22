@@ -1037,11 +1037,28 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(status().cls).toContain('is-session-wrong');
 
         // ok adds no line, and AC-3: a row without the fact renders nothing new
-        for (const sessionFolder of [{state: 'ok', expected}, null]) {
+        for (const sessionFolder of [{state: 'ok', expected}, {state: 'ok', expected, next: {state: 'ok'}}, null]) {
             applySet(card, {pendingAction: null, sessionFolder});
             expect(status().hidden).toBe(true);
             expect(card.cls).not.toContain('fm-control-live')
         }
+
+        // Hand-moved session (state ok) with next unset or wrong lights up attention styling on the card without a path
+        applySet(card, {pendingAction: null, sessionFolder: {state: 'ok', expected, next: {state: 'unset'}}});
+        expect(status().hidden).toBe(false);
+        expect(status().text).toBe('next session has no folder · pick folder');
+        expect(status().cls).toContain('is-session-wrong');
+        expect(status().vdom.title).not.toContain('/');
+
+        applySet(card, {pendingAction: null, sessionFolder: {state: 'ok', expected, next: {state: 'wrong', observed: '/Users/vega/elsewhere'}}});
+        expect(status().text).toBe('next session: wrong folder · pick folder');
+        expect(status().cls).toContain('is-session-wrong');
+        expect(status().vdom.title).not.toContain('/');
+
+        // next unknown stays in Detail only (card stays hidden)
+        applySet(card, {pendingAction: null, sessionFolder: {state: 'ok', expected, next: {state: 'unknown', reason: 'the seat has no Local Storage store yet'}}});
+        expect(status().hidden).toBe(true);
+        expect(card.cls).not.toContain('fm-control-live');
 
         card.destroy()
     });

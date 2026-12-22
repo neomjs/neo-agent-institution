@@ -182,9 +182,10 @@ class FleetAgent extends Model {
             name        : 'harnessSettings',
             defaultValue: null
         }, {
-            // where a running Claude Desktop seat's session opened, against its checkout
-            // (`{state, expected, observed?, reason?}`, the roster DTO's `sessionFolder`; see
-            // AgentOS.util.SeatSessionFolder). Null for every other row, and from a Brain that does not report it
+            // where a running Claude Desktop seat's current session opened and where its next session will open,
+            // against its checkout (`{state, expected, observed?, reason?, next?: {state, observed?, reason?}}`,
+            // the roster DTO's `sessionFolder`; see AgentOS.util.SeatSessionFolder). Null for every other row,
+            // and from a Brain that does not report it; older Brains omit `next`
             name        : 'sessionFolder',
             defaultValue: null
         }, {

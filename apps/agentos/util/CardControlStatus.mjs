@@ -168,7 +168,7 @@ class CardControlStatus extends Base {
             title              = status?.title ?? (text ? text + identityNote : null),
             cls                = [
                 'fm-card-control-status',
-                ...(sessionLine ? [`is-session-${record.sessionFolder.state}`] : []),
+                ...(status === sessionLine && sessionLine ? [`is-session-${sessionLine.tone}`] : []),
                 ...(modelRefusal ? ['is-model-refused'] : []),
                 ...(winningCredential ? [`is-credential-${winningCredential.state}`] : []),
                 ...(exitLine && !controlReason && !wrongFolder && !modelRefusal && !credentialBlocking ? [`is-exit-${exitLine.state}`] : []),

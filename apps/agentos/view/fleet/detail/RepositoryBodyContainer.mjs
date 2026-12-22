@@ -180,6 +180,7 @@ class RepositoryBodyContainer extends Container {
             {record}  = me,
             repoPath  = typeof record?.repoPath === 'string' && record.repoPath ? record.repoPath : null,
             session   = record ? SeatSessionFolder.paneText(record.sessionFolder, repoPath) : null,
+            tone      = record ? SeatSessionFolder.tone(record.sessionFolder) : null,
             checkouts = record ? SeatDependencies.checkouts(record.dependencyOutcomes, record.repoOutcomes) : [],
             phase     = record ? me.observePhase(record) : null,
             // Skip is offered only while this Start installs, never while a cancel of it is open, and only by a
@@ -191,7 +192,7 @@ class RepositoryBodyContainer extends Container {
         facts.vdom.cn = record ? [
             {tag: 'span', cls: ['fm-detail-repo-slug'], text: record.repoSlug || 'no repository declared'},
             ...(repoPath ? [{tag: 'span', cls: ['fm-detail-repo-path'], text: repoPath}] : []),
-            ...(session  ? [{tag: 'span', cls: ['fm-detail-repo-session', `is-${record.sessionFolder.state}`], text: session}] : []),
+            ...(session  ? [{tag: 'span', cls: ['fm-detail-repo-session', `is-${tone}`], text: session}] : []),
             // an install still running belongs to the start pending now, every other row to the last one
             ...(checkouts.length ? [{
                 tag : 'span',

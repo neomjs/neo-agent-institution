@@ -700,6 +700,7 @@ class AgentDetail extends Container {
             me          = this,
             harnessType = typeof record.harnessType === 'string' && record.harnessType ? record.harnessType : null,
             state       = SeatSessionFolder.stateWord(record.sessionFolder),
+            tone        = SeatSessionFolder.tone(record.sessionFolder),
             line        = me.getReference('detail-seat-folder');
 
         me.getReference('detail-seat').hidden = harnessType === null;
@@ -711,7 +712,7 @@ class AgentDetail extends Container {
 
         line.hidden = state === null;
         line.vdom.cn = state ? [
-            {tag: 'span', cls: ['fm-detail-seat-folder-state', `is-${record.sessionFolder.state}`], text: state},
+            {tag: 'span', cls: ['fm-detail-seat-folder-state', `is-${tone}`], text: state},
             {tag: 'span', text: ' · see Repository'}
         ] : [];
         line.update()

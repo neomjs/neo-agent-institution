@@ -9,7 +9,7 @@ engine
     896c8467eafe899a193ed851d038548659de85b3
 
 apps/agentos/CARD-CONTRACT.md
-    e5511f617dcc470fcb1e311f69cacbfcbed7ead8
+    340c5112c422dd2aa311411e363f62d1b552adc9
 
 apps/agentos/TOKENS.md
     95d39255c00dfc817a69ac7fb943a12e4117fede
@@ -81,7 +81,7 @@ apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
 
 apps/agentos/model/FleetAgent.mjs
-    f6ba9e6d2368d446e40a3dede510f53ebc9da412
+    70fa2837b5a9091e4136fa940b92572f11e3cfcd
 
 apps/agentos/model/FleetInstance.mjs
     a08a3ff947a378f717a41275464ce8526f6ae9d8
@@ -240,7 +240,7 @@ apps/agentos/util/BrainHealthRead.mjs
     dbb5519544c6bdf7adb141d3eff45bef4c4caae1
 
 apps/agentos/util/CardControlStatus.mjs
-    3f0a3a98ddbab606f95d4a95a432cc76e6f9dae0
+    2ad746631db1cb71b560ea323e454e4afdd3a65b
 
 apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
@@ -351,7 +351,7 @@ apps/agentos/util/SeatModel.mjs
     b1f60177751f416f0906cdf7cc0b5168621b1964
 
 apps/agentos/util/SeatSessionFolder.mjs
-    5c407e6a03f2b440af221d6a6e314aa7f89f6f53
+    782b625c523207c482d7aefcc7662d7bda31e1f7
 
 apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
@@ -456,7 +456,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     21b3a2175506acd766eecabc433efdbffd7ec71c
 
 apps/agentos/view/fleet/detail/Container.mjs
-    463fa68b52bd9c81755b9e41a7046c17b49fb376
+    82fc01103d22546203b6a3182a610f2662e8c34f
 
 apps/agentos/view/fleet/detail/Controller.mjs
     7a5a0008a691091c76b15b279fa2c797ca54e059
@@ -471,7 +471,7 @@ apps/agentos/view/fleet/detail/PullRequestList.mjs
     e1edbb01b7bf2b306dd9cfff56786f95f0738f5a
 
 apps/agentos/view/fleet/detail/RepositoryBodyContainer.mjs
-    3f6dc7e002cb289bae31a80026e8077eebad340e
+    c592e70e16f84f08806d2e885f64fc9f46b1a422
 
 apps/agentos/view/fleet/detail/RepositoryList.mjs
     12fffdccd768c34aefd928538fa7c8226cf54051
