@@ -31,6 +31,7 @@ import {randomUUID}                                                             
 import {once}                                                                                                                       from 'node:events';
 import fs                                                                                                                           from 'node:fs';
 import net                                                                                                                          from 'node:net';
+import os                                                                                                                           from 'node:os';
 import path                                                                                                                         from 'node:path';
 import {pathToFileURL}                                                                                                              from 'node:url';
 import {carriesSecret}                                                                                                              from './mainLog.mjs';
@@ -1006,6 +1007,36 @@ export function resolveRealPath(value) {
 }
 
 /**
+ * @summary Resolves the single operator-owned host tenant family roster file shared by the local
+ * Agent OS Docker containers (`/app/tenant-family-roster/tenant-family-roster.json`) and host seats
+ * launched by the installed Fleet Manager. Precedence: explicit `NEO_TENANT_FAMILY_ROSTER_PATH`,
+ * else `<NEO_TENANT_FAMILY_ROSTER_HOST_DIR>/tenant-family-roster.json`, else
+ * `<NEO_HOST_STATE_ROOT || ~/.neo-ai>/tenant-family-roster/tenant-family-roster.json`.
+ * @param {Object} [options]
+ * @param {Object} [options.env=process.env]
+ * @param {String} [options.homeDir=os.homedir()]
+ * @returns {String} Absolute path to the shared host roster JSON file.
+ */
+export function resolveHostTenantFamilyRosterPath({env = process.env, homeDir = os.homedir()} = {}) {
+    const explicitFile = typeof env?.NEO_TENANT_FAMILY_ROSTER_PATH === 'string' ? env.NEO_TENANT_FAMILY_ROSTER_PATH.trim() : '';
+
+    if (explicitFile) {
+        return path.resolve(explicitFile)
+    }
+
+    const
+        explicitDir = typeof env?.NEO_TENANT_FAMILY_ROSTER_HOST_DIR === 'string' ? env.NEO_TENANT_FAMILY_ROSTER_HOST_DIR.trim() : '',
+        stateRoot   = path.resolve(
+            typeof env?.NEO_HOST_STATE_ROOT === 'string' && env.NEO_HOST_STATE_ROOT.trim()
+                ? env.NEO_HOST_STATE_ROOT.trim()
+                : path.join(homeDir, '.neo-ai')
+        ),
+        hostDir     = explicitDir ? path.resolve(explicitDir) : path.join(stateRoot, 'tenant-family-roster');
+
+    return path.join(hostDir, 'tenant-family-roster.json')
+}
+
+/**
  * @summary THE packaged product profile — the one resource-closure contract for an installed
  * artifact, consumed identically by the product boot AND the packaged smoke (the smoke may shift
  * only COORDINATES — ports/data root — never this lane set, or it stops proving the artifact).
@@ -1042,18 +1073,23 @@ export function resolveRealPath(value) {
  * @param {String} [options.agentsRoot] Where Fleet places agent seats; omit to keep the Brain default.
  * @param {String} options.backupRoot   Where the backup lane writes its bundles.
  * @param {String} options.dataRoot     Writable per-user root (Electron `userData`-derived).
+ * @param {String} [options.tenantFamilyRosterPath] Optional shared host roster path (outside `dataRoot`,
+ *   matching the local Compose directory bind); omit in isolated smokes to stay inside `dataRoot`.
  * @param {Number} [options.graceMs=BRAIN_SHUTDOWN_GRACE_MS] Host SIGINT grace window before SIGKILL.
  * @param {Number} [options.marginMs=BRAIN_SHUTDOWN_MARGIN_MS] Margin reserved before host SIGKILL.
  * @returns {Object} env fragment to merge over process.env
  * @throws {Error} When `backupRoot` is missing.
  */
-export function buildPackagedBrainEnv({agentsRoot, backupRoot, dataRoot, graceMs = BRAIN_SHUTDOWN_GRACE_MS, marginMs = BRAIN_SHUTDOWN_MARGIN_MS}) {
+export function buildPackagedBrainEnv({agentsRoot, backupRoot, dataRoot, tenantFamilyRosterPath, graceMs = BRAIN_SHUTDOWN_GRACE_MS, marginMs = BRAIN_SHUTDOWN_MARGIN_MS}) {
     if (!backupRoot) {
         throw new Error('buildPackagedBrainEnv: a backupRoot is required, since backups are placed apart from the plane (ADR 0019 §10.9)')
     }
 
+    const explicitRoster = typeof tenantFamilyRosterPath === 'string' && tenantFamilyRosterPath.trim() ? tenantFamilyRosterPath.trim() : null;
+
     return {
         ...buildPlaneMemberPaths(dataRoot),
+        ...(explicitRoster ? {NEO_TENANT_FAMILY_ROSTER_PATH: explicitRoster} : {}),
         NEO_FLEET_SHUTDOWN_BUDGET_MS: String(Math.max(1000, graceMs - marginMs)),
 
         // not plane members, both placed where the caller says: the backup target always, the

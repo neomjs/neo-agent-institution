@@ -68,6 +68,7 @@ import {
     registerOwnedChild,
     resolveAttachLocalPlaneBase,
     resolveBrainMode,
+    resolveHostTenantFamilyRosterPath,
     resolveLauncherRuntime,
     resolveUiFleetTransport,
     resolveBrainPaths,
@@ -1318,10 +1319,12 @@ async function bootProductBrain() {
     storedPlaneBearer = storedPlane?.bearer ?? null;
 
     const
-        dataRoot     = path.join(app.getPath('userData'), 'brain'),
-        fleetPort    = Number(process.env.NEO_FLEET_PORT) || 8083,
-        brainBaseEnv = {
-            ...buildPackagedBrainEnv({backupRoot: path.join(app.getPath('userData'), 'backups'), dataRoot}),
+        dataRoot               = path.join(app.getPath('userData'), 'brain'),
+        fleetPort              = Number(process.env.NEO_FLEET_PORT) || 8083,
+        // One Option D roster file shared across the local Docker containers and host seats
+        tenantFamilyRosterPath = resolveHostTenantFamilyRosterPath({env: process.env}),
+        brainBaseEnv           = {
+            ...buildPackagedBrainEnv({backupRoot: path.join(app.getPath('userData'), 'backups'), dataRoot, tenantFamilyRosterPath}),
             ELECTRON_RUN_AS_NODE    : '1',
             NEO_HARNESS_ELECTRON_BIN: launcherRuntime.executable
         };
@@ -1366,7 +1369,7 @@ async function bootProductBrain() {
 
     const packagedEnv = packagedMode
         ? {
-            ...buildPackagedBrainEnv({agentsRoot: seatRoot.record?.root, backupRoot: path.join(app.getPath('userData'), 'backups'), dataRoot}),
+            ...buildPackagedBrainEnv({agentsRoot: seatRoot.record?.root, backupRoot: path.join(app.getPath('userData'), 'backups'), dataRoot, tenantFamilyRosterPath}),
             ...planeFragment,
             ELECTRON_RUN_AS_NODE     : '1',
             // The installed product's Fleet wakes a seat when its own work changes holder
