@@ -1,3 +1,6 @@
+import fs                                from 'node:fs';
+import os                                from 'node:os';
+import path                              from 'node:path';
 import {test, expect, loadAgentOsModule} from '../../fixtures.mjs';
 import {
     authenticatedFleetOptions,
@@ -21,14 +24,17 @@ const WIRED_SOURCES = {
  * offers, a `configureAgent` that answers the whole definition, and a Start refused for a declared model the
  * harness no longer lists, which records that refusal on the seat.
  * @param {Object} [options]
+ * @param {String} [options.checkout] A Claude seat's checkout: its context window is read from there and written there
+ *     by the Brain's own functions.
  * @param {Object} [options.declared={}] The seat's declared `model` and `reasoningEffort`.
  * @param {String} [options.harnessType='codex-desktop'] The seat's declared harness family.
  * @param {String} [options.state='stopped'] The seat's runtime state.
  * @returns {Promise<{bearerToken: String, close: Function, endpoint: String, requests: Object[]}>}
  */
-async function startSeatFleet({declared = {}, harnessType = 'codex-desktop', state = 'stopped'} = {}) {
+async function startSeatFleet({checkout, declared = {}, harnessType = 'codex-desktop', state = 'stopped'} = {}) {
     const
         {startFleetBridgeServer} = await loadAgentOsModule('ai/services/fleet/fleetBridgeServer.mjs'),
+        seatWindow               = checkout && await loadAgentOsModule('ai/services/fleet/seatCompactWindow.mjs'),
         requests                 = [],
         definition               = {id: SEAT, githubUsername: SEAT, displayName: 'Seat Witness', harnessType, launchOwner: 'fleet', mcpServers: null, mcpTarget: null, ...declared},
         seat                     = {seatModel: null},
@@ -40,7 +46,8 @@ async function startSeatFleet({declared = {}, harnessType = 'codex-desktop', sta
             family         : harnessType.startsWith('claude') ? 'claude' : 'gpt',
             avatarUrl      : '',
             harnessType,
-            harnessSettings: harnessType === 'claude-desktop' ? null : {model: 'gpt-6-luna', reasoningEffort: 'high'},
+            harnessSettings: checkout ? {model: null, reasoningEffort: null, ...seatWindow.readSeatCompactWindow(checkout)}
+                : harnessType === 'claude-desktop' ? null : {model: 'gpt-6-luna', reasoningEffort: 'high'},
             seatModel      : seat.seatModel,
             lifecycle      : {source: 'fleet:runtimeStatus', state, confidence: 'observed'},
             sources        : WIRED_SOURCES
@@ -67,6 +74,8 @@ async function startSeatFleet({declared = {}, harnessType = 'codex-desktop', sta
                     ]});
                 case 'configureAgent': {
                     const {id, ...fields} = request.params;
+
+                    checkout && await seatWindow.convergeSeatCompactWindow({repoRoot: checkout, compactWindow: fields.compactWindow, withdrawn: definition.compactWindow});
 
                     for (const [key, value] of Object.entries(fields)) {
                         value === null ? delete definition[key] : definition[key] = value
@@ -270,6 +279,53 @@ test.describe('AgentOS Detail › Configuration — the Seat group over the Flee
             expect(sent('startAgent')).toEqual([])
         } finally {
             await fleet.close()
+        }
+    });
+
+    test('a running Claude Desktop seat: a context window chosen here lands in its checkout\'s settings, reads back, and goes back to the repository\'s own (#1279)', async ({page, neuralLink}) => {
+        const
+            checkout = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seat-window-'))),
+            settings = name => path.join(checkout, '.claude', name),
+            local    = () => JSON.parse(fs.readFileSync(settings('settings.local.json'), 'utf8'));
+
+        fs.mkdirSync(settings(''));
+        fs.writeFileSync(settings('settings.json'), '{"autoCompactWindow": 850000}');
+        fs.writeFileSync(settings('settings.local.json'), '{"permissions": {}}');
+
+        const fleet = await startSeatFleet({checkout, harnessType: 'claude-desktop', state: 'running'});
+
+        try {
+            await bootWiredCockpit(page, neuralLink, fleet);
+
+            const
+                {group, offer, open} = parts(page),
+                row                  = group.locator('.fm-seat-model-row').nth(2),
+                line                 = row.locator('.fm-seat-model-line'),
+                change               = row.locator('.fm-seat-model-change');
+
+            await open();
+            await expect(line).toHaveText('derived · reads 850k (configured on disk)');
+
+            await change.click();
+            await expect(offer.locator('.fm-chip')).toHaveText(['850k', '1M', 'Use the value on disk (850k)']);
+            await offer.getByText('1M', {exact: true}).click();
+            await expect(line).toHaveText('declared 1M');
+            // the memory row has a status line of its own, below this one
+            await expect(group.locator('.fm-seat-model-status').first()).toHaveText('Saved. The next session uses it.');
+            expect(local()).toEqual({permissions: {}, autoCompactWindow: 1000000});
+
+            await change.click();
+            await offer.getByText('Use the repository default (850k)', {exact: true}).click();
+            await expect(line).toHaveText('derived · reads 850k (configured on disk)');
+            expect(local()).toEqual({permissions: {}});
+
+            expect(fleet.requests.filter(request => request.method === 'configureAgent').map(request => request.params)).toEqual([
+                {id: SEAT, compactWindow: 1000000},
+                {id: SEAT, compactWindow: null}
+            ])
+        } finally {
+            await fleet.close();
+            fs.rmSync(checkout, {recursive: true, force: true})
         }
     });
 });

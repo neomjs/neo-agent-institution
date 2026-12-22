@@ -367,12 +367,70 @@ test.describe('AgentOS.view.fleet.detail.SeatModelContainer (#559)', () => {
         group.destroy()
     });
 
+    test('a Claude seat\'s context window offers its sizes and names what handing it back leaves; a Codex seat has no such row (#1279)', () => {
+        const
+            seat     = {id: 'ada', harnessType: 'claude-desktop', model: null, reasoningEffort: null, compactWindow: null},
+            onDisk   = {model: null, reasoningEffort: null, compactWindow: 850000, compactWindowDefault: 850000},
+            group    = Neo.create(SeatModelContainer, {appName, seat, configured: onDisk}),
+            events   = fired(group),
+            clickRow = action => group.onActionClick({component: group.getReference(`compactWindow-${action}`)});
+
+        expect([group.getReference('compactWindow-row').hidden, line(group, 'compactWindow')]).toEqual([false, 'derived · reads 850k (configured on disk)']);
+
+        clickRow('change');
+        expect(events, 'the sizes need no catalog').toEqual([]);
+        expect(offered(group)).toEqual([['850k', false, 'false'], ['1M', false, 'false'], ['Use the value on disk (850k)', true, 'true']]);
+
+        group.getReference('offer').items[1].handler();
+        expect(events).toEqual([['declare', 'compactWindow', 1000000]]);
+
+        group.set({configured: {...onDisk, compactWindow: 1000000}, seat: {...seat, compactWindow: 1000000}});
+        expect([line(group, 'compactWindow'), group.editing]).toEqual(['declared 1M', null]);
+
+        clickRow('change');
+        expect(offered(group)).toEqual([['850k', false, 'false'], ['1M', true, 'true'], ['Use the repository default (850k)', false, 'false']]);
+        group.getReference('offer').items.at(-1).handler();
+        expect(events.at(-1)).toEqual(['declare', 'compactWindow', null]);
+
+        // the file was changed by hand since: both values, and the one on disk can be taken over
+        group.configured = onDisk;
+        expect(line(group, 'compactWindow')).toBe('declared 1M · reads 850k (configured on disk) · applies at next start');
+        expect([shown(group, 'compactWindow'), group.getReference('compactWindow-adopt').text]).toEqual([['change', 'adopt'], 'Adopt 850k']);
+        clickRow('adopt');
+        expect(events.at(-1)).toEqual(['declare', 'compactWindow', 850000]);
+
+        group.seat = codex;
+        expect(group.getReference('compactWindow-row').hidden).toBe(true);
+
+        group.destroy()
+    });
+
+    test('the values on offer open right beneath their own row, whichever row was open before (#1279)', () => {
+        const
+            group  = Neo.create(SeatModelContainer, {appName, seat: {id: 'vega', harnessType: 'claude-code', model: null, reasoningEffort: null, compactWindow: null}}),
+            follow = field => group.items[group.indexOf(group.getReference(`${field}-row`)) + 1].reference;
+
+        group.catalog = {state: 'complete', models: [], efforts: ['low', 'high'], reason: null};
+
+        for (const [field, open] of [['compactWindow', 'offer'], ['reasoningEffort', 'offer'], ['model', 'free'], ['compactWindow', 'offer'], ['model', 'free'], ['reasoningEffort', 'offer']]) {
+            group.onActionClick({component: group.getReference(`${field}-change`)});
+            expect([group.editing, follow(field)], field).toEqual([field, open]);
+            expect(group.vdom.cn.map(node => node.componentId ?? node.id), 'the DOM keeps the items\' order').toEqual(group.items.map(item => item.id))
+        }
+
+        group.destroy()
+    });
+
     test('the round-trip\'s answer shows on the status line, and another seat starts clean', () => {
         const group = Neo.create(SeatModelContainer, {appName, seat: codex, catalog});
 
         group.status = {state: 'pending', reason: ''};
         expect(status(group)).toEqual(['Saving…', 'is-pending']);
         expect(group.getReference('model-change').disabled).toBe(true);
+
+        group.status = {state: 'saved', reason: 'Saved. The next session uses it.'};
+        expect(status(group)).toEqual(['Saved. The next session uses it.', 'is-saved']);
+        expect(group.getReference('model-change').disabled).toBe(false);
 
         group.status = {state: 'rejected', reason: "model 'gpt-x' is not a model id"};
         expect(status(group)).toEqual(["model 'gpt-x' is not a model id", 'is-rejected']);

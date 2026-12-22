@@ -176,9 +176,9 @@ class FleetAgent extends Model {
             name        : 'seatModel',
             defaultValue: null
         }, {
-            // the model and effort a Codex seat's config is set to now (`{model, reasoningEffort}`, the
-            // roster DTO's `harnessSettings`): configured state, never what a chat runs on. Null for every
-            // other family, and from a Brain that does not report it
+            // what a seat's config files are set to now, the roster DTO's `harnessSettings`: a Codex seat's
+            // `{model, reasoningEffort}`, a Claude seat's `{compactWindow, compactWindowDefault}`. Configured state,
+            // never what a chat runs on. Null for every other family, and from a Brain that does not report it
             name        : 'harnessSettings',
             defaultValue: null
         }, {

@@ -1,23 +1,22 @@
-import ComponentController   from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import AddAgentFlow          from '../../../util/AddAgentFlow.mjs';
-import ConfigIntentRoundTrip from '../../../util/ConfigIntentRoundTrip.mjs';
-import PublishSwitch         from '../../../util/PublishSwitch.mjs';
-import SeatCredential        from '../../../util/SeatCredential.mjs';
-import SeatGitIdentity       from '../../../util/SeatGitIdentity.mjs';
-import SeatModel             from '../../../util/SeatModel.mjs';
-import SourceHealth          from '../../../util/SourceHealth.mjs';
+import SeatSettingsController from './SeatSettingsController.mjs';
+import ConfigIntentRoundTrip  from '../../../util/ConfigIntentRoundTrip.mjs';
+import PublishSwitch          from '../../../util/PublishSwitch.mjs';
+import SeatCredential         from '../../../util/SeatCredential.mjs';
+import SeatGitIdentity        from '../../../util/SeatGitIdentity.mjs';
+import SeatModel              from '../../../util/SeatModel.mjs';
+import SourceHealth           from '../../../util/SourceHealth.mjs';
 
 const FAMILY_ACCEPTED  = new Set(['accepted', 'already-accepted', 'idempotent']),
       FAMILY_RETRYABLE = new Set(['ambiguous', 'pending', 'reconcile-required', 'unavailable']);
 
 /**
  * @class AgentOS.view.fleet.detail.Controller
- * @extends Neo.controller.Component
+ * @extends AgentOS.view.fleet.detail.SeatSettingsController
  * @summary Owns the inspector's configuration and freshness lifecycle. The component renders
  * shared records; ConfigIntentRoundTrip retains cross-surface canonical write arbitration. The
  * commit-identity row is read once per shown seat, and its declaration rides the same runner.
  */
-class Controller extends ComponentController {
+class Controller extends SeatSettingsController {
     static config = {
         /**
          * @member {String} className='AgentOS.view.fleet.detail.Controller'
@@ -39,18 +38,6 @@ class Controller extends ComponentController {
      * @protected
      */
     identityRequest = 0
-    /**
-     * The latest Memory-row request, a candidate read or a consent: only its answer may paint the row.
-     * @member {Number} memoryRequest=0
-     * @protected
-     */
-    memoryRequest = 0
-    /**
-     * The latest Seat-group request, a catalog read or a declaration: only its answer may paint the group.
-     * @member {Number} seatRequest=0
-     * @protected
-     */
-    seatRequest = 0
     /**
      * The bound seat, Store and bridge currently represented by the admitted family panel.
      * @member {Object|null} familyBinding=null
@@ -357,58 +344,6 @@ class Controller extends ComponentController {
         this.syncSeatFamily()
     }
 
-    /**
-     * @summary Seat the Seat group from the joined definition (what is declared, the memory consent included) and the
-     * roster record (what the harness's config is set to, and why the Fleet refused its latest start, if it did). No
-     * definition, no group.
-     */
-    applySeatModel() {
-        const
-            me         = this,
-            row        = me.getReference('seat-model'),
-            definition = me.getReference('config-pane')?.record ?? null,
-            record     = me.component.record;
-
-        if (!row) return;
-
-        row.set({
-            configured: record?.harnessSettings ?? null,
-            hidden    : !definition,
-            refusal   : SeatModel.refusedReason(record?.seatModel ?? null, definition),
-            seat      : definition && {
-                harnessType    : definition.harnessType,
-                id             : definition.id,
-                model          : definition.model ?? null,
-                reasoningEffort: definition.reasoningEffort ?? null
-            }
-        });
-
-        me.getReference('seat-memory').seat = definition && {id: definition.id, memoryImport: definition.memoryImport ?? null}
-    }
-
-    /**
-     * @summary What the Seat group is bound to now: the shown definition's id and harness, and the Store it came from.
-     * A catalog read or a declaration answers the group only while its binding still holds.
-     * @returns {{id: String, harnessType: String|null, store: Object}|null}
-     * @protected
-     */
-    seatBinding() {
-        const seat = this.getReference('seat-model')?.seat;
-
-        return seat?.id ? {id: seat.id, harnessType: seat.harnessType ?? null, store: this.component.agentDefinitions} : null
-    }
-
-    /**
-     * @param {Object|null} binding A {@link seatBinding} taken when a read or a declaration started
-     * @returns {Boolean} Whether the group still shows that seat, on that harness, from that Store
-     * @protected
-     */
-    holdsSeatBinding(binding) {
-        const current = this.seatBinding();
-
-        return !!binding && !!current && binding.id === current.id && binding.harnessType === current.harnessType && binding.store === current.store
-    }
-
     /** @summary The family panel emits intents for the selected Detail owner. @protected */
     getSeatFamilyListeners() {
         return {
@@ -611,128 +546,6 @@ class Controller extends ComponentController {
                 : 'Fleet refused the declaration. Check the family name and selected declaration, then try again.'}
         }
         await me.readSeatFamily()
-    }
-
-    /**
-     * @summary Read what the shown seat's harness offers into the Seat group, for its Change.
-     * @returns {Promise<void>}
-     */
-    async readSeatCatalog() {
-        const
-            me      = this,
-            row     = me.getReference('seat-model'),
-            binding = me.seatBinding(),
-            request = ++me.seatRequest;
-
-        if (!binding) return;
-
-        const catalog = await SeatModel.readCatalog(globalThis.AgentOS?.fleet?.registryBridge ?? null, binding.id);
-
-        if (request === me.seatRequest && !me.isDestroyed && !row.isDestroyed && me.holdsSeatBinding(binding)) {
-            row.catalog = catalog
-        }
-    }
-
-    /**
-     * @summary Declare the shown seat's model or effort through the shared runner, with the group as its own owner
-     * token, so a configuration change and a declaration on the same seat never silence each other. The accepted
-     * readback lands on the definition, and the group re-seats from it.
-     * @param {Object}      data
-     * @param {String}      data.field `model` or `reasoningEffort`
-     * @param {String|null} data.value `null` hands the field back to the harness
-     * @returns {Promise<void>}
-     */
-    onDeclareSeatModel({field, value} = {}) {
-        const
-            me      = this,
-            row     = me.getReference('seat-model'),
-            binding = me.seatBinding();
-
-        if (!binding || (field !== 'model' && field !== 'reasoningEffort')) {
-            return Promise.resolve()
-        }
-
-        const request = ++me.seatRequest;
-
-        // the write lands on its Store whatever is shown by then; only its feedback is bound to the group
-        return ConfigIntentRoundTrip.runConfigIntentRoundTrip({
-            intent       : {id: binding.id, [field]: value},
-            owner        : row,
-            store        : binding.store,
-            setSaveStatus: (id, state, reason) => {
-                if (request !== me.seatRequest || me.isDestroyed || row.isDestroyed || !me.holdsSeatBinding(binding)) {
-                    return
-                }
-
-                state === 'accepted'
-                    ? row.set({editing: null, status: {state: 'idle', reason: ''}})
-                    : row.status = {state, reason: state === 'pending' ? '' : reason}
-            }
-        })
-    }
-
-    /**
-     * @summary Ask the Fleet for the shown seat's scoped memory candidates; only its current binding may paint the row.
-     * @returns {Promise<void>}
-     */
-    async readSeatMemory() {
-        const
-            me      = this,
-            row     = me.getReference('seat-memory'),
-            binding = me.seatBinding(),
-            request = ++me.memoryRequest;
-
-        if (!binding) return;
-
-        row.discovery = {state: 'reading'};
-
-        const discovery = await AddAgentFlow.readMemoryCandidates({id: binding.id});
-
-        if (request === me.memoryRequest && !me.isDestroyed && !row.isDestroyed && me.holdsSeatBinding(binding)) {
-            row.discovery = discovery
-        }
-    }
-
-    /**
-     * @summary Record the shown seat's memory consent through the shared runner, with the row as its own owner token.
-     * The accepted readback lands on the definition, and the row re-seats from it. Every refusal stays on the row in the
-     * Fleet's words. Only the Fleet's code for a closed choice ({@link AgentOS.util.AddAgentFlow#MEMORY_IMPORT_CLOSED},
-     * a seat that runs or already holds its memory) withdraws the offer. Any other refusal, and an unreachable or
-     * invalid answer, leaves the choice open to correct and try again. Nothing reaches the definition but readback.
-     * @param {Object} data
-     * @param {String} data.memoryImport A candidate's `source`, or `'none'`
-     * @returns {Promise<void>}
-     */
-    onDeclareSeatMemory({memoryImport} = {}) {
-        const
-            me      = this,
-            row     = me.getReference('seat-memory'),
-            binding = me.seatBinding();
-
-        if (!binding || !memoryImport) {
-            return Promise.resolve()
-        }
-
-        const request = ++me.memoryRequest;
-
-        return ConfigIntentRoundTrip.runConfigIntentRoundTrip({
-            intent       : {id: binding.id, memoryImport},
-            owner        : row,
-            store        : binding.store,
-            setSaveStatus: (id, state, reason, detail) => {
-                if (request !== me.memoryRequest || me.isDestroyed || row.isDestroyed || !me.holdsSeatBinding(binding)) {
-                    return
-                }
-
-                if (state === 'accepted') {
-                    row.set({discovery: null, editing: false, status: {state: 'idle', reason: ''}})
-                } else if (detail?.code === AddAgentFlow.MEMORY_IMPORT_CLOSED) {
-                    row.set({closed: true, discovery: null, editing: false, status: {state, reason}})
-                } else {
-                    row.status = {state, reason: state === 'pending' ? '' : reason}
-                }
-            }
-        })
     }
 
     /**

@@ -414,9 +414,11 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
 
         const
             configured = {model: 'gpt-6-luna', reasoningEffort: 'high'},
+            // Ada's checkout names a context window, the repository's own
+            checkout   = {model: null, reasoningEffort: null, compactWindow: 850000, compactWindowDefault: 850000},
             // Sophie's seat, on its monogram: no live avatar joins the suite; no engine tag either, which no
             // production roster row carries yet, so the refused card names one model
-            roster     = facts => landFleetRoster(page, [...sampleRoster, {
+            roster     = facts => landFleetRoster(page, [...sampleRoster.map(row => row.agentId === 'neo-opus-ada' ? {...row, harnessSettings: checkout} : row), {
                 ...sampleRoster.find(row => row.agentId === 'neo-gpt-emmy'),
                 agentId: 'neo-gpt-sophie', githubUsername: 'neo-gpt-sophie', displayName: 'Sophie', avatarUrl: null, engineTag: null, harnessSettings: configured, ...facts
             }]),
@@ -455,10 +457,12 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await roster({state: 'ok'});
         await expect(modelLine).toHaveText('declared gpt-6-sol · reads gpt-6-luna (configured on disk) · applies at next start');
 
-        // Desktop leaves its model to the app and offers an effort declaration before the first Start.
+        // Desktop leaves its model to the app, offers an effort declaration before the first Start, and reads its
+        // context window from the seat's checkout.
         await open('Ada');
         await expect(modelLine).toHaveText('set per session in the app · not read back yet');
         await expect(group.locator('.fm-seat-model-line').nth(1)).toHaveText('app default');
+        await expect(group.locator('.fm-seat-model-line').nth(2)).toHaveText('derived · reads 850k (configured on disk)');
         await settle();
         await expect(group).toHaveScreenshot('seat-model-app.png');
 
@@ -466,6 +470,15 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await expect(group.locator('.fm-seat-model-offer .fm-chip')).toHaveText(['Low', 'Medium', 'High', 'Extra', 'Max', 'Use app default']);
         await settle();
         await expect(group).toHaveScreenshot('seat-model-app-effort.png');
+
+        const openWindow = async () => {
+            await group.locator('.fm-seat-model-row').nth(2).locator('.fm-seat-model-change').click();
+            await expect(group.locator('.fm-seat-model-offer .fm-chip')).toHaveText(['850k', '1M', 'Use the value on disk (850k)']);
+            await settle()
+        };
+
+        await openWindow();
+        await expect(group).toHaveScreenshot('seat-model-app-window.png');
 
         // a start refused for the declared model: the card's line is the reason, and the row it sends the operator to
         await define({model: 'gpt-6-astra', reasoningEffort: null});
@@ -496,7 +509,10 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await group.locator('.fm-seat-model-row').nth(1).locator('.fm-seat-model-change').click();
         await expect(group.locator('.fm-seat-model-offer .fm-chip')).toHaveText(['Low', 'Medium', 'High', 'Extra', 'Max', 'Use app default']);
         await settle();
-        await expect(group).toHaveScreenshot('seat-model-app-effort-light.png')
+        await expect(group).toHaveScreenshot('seat-model-app-effort-light.png');
+
+        await openWindow();
+        await expect(group).toHaveScreenshot('seat-model-app-window-light.png')
     });
 
     test('the Seat group\'s Memory row: no choice recorded reads as that, the choice opens in Add\'s list and names the chosen folder under Details, a recorded consent reads back; both skins (#572)', async ({page}) => {

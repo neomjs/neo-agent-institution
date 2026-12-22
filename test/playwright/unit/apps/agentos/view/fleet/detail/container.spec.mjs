@@ -1454,6 +1454,68 @@ test.describe('Fleet cockpit AgentDetail — drill-in inspector (#14608)', () =>
         }
     });
 
+    test('#1279: a context window crosses as its one field, reads back at once, and says when it counts or why the seat did not take it', async () => {
+        const definitions = Neo.create(Store, {keyProperty: 'id', model: AgentDefinition, data: [
+            {id: 'ada', githubUsername: 'ada', harnessType: 'claude-desktop'}
+        ]});
+        stores.push(definitions);
+
+        const
+            priorFleet = globalThis.AgentOS?.fleet,
+            intents    = [];
+
+        let answer = {};
+
+        globalThis.AgentOS ??= {};
+        globalThis.AgentOS.fleet = {registryBridge: {
+            configureAgent: async intent => {
+                intents.push(intent);
+
+                const {id, compactWindow} = intent;
+
+                return {status: 'accepted', agent: {id, githubUsername: 'ada', harnessType: 'claude-desktop', ...(compactWindow ? {compactWindow} : {})}, ...answer}
+            },
+            fleetSeatGitIdentity: async () => ({state: 'derived', name: 'Ada', email: 'ada@example.com'})
+        }};
+
+        try {
+            const
+                harnessSettings = {model: null, reasoningEffort: null, compactWindow: 850000, compactWindowDefault: 850000},
+                detail          = createDetail({agentId: 'ada', displayName: 'Ada', state: 'ok', harnessSettings}, {agentDefinitions: definitions}),
+                group           = detail.getReference('seat-model'),
+                shown           = () => ['compactWindow-line', 'status-line'].map(reference => group.getReference(reference).text),
+                declare         = value => detail.controller.onDeclareSeatModel({field: 'compactWindow', value});
+
+            // the Fleet writes the seat's settings before it answers, so the roster's older read never contradicts it
+            await declare(1000000);
+            expect(intents).toEqual([{id: 'ada', compactWindow: 1000000}]);
+            expect(definitions.get('ada').compactWindow).toBe(1000000);
+            expect(shown()).toEqual(['declared 1M', 'Saved. The next session uses it.']);
+
+            await declare(null);
+            expect(intents.at(-1)).toEqual({id: 'ada', compactWindow: null});
+            expect(definitions.get('ada').compactWindow).toBeNull();
+            expect(shown()).toEqual(['derived · reads 850k (configured on disk)', 'Saved. The next session uses it.']);
+
+            // recorded, but the seat's own file did not take it: both values stay in view, with the Fleet's reason
+            answer = {pending: 'the seat\'s local settings did not take it: not a JSON object'};
+            await declare(1000000);
+            expect(shown()).toEqual([
+                'declared 1M · reads 850k (configured on disk) · applies at next start',
+                'Saved, but the seat\'s local settings did not take it: not a JSON object. The next start tries again.'
+            ]);
+
+            answer = {status: 'rejected', reason: 'the Fleet\'s own words'};
+            await declare(850000);
+            expect(definitions.get('ada').compactWindow, 'a refused change leaves the old value').toBe(1000000);
+            expect(shown()[1]).toBe('the Fleet\'s own words');
+
+            detail.destroy()
+        } finally {
+            globalThis.AgentOS.fleet = priorFleet
+        }
+    });
+
     test('#572: the Memory row reads the Fleet\'s candidates and records the consent through the runner, read back from the definition', async () => {
         const
             source      = '/Users/ada/.claude/projects/-Users-Shared-github-neomjs-neo/memory',

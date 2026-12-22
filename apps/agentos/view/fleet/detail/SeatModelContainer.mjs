@@ -5,12 +5,6 @@ import SeatModel           from '../../../util/SeatModel.mjs';
 import SeatMemoryContainer from './SeatMemoryContainer.mjs';
 
 /**
- * The Seat group's two rows, each with the record field it declares.
- * @type {Object[]}
- */
-const FIELDS = [{field: 'model', label: 'model'}, {field: 'reasoningEffort', label: 'reasoning effort'}];
-
-/**
  * @summary One row: its label beside the actions its state offers, and its line beneath at the group's whole width,
  * so both values stay readable in the narrowest inspector.
  * @param {String} field
@@ -53,11 +47,12 @@ const seatRow = (field, label) => ({
  * @class AgentOS.view.fleet.detail.SeatModelContainer
  * @extends Neo.container.Base
  *
- * @summary Agent Detail › Configuration's Seat group: the model and reasoning effort declared for the seat's harness,
- * beside what its config is set to, in {@link AgentOS.util.SeatModel}'s words. Change offers only what the harness
- * itself names: a Codex seat's catalog, `claude-code`'s effort levels, and a model id for `claude-code`, which takes
- * any it accepts. Claude Desktop offers documented effort declarations without pretending to enumerate
- * its unsupported catalog. Its model stays read-only; a declaration is not an effective-session measurement.
+ * @summary Agent Detail › Configuration's Seat group: the model, reasoning effort and context window declared for the
+ * seat's harness, beside what its config is set to, in {@link AgentOS.util.SeatModel}'s words. Change offers only what
+ * the harness itself names: a Codex seat's catalog, `claude-code`'s effort levels, and a model id for `claude-code`,
+ * which takes any it accepts. Claude Desktop offers documented effort declarations without pretending to enumerate
+ * its unsupported catalog. Its model stays read-only; a declaration is not an effective-session measurement. The
+ * context window is a Claude seat's, and offers the sizes that let it hand over first.
  *
  * Like the commit-identity row it changes nothing itself. It fires `readSeatCatalog` for the values to offer, and
  * `declareSeatModel` with `{field, value}` (`null` hands the field back to the harness); its owner runs the round-trip
@@ -92,13 +87,14 @@ class SeatModelContainer extends Container {
          */
         catalog_: null,
         /**
-         * What the harness's config is set to now, `{model, reasoningEffort}`; `null` where unread.
+         * What the harness's config is set to now, `{model, reasoningEffort}`, and for a Claude seat `compactWindow`
+         * with the repository's own `compactWindowDefault`; `null` where unread.
          * @member {Object|null} configured_=null
          * @reactive
          */
         configured_: null,
         /**
-         * The field whose values are open, `model` or `reasoningEffort`; `null` while closed.
+         * The field whose values are open, one of {@link AgentOS.util.SeatModel#fields}; `null` while closed.
          * @member {String|null} editing_=null
          * @reactive
          */
@@ -117,13 +113,13 @@ class SeatModelContainer extends Container {
          */
         refusal_: null,
         /**
-         * The seat's definition, `{id, harnessType, model, reasoningEffort}`; `null` without one.
+         * The seat's definition, `{id, harnessType, model, reasoningEffort, compactWindow}`; `null` without one.
          * @member {Object|null} seat_=null
          * @reactive
          */
         seat_: null,
         /**
-         * Ephemeral round-trip feedback, `{state: 'idle'|'pending'|'rejected'|'superseded', reason}`.
+         * Ephemeral round-trip feedback, `{state: 'idle'|'pending'|'saved'|'rejected'|'superseded', reason}`.
          * @member {Object} status_={state:'idle',reason:''}
          * @reactive
          */
@@ -134,12 +130,13 @@ class SeatModelContainer extends Container {
          */
         layout: {ntype: 'vbox', align: 'stretch'},
         /**
-         * Heading · the two rows · the values on offer · status line · the memory row. Skin in `SeatModelContainer.css`.
+         * Heading · the rows, with the values on offer beneath the open one · status line · the memory row. Skin in
+         * `SeatModelContainer.css`.
          * @member {Object[]} items
          */
         items: [
             {ntype: 'component', cls: ['fm-seat-model-heading'], flex: 'none', text: 'Seat'},
-            ...FIELDS.map(({field, label}) => seatRow(field, label)),
+            ...Object.entries(SeatModel.fields).map(([field, label]) => seatRow(field, label)),
             {
                 ntype    : 'container',
                 cls      : ['fm-seat-model-offer'],
@@ -182,7 +179,7 @@ class SeatModelContainer extends Container {
     }
 
     /**
-     * What the chips on offer were built for, `[field, values, declared]` as JSON; `null` while closed.
+     * What the chips on offer were built for, `[field, values, declared, handBack]` as JSON; `null` while closed.
      * @member {String|null} offerKey=null
      * @protected
      */
@@ -245,10 +242,12 @@ class SeatModelContainer extends Container {
      * declared model, else to the configured one, else to the catalog's default. A model value names its entry by id
      * or slug ({@link AgentOS.util.SeatModel.findModel}).
      * @param {String} field
-     * @returns {String[]|null} `null` where the harness names none (a `claude-code` model), or before a read
+     * @returns {Array<String|Number>|null} `null` where the harness names none (a `claude-code` model), or before a read
      */
     offered(field) {
         const {catalog, configured, seat} = this;
+
+        if (field === 'compactWindow') return SeatModel.contextWindows;
 
         if (seat?.harnessType === 'claude-desktop') {
             return field === 'reasoningEffort' && SeatModel.declarable(seat.harnessType, field) ? Object.keys(SeatModel.desktopEffortLabels) : null
@@ -274,22 +273,27 @@ class SeatModelContainer extends Container {
      */
     syncSeat() {
         const
-            me      = this,
-            seat    = me.seat,
-            pending = me.status?.state === 'pending';
+            me          = this,
+            seat        = me.seat,
+            harnessType = seat?.harnessType ?? null,
+            pending     = me.status?.state === 'pending';
 
         // a refusal names the whole declaration, so it reads once: on the model row, or on the effort row alone
         const refusedField = seat?.model ? 'model' : 'reasoningEffort';
 
-        for (const {field} of FIELDS) {
+        for (const field of Object.keys(SeatModel.fields)) {
             const row = SeatModel.row({
                 field,
-                harnessType: seat?.harnessType ?? null,
-                declared   : seat?.[field] ?? null,
-                configured : me.configured,
-                observed   : me.observed?.[field] ?? null,
-                refused    : field === refusedField ? me.refusal : null
+                harnessType,
+                declared  : seat?.[field] ?? null,
+                configured: me.configured,
+                observed  : me.observed?.[field] ?? null,
+                refused   : field === refusedField ? me.refusal : null
             });
+
+            me.getReference(`${field}-row`).hidden = !row;
+
+            if (!row) continue;
 
             me.getReference(`${field}-line`).text = row.text;
 
@@ -298,21 +302,31 @@ class SeatModelContainer extends Container {
             me.getReference(`${field}-change`).set({disabled: pending, hidden: !row.actions.includes('change'), text: me.editing === field ? 'Close' : 'Change'});
             // a hidden link keeps its last words: renaming it while the row's other action leaves the DOM would race
             // that removal's update
-            me.getReference(`${field}-adopt`).set({disabled: pending, hidden: !adopts, ...(adopts ? {text: `Adopt ${me.configured[field]}`} : {})})
+            me.getReference(`${field}-adopt`).set({disabled: pending, hidden: !adopts, ...(adopts ? {text: `Adopt ${SeatModel.valueText(field, harnessType, me.configured[field])}`} : {})})
         }
 
         const
             values        = me.editing ? me.offered(me.editing) : null,
-            desktopEffort = seat?.harnessType === 'claude-desktop' && me.editing === 'reasoningEffort',
-            free          = me.editing === 'model' && seat?.harnessType === 'claude-code',
+            desktopEffort = harnessType === 'claude-desktop' && me.editing === 'reasoningEffort',
+            free          = me.editing === 'model' && harnessType === 'claude-code',
             offer         = me.getReference('offer'),
             // a model declared by its slug presses the chip of the entry it names
             declared = me.editing === 'model' ? SeatModel.findModel(me.catalog, seat?.model)?.id ?? seat?.model ?? null : me.editing ? seat?.[me.editing] ?? null : null,
+            handBack = me.editing && SeatModel.handBackText({field: me.editing, harnessType, declared, configured: me.configured}),
             // the chips are rebuilt only when what they offer changes: never under a click still being handled
-            offerKey = me.editing && !free ? JSON.stringify([me.editing, values, declared]) : null;
+            offerKey = me.editing && !free ? JSON.stringify([me.editing, values, declared, handBack]) : null;
 
         offer.hidden = !offerKey;
         offer.toggleCls('is-desktop-effort', desktopEffort);
+
+        // the values open right beneath their own row: beneath another one's line they would read as its values
+        if (me.editing) {
+            const
+                from = me.indexOf(free ? me.getReference('free') : offer),
+                row  = me.indexOf(me.getReference(`${me.editing}-row`));
+
+            me.moveTo(from, from > row ? row + 1 : row)
+        }
 
         if (offerKey && offerKey !== me.offerKey) {
             offer.removeAll();
@@ -322,13 +336,13 @@ class SeatModelContainer extends Container {
                     module : Button,
                     cls    : ['fm-chip', 'fm-seat-model-value', declared === value ? 'is-selected' : 'is-selectable'],
                     handler: () => me.declare(me.editing, value),
-                    text   : desktopEffort ? SeatModel.desktopEffortLabels[value] : value
+                    text   : SeatModel.valueText(me.editing, harnessType, value)
                 })),
                 {
                     module : Button,
                     cls    : ['fm-chip', 'fm-seat-model-default', declared ? 'is-selectable' : 'is-selected'],
                     handler: () => me.declare(me.editing, null),
-                    text   : desktopEffort ? 'Use app default' : 'Use the harness default'
+                    text   : handBack
                 }
             ]).forEach(chip => chip.changeVdomRootKey('aria-pressed', String(chip.cls.includes('is-selected'))))
         }
@@ -349,8 +363,8 @@ class SeatModelContainer extends Container {
 
     /**
      * @summary Hand a value to the owner, which declares it and sets the seat back; `null` hands the field back.
-     * @param {String}      field
-     * @param {String|null} value
+     * @param {String}             field
+     * @param {String|Number|null} value
      */
     declare(field, value) {
         this.fire('declareSeatModel', {field, value})
