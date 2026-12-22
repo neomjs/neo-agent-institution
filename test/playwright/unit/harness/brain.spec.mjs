@@ -46,6 +46,7 @@ import {
     resolveAgentOsRuntimeRoot,
     resolveAttachLocalPlaneBase,
     resolveBrainPaths,
+    resolveHostTenantFamilyRosterPath,
     resolveLocalPlaneBind,
     resolveLocalPlanePort,
     resolveProductBrainPlan,
@@ -747,6 +748,35 @@ test.describe('harness brain lifecycle', () => {
 
         expect(results.find(result => result.name === 'memory-core')).toMatchObject({ok: false, error: expect.stringContaining('storagePaths.graphProd')});
         expect(results.find(result => result.name === 'tier-1').ok, 'the other bases stay placed').toBe(true)
+    });
+
+    test('resolveHostTenantFamilyRosterPath shares the local Compose bound folder and passes Brain plane-member coherence', async () => {
+        const fakeHome = path.join(workDir, 'home');
+
+        expect(resolveHostTenantFamilyRosterPath({env: {}, homeDir: fakeHome}))
+            .toBe(path.join(fakeHome, '.neo-ai', 'tenant-family-roster', 'tenant-family-roster.json'));
+        expect(resolveHostTenantFamilyRosterPath({env: {NEO_HOST_STATE_ROOT: '/srv/state'}, homeDir: fakeHome}))
+            .toBe(path.join('/srv/state', 'tenant-family-roster', 'tenant-family-roster.json'));
+        expect(resolveHostTenantFamilyRosterPath({env: {NEO_HOST_STATE_ROOT: '/srv/state', NEO_TENANT_FAMILY_ROSTER_HOST_DIR: '/srv/roster-dir'}, homeDir: fakeHome}))
+            .toBe(path.join('/srv/roster-dir', 'tenant-family-roster.json'));
+        expect(resolveHostTenantFamilyRosterPath({
+            env    : {NEO_TENANT_FAMILY_ROSTER_HOST_DIR: '/srv/roster-dir', NEO_TENANT_FAMILY_ROSTER_PATH: '/srv/custom/roster.json'},
+            homeDir: fakeHome
+        })).toBe(path.join('/srv/custom', 'roster.json'));
+
+        const
+            sharedPath  = resolveHostTenantFamilyRosterPath({env: {}, homeDir: fakeHome}),
+            isolatedEnv = buildPackagedBrainEnv({backupRoot: path.join(workDir, 'backups'), dataRoot: workDir}),
+            sharedEnv   = buildPackagedBrainEnv({backupRoot: path.join(workDir, 'backups'), dataRoot: workDir, tenantFamilyRosterPath: sharedPath});
+
+        expect(isolatedEnv.NEO_TENANT_FAMILY_ROSTER_PATH).toBe(path.join(workDir, 'tenant-family-roster.json'));
+        expect(sharedEnv.NEO_TENANT_FAMILY_ROSTER_PATH).toBe(sharedPath);
+
+        const checked = await runPlaneMemberCheck({...sharedEnv, UNIT_TEST_MODE: ''});
+        expect(checked.dataRoot).toBe(workDir);
+        expect(checked.results.map(({name, ok, error}) => ({name, ok, error}))).toEqual(
+            ['tier-1', 'memory-core', 'knowledge-base', 'neural-link'].map(name => ({name, ok: true, error: undefined}))
+        )
     });
 
     test('the fixture plane places imported server members outside the sealed runtime', async () => {
