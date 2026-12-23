@@ -91,6 +91,7 @@ import {
     typePlaneRefusal,
     writeRunState
 } from './brain.mjs';
+import {createInstalledBuildReader} from './installedBuild.mjs';
 import {createSmokeSafeStorage, FIXTURE_PLANE_ID, startFixturePlane} from './fixturePlane.mjs';
 import {
     awaitFirstBackupOutcome,
@@ -2317,6 +2318,15 @@ app.whenReady().then(async () => {
         safeStorage     : planeSafeStorage
     });
 
+    const readInstalledBuild = createInstalledBuildReader();
+    ipcMain.handle('shell-installed-build', event => {
+        if (!isTrustedIpcSender(event)) {
+            throw new Error('shell-installed-build: untrusted sender')
+        }
+
+        return readInstalledBuild(packagedOrganismRoot)
+    });
+
     ipcMain.handle('shell-plane-status', planeBroker.status);
     ipcMain.handle('shell-plane-attach', planeBroker.attach);
     ipcMain.handle('shell-plane-retry', planeBroker.retry);
@@ -2663,7 +2673,7 @@ app.whenReady().then(async () => {
 
             const
                 expectedShellKeys = [
-                    'attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
+                    'attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'installedBuild', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
                     'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe',
                     'shellVersion', 'subscribeFleetEvents', 'verifyPlane'

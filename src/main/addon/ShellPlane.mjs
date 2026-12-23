@@ -42,6 +42,7 @@ class ShellPlane extends Base {
             app: [
                 'attachPlane',
                 'externalPeers',
+                'installedBuild',
                 'planeStatus',
                 'probePlane',
                 'retryPlane',
@@ -69,6 +70,16 @@ class ShellPlane extends Base {
      * @protected
      */
     fleetEventSubscriptions = new Map()
+
+    /**
+     * @summary Read the installed package's bounded build identity, with no request payload.
+     * @returns {Promise<Object>}
+     */
+    installedBuild() {
+        return globalThis.neoShell?.installedBuild
+            ? globalThis.neoShell.installedBuild()
+            : Promise.resolve({state: 'no-shell'})
+    }
 
     /**
      * @summary Asks the shell to attach a plane. Only the plane base crosses; main prompts for the PAT.
