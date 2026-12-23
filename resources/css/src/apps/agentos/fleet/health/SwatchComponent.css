@@ -12,11 +12,12 @@
     color      : var(--fm-ink-dim);
 
     /* state class → color token, inherited by the .fm-sw-dot child */
-    &.fm-state-ok      { --fm-dot: var(--fm-state-ok); }
-    &.fm-state-idle    { --fm-dot: var(--fm-state-idle); }
-    &.fm-state-wedged  { --fm-dot: var(--fm-state-wedged); }
-    &.fm-state-limited { --fm-dot: var(--fm-state-limited); }
-    &.fm-state-off     { --fm-dot: var(--fm-state-off); }
+    &.fm-state-ok       { --fm-dot: var(--fm-state-ok); }
+    &.fm-state-idle     { --fm-dot: var(--fm-state-idle); }
+    &.fm-state-sleeping { --fm-dot: var(--fm-state-sleeping); }
+    &.fm-state-wedged   { --fm-dot: var(--fm-state-wedged); }
+    &.fm-state-limited  { --fm-dot: var(--fm-state-limited); }
+    &.fm-state-off      { --fm-dot: var(--fm-state-off); }
 
     .fm-sw-dot {
         width        : 9px;

@@ -113,6 +113,65 @@ test.describe('AgentOS.view.fleet.detail.SeatSleepContainer & Card/Detail sleep 
         detail.destroy()
     });
 
+    test('a running sleeping seat renders a steady sleeping dot and label instead of pulsing green working on card and Detail (#1292)', () => {
+        const
+            record = makeRecord({
+                agentId: 'clio',
+                state  : 'ok',
+                sleep  : {wakeAt: '2026-12-14T18:00:00.000Z', wakeEarly: true, source: 'seat_sleep'}
+            }),
+            card      = Neo.create(AgentCard, {appName, now: NOW, record}),
+            detail    = Neo.create(AgentDetail, {appName, now: NOW, record}),
+            cardDot   = card.getReference('state-dot'),
+            cardWord  = card.getReference('card-state'),
+            detailDot = detail.getReference('state-dot'),
+            ledger    = () => detail.getReference('detail-ledger').vdom.cn;
+
+        // Card: steady sleeping dot (no green pulse), sleeping label, Stop & Restart still active
+        expect(cardDot.state).toBe('sleeping');
+        expect(cardDot.live).toBe(false);
+        expect(cardDot.cls).toContain('fm-state-sleeping');
+        expect(cardDot.cls).not.toContain('fm-state-ok');
+        expect(cardDot.cls).not.toContain('fm-live');
+        expect(cardWord.text).toBe('sleeping');
+        expect(cardWord.vdom.title).toBe('resting on a sleep window');
+        expect(card.getReference('control-toggle').iconCls).toBe('fa-solid fa-stop');
+        expect(card.getReference('control-restart').hidden).toBe(false);
+
+        // Detail: steady sleeping dot and session ledger pill carrying calm is-sleeping tone
+        expect(detailDot.state).toBe('sleeping');
+        expect(detailDot.live).toBe(false);
+        const sessionIdx = ledger().findIndex(node => node.cls?.includes('fm-ledger-axis') && node.text === 'session');
+        expect(ledger()[sessionIdx + 1]).toMatchObject({
+            cls : ['fm-freshness', 'is-sleeping'],
+            text: 'sleeping'
+        });
+
+        // In-flight stop intent still overrides sleeping on the card
+        record.set({pendingAction: 'stop'});
+        card.applyRecord();
+        expect(cardDot.state).toBe('stopping');
+        expect(cardWord.text).toBe('stopping');
+
+        // Clearing sleep immediately returns both card and Detail to pulsing green working
+        record.set({pendingAction: null, sleep: null});
+        card.applyRecord();
+        detail.applyRecord();
+        expect(cardDot.state).toBe('ok');
+        expect(cardDot.live).toBe(true);
+        expect(cardWord.text).toBe('working');
+        expect(detailDot.state).toBe('ok');
+        expect(detailDot.live).toBe(true);
+        const awakeIdx = ledger().findIndex(node => node.cls?.includes('fm-ledger-axis') && node.text === 'session');
+        expect(ledger()[awakeIdx + 1]).toMatchObject({
+            cls : ['fm-freshness', 'is-fresh'],
+            text: 'working'
+        });
+
+        card.destroy();
+        detail.destroy()
+    });
+
     test('SeatSleepContainer puts an awake seat to sleep via preset, wakes it early, and degrades cleanly on older planes', async () => {
         const
             calls     = [],

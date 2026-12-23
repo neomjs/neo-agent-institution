@@ -3,12 +3,14 @@ import HealthSwatch from './SwatchComponent.mjs';
 import SourceHealth from '../../../util/SourceHealth.mjs';
 
 /**
- * Canonical category order for the health summary: the five questions an operator asks of a seat,
- * in legend order (working · idle · stuck · rate-limited · offline). Why a seat is offline is its
- * row's detail, never a bucket. One vocabulary shared with {@link HealthSwatch} / {@link StateDot}.
+ * Canonical category order for the health summary: the five permanent questions an operator asks of
+ * a seat (working · idle · stuck · rate-limited · offline) plus the resting `sleeping` bucket, which
+ * renders only while at least one seat is sleeping so awake rosters keep the compact five-swatch bar
+ * (`#246`, `#1292`). Why a seat is offline is its row's detail, never a bucket. One vocabulary shared
+ * with {@link HealthSwatch} / {@link StateDot}.
  * @type {String[]}
  */
-const HEALTH_ORDER = ['ok', 'idle', 'wedged', 'limited', 'off'];
+const HEALTH_ORDER = ['ok', 'idle', 'sleeping', 'wedged', 'limited', 'off'];
 
 /**
  * The display states that carry ATTENTION weight — the ones an operator should act on. Working and
@@ -23,24 +25,27 @@ const ATTENTION_STATES = Object.freeze(['wedged', 'limited']);
  * @summary Pure fleet → per-category counts — the scale-to-a-glance tally.
  * Buckets each agent through {@link SourceHealth.resolveFleetDisplayState}, the SAME resolver the
  * AgentCard renders from, so the glance tally and every card can never diverge. Every agent lands in
- * one of the five buckets, so the visible total never undercounts the roster.
+ * one of the six buckets (`sleeping` renders conditionally when non-zero), so the visible total never
+ * undercounts the roster.
  * Pure + serializable; the bar renders its result, so the tally is unit-provable in isolation.
- * @param {Object[]} agents Roster entries carrying `state`, `sources` and `participationStatus` —
- *     FleetAgent records or plain rows.
- * @returns {Object} `{ok, idle, wedged, limited, off}`, zero-filled; the counts sum to the roster length.
+ * @param {Object[]} agents Roster entries carrying `state`, `sleep`, `sources` and
+ *     `participationStatus` — FleetAgent records or plain rows.
+ * @returns {Object} `{ok, idle, sleeping, wedged, limited, off}`, zero-filled; the counts sum to the
+ *     roster length.
  */
 export function healthCounts(agents) {
     const list   = Array.isArray(agents) ? agents : [],
-          counts = {ok: 0, idle: 0, wedged: 0, limited: 0, off: 0};
+          counts = {ok: 0, idle: 0, sleeping: 0, wedged: 0, limited: 0, off: 0};
 
     list.forEach(agent => {
         const {state} = SourceHealth.resolveFleetDisplayState({
             participationStatus: agent?.participationStatus,
+            sleep              : agent?.sleep,
             sources            : agent?.sources,
             state              : agent?.state
         });
 
-        // a runtime state outside the five (one this contract cannot name yet) counts offline:
+        // a runtime state outside the six (one this contract cannot name yet) counts offline:
         // the card still shows its literal word, and the bar never undercounts
         counts[Object.hasOwn(counts, state) ? state : 'off'] += 1
     });
@@ -157,9 +162,16 @@ class HealthBar extends Container {
         attentionInputs_: null,
         /**
          * One stable swatch per canonical category, in legend order — counts update in place.
+         * `sleeping` starts hidden and appears only while at least one seat is sleeping.
          * @member {Object[]} items
          */
-        items: HEALTH_ORDER.map(state => ({module: HealthSwatch, flex: 'none', state, count: 0}))
+        items: HEALTH_ORDER.map(state => ({
+            module: HealthSwatch,
+            flex  : 'none',
+            hidden: state === 'sleeping',
+            state,
+            count : 0
+        }))
     }
 
     /**
@@ -232,15 +244,15 @@ class HealthBar extends Container {
     }
 
     /**
-     * @summary One record's fields changed — a session-`state` or `participationStatus` change can
-     * move a resident between buckets, and a `sources` change can flip both the resolved bucket
-     * (unmanaged↔managed) AND the answered-abnormal half of the aggregate verdict; anything else is
-     * a no-op for the tally.
+     * @summary One record's fields changed — a session-`state`, `sleep`, or `participationStatus`
+     * change can move a resident between buckets, and a `sources` change can flip both the resolved
+     * bucket (unmanaged↔managed) AND the answered-abnormal half of the aggregate verdict; anything
+     * else is a no-op for the tally.
      * @param {Object} data The store recordChange event `{fields, record, index, model}`.
      * @protected
      */
     onStoreRecordChange({fields}) {
-        this.isConstructed && fields.some(field => ['participationStatus', 'sources', 'state'].includes(field.name)) && this.applyCounts()
+        this.isConstructed && fields.some(field => ['participationStatus', 'sleep', 'sources', 'state'].includes(field.name)) && this.applyCounts()
     }
 
     /**
@@ -286,7 +298,12 @@ class HealthBar extends Container {
             });
 
         me.items.forEach(swatch => {
-            swatch.count = counts[swatch.state] ?? 0
+            const count = counts[swatch.state] ?? 0;
+
+            swatch.set({
+                count,
+                ...(swatch.state === 'sleeping' ? {hidden: count === 0} : {})
+            })
         });
 
         me.toggleCls('fm-health-attention', alert);

@@ -38,6 +38,8 @@ test.describe('Fleet cockpit StateDot — accessible name + closed-set resolvers
 
     test('stateLabel resolves canonical labels and degrades to LITERAL text, never to off', () => {
         expect(stateLabel('ok')).toBe('working');
+        expect(stateLabel('idle')).toBe('idle');
+        expect(stateLabel('sleeping')).toBe('sleeping');
         expect(stateLabel('wedged')).toBe('stuck');
         expect(stateLabel('limited')).toBe('rate-limited');
         expect(stateLabel('off')).toBe('offline');
@@ -58,6 +60,7 @@ test.describe('Fleet cockpit StateDot — accessible name + closed-set resolvers
         expect(stateLabel('off', 'unobserved')).toBe('offline · unobserved');
         expect(stateLabel('ok', 'benched'), 'a reason belongs to offline only').toBe('working');
 
+        expect(stateMeaning('sleeping')).toBe('resting on a sleep window');
         expect(stateMeaning('wedged')).toBe('running, no progress');
         expect(stateMeaning('off', 'benched')).toBe('benched by the operator');
         expect(stateMeaning('off', 'stopped')).toBe('Fleet stopped its process');

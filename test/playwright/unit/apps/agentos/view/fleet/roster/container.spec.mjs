@@ -107,33 +107,36 @@ test.describe('Fleet roster — the animated store-driven list: sorters rank, fi
         stores.length = 0
     });
 
-    test('healthCounts is the pure tally — five buckets through the SAME resolver the cards render; a seat Fleet does not run counts offline (#246)', () => {
-        const zero = {ok: 0, idle: 0, wedged: 0, limited: 0, off: 0};
+    test('healthCounts is the pure tally — buckets through the SAME resolver the cards render; a seat Fleet does not run counts offline (#246, #1292)', () => {
+        const zero = {ok: 0, idle: 0, sleeping: 0, wedged: 0, limited: 0, off: 0};
 
         // roster-only rows (no sources): Fleet supervises nothing, so every one is offline, exactly
         // as the cards display them — the tally and the card grain can never diverge
         expect(healthCounts(roster(['ok', 'ok', 'idle', 'off', 'limited', 'wedged']))).toEqual({...zero, off: 6});
 
         // a wired runtime keeps the row state as session truth in the tally too — including `off`,
-        // the managed-and-stopped seat
+        // the managed-and-stopped seat, and `sleeping` for wired ok/idle seats on a sleep window
         const wiredSources = {
             roster    : {source: 'fleet:listAgents',    state: 'wired', confidence: 'observed'},
             repoStatus: {source: 'fleet:fleetStatus',   state: 'wired', confidence: 'observed'},
             runtime   : {source: 'fleet:runtimeStatus', state: 'wired', confidence: 'observed'}
         };
-        expect(healthCounts(['ok', 'idle', 'wedged', 'limited', 'off'].map(state => ({state, sources: wiredSources}))))
-            .toEqual({ok: 1, idle: 1, wedged: 1, limited: 1, off: 1});
+        expect(healthCounts([
+            ...['ok', 'idle', 'wedged', 'limited', 'off'].map(state => ({state, sources: wiredSources})),
+            {state: 'ok',   sleep: '2026-12-23T18:00:00.000Z', sources: wiredSources},
+            {state: 'idle', sleep: {wakeAt: 'operator'},       sources: wiredSources}
+        ])).toEqual({ok: 1, idle: 1, sleeping: 2, wedged: 1, limited: 1, off: 1});
 
         // the bench is a roster fact: a benched seat counts offline even with a running process
         expect(healthCounts([{participationStatus: 'operator_benched', sources: wiredSources, state: 'ok'}])).toEqual({...zero, off: 1});
 
-        // zero-fill: exactly the five buckets, present even when absent
+        // zero-fill: exactly the six buckets, present even when absent
         expect(healthCounts([])).toEqual(zero);
 
-        // unknown / guest / unsupported rows land in a rendered bucket too — never a sixth key
+        // unknown / guest / unsupported rows land in a rendered bucket too — never an unlisted key
         const withGuest = healthCounts([...roster(['ok', 'mysterious', 'guest']), {sources: wiredSources, state: 'mysterious'}]);
         expect(withGuest).toEqual({...zero, off: 4});
-        expect(Object.keys(withGuest).sort()).toEqual(['idle', 'limited', 'off', 'ok', 'wedged']);
+        expect(Object.keys(withGuest).sort()).toEqual(['idle', 'limited', 'off', 'ok', 'sleeping', 'wedged']);
         // the visible counts sum to the roster size — the bar can never undercount
         expect(Object.values(withGuest).reduce((a, b) => a + b, 0)).toBe(4);
 
@@ -720,8 +723,10 @@ test.describe('Fleet roster — the animated store-driven list: sorters rank, fi
         const store = makeStore(roster(['ok', 'ok', 'idle', 'off'])),
               bar   = Neo.create(HealthBar, {appName, store});
 
-        // five swatches: working · idle · stuck · rate-limited · offline
-        expect(bar.items.map(sw => sw.state)).toEqual(['ok', 'idle', 'wedged', 'limited', 'off']);
+        // five permanent swatches visible while awake; resting `sleeping` swatch starts hidden at 0 (#246, #1292)
+        expect(bar.items.map(sw => sw.state)).toEqual(['ok', 'idle', 'sleeping', 'wedged', 'limited', 'off']);
+        expect(bar.items.filter(sw => !sw.hidden).map(sw => sw.state)).toEqual(['ok', 'idle', 'wedged', 'limited', 'off']);
+        expect(swatchOf(bar, 'sleeping').hidden).toBe(true);
         expect(swatchOf(bar, 'off').count).toBe(4);      // Fleet runs none of these roster-only rows
         expect(swatchOf(bar, 'wedged').count).toBe(0);   // zero still renders (confirms "none")
 
@@ -761,6 +766,20 @@ test.describe('Fleet roster — the animated store-driven list: sorters rank, fi
         expect(swatchOf(bar, 'off').count).toBe(5);
         store.items[1].set({participationStatus: 'active'});
         expect(swatchOf(bar, 'ok').count).toBe(1);
+
+        // a sleep-only change moves a running seat from working → sleeping (calm nominal, swatch revealed)
+        // and back to working (swatch hidden again at 0) without rebuilding swatch instances (#1292)
+        store.items[1].set({sleep: {wakeAt: '2026-12-23T18:00:00.000Z', source: 'seat_sleep'}});
+        expect(bar.items.map(sw => sw.id)).toEqual(idsBefore);
+        expect(swatchOf(bar, 'ok').count).toBe(0);
+        expect(swatchOf(bar, 'sleeping').count).toBe(1);
+        expect(swatchOf(bar, 'sleeping').hidden).toBe(false);
+        expect(bar.cls).toContain('fm-health-nominal');
+
+        store.items[1].set({sleep: null});
+        expect(swatchOf(bar, 'ok').count).toBe(1);
+        expect(swatchOf(bar, 'sleeping').count).toBe(0);
+        expect(swatchOf(bar, 'sleeping').hidden).toBe(true);
 
         // an answered-abnormal source arriving via the SAME sources-only seam trips the aggregate
         store.items[1].set({sources: {...wired, repoStatus: {source: 'fleet:fleetStatus', state: 'missing', confidence: 'none'}}});

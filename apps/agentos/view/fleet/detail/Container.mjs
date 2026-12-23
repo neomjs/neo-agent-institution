@@ -765,8 +765,9 @@ class AgentDetail extends Container {
             );
 
         row('session', exitLine?.head ?? stateLabel(display.state, display.reason),
-            display.state === 'ok' || display.state === 'idle' ? 'is-fresh'
-                : display.reason === 'unobserved' ? 'is-unobserved' : 'is-stale',
+            display.state === 'sleeping' ? 'is-sleeping'
+                : display.state === 'ok' || display.state === 'idle' ? 'is-fresh'
+                    : display.reason === 'unobserved' ? 'is-unobserved' : 'is-stale',
             exitLine?.title ?? stateMeaning(display.state, display.reason));
 
         const participation = Participation.stateOf(record);
