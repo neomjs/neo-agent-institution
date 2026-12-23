@@ -1,6 +1,6 @@
 import BaseContainer                from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import DeploymentServices           from '../../store/DeploymentServices.mjs';
-import InstalledBuild                from './InstalledBuild.mjs';
+import InstalledBuildContainer                from './InstalledBuildContainer.mjs';
 import PlaneList                    from './List.mjs';
 import SeatRootContainer             from './SeatRootContainer.mjs';
 import AgentFreshness               from '../../util/AgentFreshness.mjs';
@@ -179,7 +179,7 @@ class Container extends BaseContainer {
                 text     : ''
             }]
         }, {
-            module   : InstalledBuild,
+            module   : InstalledBuildContainer,
             cls      : ['fm-system-lane', 'fm-installed-build'],
             flex     : 'none',
             reference: 'installed-build'

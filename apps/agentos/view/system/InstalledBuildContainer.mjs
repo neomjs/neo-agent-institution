@@ -22,13 +22,13 @@ const
 
 /**
  * @summary The local app package's recorded revisions, clearly separated from the connected plane's.
- * @class AgentOS.view.system.InstalledBuild
+ * @class AgentOS.view.system.InstalledBuildContainer
  * @extends Neo.container.Base
  */
-class InstalledBuild extends Container {
+class InstalledBuildContainer extends Container {
     static config = {
-        /** @member {String} className='AgentOS.view.system.InstalledBuild' @protected */
-        className: 'AgentOS.view.system.InstalledBuild',
+        /** @member {String} className='AgentOS.view.system.InstalledBuildContainer' @protected */
+        className: 'AgentOS.view.system.InstalledBuildContainer',
         /** @member {Object} layout @reactive */
         layout: {ntype: 'vbox', align: 'stretch'},
         /** @member {Object[]} items */
@@ -130,4 +130,4 @@ class InstalledBuild extends Container {
     }
 }
 
-export default Neo.setupClass(InstalledBuild);
+export default Neo.setupClass(InstalledBuildContainer);
