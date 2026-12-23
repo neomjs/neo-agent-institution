@@ -546,7 +546,7 @@ apps/agentos/view/fleet/goldenpath/ObservatoryWellsContainer.mjs
     d76233700867a9e57b44fda85b709c129cc55998
 
 apps/agentos/view/fleet/health/Container.mjs
-    a36af6c61b146fff9f8fe4785170b309f4012b48
+    44035971468e7f6f3d4f55de3afe52436c55d6c7
 
 apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56

@@ -180,7 +180,7 @@ test.describe('AgentOS Fleet Manager — sleeping seats & sleep/wake controls (#
                 wakeEarly     : false
             });
 
-            // Roster card, HealthBar, detail dot/ledger, and sleep panel all reflect Ada's sleeping state (#1292)
+            // Roster card, HealthBar, detail dot/ledger, and sleep panel all reflect Ada's sleeping state
             await expect(adaCard.locator('.fm-card-sleep')).toBeVisible();
             await expect(adaCard.locator('.fm-card-sleep')).toContainText('early wakes muted');
             await expect(adaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-sleeping/);

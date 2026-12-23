@@ -723,7 +723,7 @@ test.describe('Fleet roster — the animated store-driven list: sorters rank, fi
         const store = makeStore(roster(['ok', 'ok', 'idle', 'off'])),
               bar   = Neo.create(HealthBar, {appName, store});
 
-        // five permanent swatches visible while awake; resting `sleeping` swatch starts hidden at 0 (#246, #1292)
+        // five permanent swatches visible while awake; resting `sleeping` swatch starts hidden at 0
         expect(bar.items.map(sw => sw.state)).toEqual(['ok', 'idle', 'sleeping', 'wedged', 'limited', 'off']);
         expect(bar.items.filter(sw => !sw.hidden).map(sw => sw.state)).toEqual(['ok', 'idle', 'wedged', 'limited', 'off']);
         expect(swatchOf(bar, 'sleeping').hidden).toBe(true);
@@ -768,7 +768,7 @@ test.describe('Fleet roster — the animated store-driven list: sorters rank, fi
         expect(swatchOf(bar, 'ok').count).toBe(1);
 
         // a sleep-only change moves a running seat from working → sleeping (calm nominal, swatch revealed)
-        // and back to working (swatch hidden again at 0) without rebuilding swatch instances (#1292)
+        // and back to working (swatch hidden again at 0) without rebuilding swatch instances
         store.items[1].set({sleep: {wakeAt: '2026-12-23T18:00:00.000Z', source: 'seat_sleep'}});
         expect(bar.items.map(sw => sw.id)).toEqual(idsBefore);
         expect(swatchOf(bar, 'ok').count).toBe(0);

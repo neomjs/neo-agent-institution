@@ -101,7 +101,7 @@ test.describe('AgentOS Fleet Manager — sleeping seat display (#1239)', () => {
         await expect(firstBadge).toContainText('budget');
         await expect(firstBadge).toContainText('early wakes muted');
 
-        // Running sleeping seats show steady sleeping dot + word, never pulsing green working (#1292)
+        // Running sleeping seats show steady sleeping dot + word, never pulsing green working
         await expect(adaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-sleeping/);
         await expect(adaCard.locator('.fm-state-dot')).not.toHaveClass(/fm-state-ok|fm-live/);
         await expect(adaCard.locator('.fm-card-state')).toHaveText('sleeping');

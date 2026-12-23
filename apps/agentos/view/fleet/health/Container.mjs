@@ -5,8 +5,8 @@ import SourceHealth from '../../../util/SourceHealth.mjs';
 /**
  * Canonical category order for the health summary: the five permanent questions an operator asks of
  * a seat (working · idle · stuck · rate-limited · offline) plus the resting `sleeping` bucket, which
- * renders only while at least one seat is sleeping so awake rosters keep the compact five-swatch bar
- * (`#246`, `#1292`). Why a seat is offline is its row's detail, never a bucket. One vocabulary shared
+ * renders only while at least one seat is sleeping so awake rosters keep the compact five-swatch bar.
+ * Why a seat is offline is its row's detail, never a bucket. One vocabulary shared
  * with {@link HealthSwatch} / {@link StateDot}.
  * @type {String[]}
  */
