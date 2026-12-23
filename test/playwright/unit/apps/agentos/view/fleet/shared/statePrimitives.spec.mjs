@@ -31,6 +31,7 @@ test.describe('Fleet cockpit StateDot — session-state token mapping + reduced-
     test('stateToken maps each session state to its --fm-state-* token (session state, never identity)', () => {
         expect(stateToken('ok')).toBe('--fm-state-ok');
         expect(stateToken('idle')).toBe('--fm-state-idle');
+        expect(stateToken('sleeping')).toBe('--fm-state-sleeping');
         expect(stateToken('wedged')).toBe('--fm-state-wedged');
         expect(stateToken('limited')).toBe('--fm-state-limited');
         expect(stateToken('off')).toBe('--fm-state-off');
@@ -48,6 +49,7 @@ test.describe('Fleet cockpit StateDot — session-state token mapping + reduced-
 
     test('stateClass is the token minus the custom-property prefix — the class the CSS token binding keys on', () => {
         expect(stateClass('ok')).toBe('fm-state-ok');
+        expect(stateClass('sleeping')).toBe('fm-state-sleeping');
         expect(stateClass('wedged')).toBe('fm-state-wedged');
         expect(stateClass('starting')).toBe('fm-state-starting');
         expect(stateClass('stopping')).toBe('fm-state-stopping');

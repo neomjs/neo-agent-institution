@@ -9,10 +9,10 @@ engine
     896c8467eafe899a193ed851d038548659de85b3
 
 apps/agentos/CARD-CONTRACT.md
-    340c5112c422dd2aa311411e363f62d1b552adc9
+    f2c5b97a8a32db9a7180316c8483a7d6776caaf4
 
 apps/agentos/TOKENS.md
-    95d39255c00dfc817a69ac7fb943a12e4117fede
+    d1cf22ed5739c3f61494aa84f9cc1691b6c74b10
 
 apps/agentos/VisualSystem.md
     30faefa3bd3092833129dfb445e589d4dee15550
@@ -363,7 +363,7 @@ apps/agentos/util/SetupAsks.mjs
     ea5628217b65c9c9faf4ef75017a8e022e19732f
 
 apps/agentos/util/SourceHealth.mjs
-    f596b49579472a667480bad7a0f0975276efb5ec
+    1738d9057112b4c5ee566a4ad0f0886bddaab87f
 
 apps/agentos/util/SpineAction.mjs
     ff9fc70ac251297a94fb6cf2d8c7cbdd47112647
@@ -456,7 +456,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     21b3a2175506acd766eecabc433efdbffd7ec71c
 
 apps/agentos/view/fleet/detail/Container.mjs
-    82fc01103d22546203b6a3182a610f2662e8c34f
+    fe547d11ef7cd82e9cdd882e8aa37d48877211ca
 
 apps/agentos/view/fleet/detail/Controller.mjs
     7a5a0008a691091c76b15b279fa2c797ca54e059
@@ -546,7 +546,7 @@ apps/agentos/view/fleet/goldenpath/ObservatoryWellsContainer.mjs
     d76233700867a9e57b44fda85b709c129cc55998
 
 apps/agentos/view/fleet/health/Container.mjs
-    764854639af55ae38894f7221c92a8a9ad055818
+    44035971468e7f6f3d4f55de3afe52436c55d6c7
 
 apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56
@@ -669,7 +669,7 @@ apps/agentos/view/fleet/shared/GitIdentityContainer.mjs
     6f377c4b232f35437e6253ac03e56d1b7cdd49a0
 
 apps/agentos/view/fleet/shared/StateDotComponent.mjs
-    d4f29a1f6c5178d06771cd2841ce7702e0c22de0
+    980f5d808c401f13e4e7bc3e83e02dde47a42cf8
 
 apps/agentos/view/fleet/tasks/Container.mjs
     778b5a3a7eaf3eff5c48b7a7cd44a21504c69d5a
@@ -759,7 +759,7 @@ resources/css/src/apps/agentos/fleet/detail/AgentReposContainer.css
     e94593ffb3e2c38a5675e9c9a06c0e71cbf358c6
 
 resources/css/src/apps/agentos/fleet/detail/Container.css
-    64ceb0e7dfcb38d515d80972208d0189c38ca3a6
+    d1e81e3f0a887290903d34a5d1ce314fdf12aec3
 
 resources/css/src/apps/agentos/fleet/detail/ParticipationContainer.css
     101e96244d53a58078db0d2edbeb976aee34d5a9
@@ -786,7 +786,7 @@ resources/css/src/apps/agentos/fleet/detail/SeatRuntimeContainer.css
     124c596501772e5bf99086b673eac9924bc85dc0
 
 resources/css/src/apps/agentos/fleet/detail/SeatSleepContainer.css
-    81eadb56e11e1cbcc9fdcbee2de87a82a2c9a189
+    8001fbae3d46fd54ee7cf1f4d4619d967fa67b2e
 
 resources/css/src/apps/agentos/fleet/goldenpath/Container.css
     dfa7158c05ade82f8e247e77eb1f1ed720e51695
@@ -801,7 +801,7 @@ resources/css/src/apps/agentos/fleet/health/Container.css
     f4eb53a5c6c77bd5afcc1eaca3f8a239de75a849
 
 resources/css/src/apps/agentos/fleet/health/SwatchComponent.css
-    6250d529db45caf4e535d8279d9f5b3cc738c538
+    955b23bc1cceaf8dd716d8296ccc28790982973c
 
 resources/css/src/apps/agentos/fleet/instances/AddAgentForm.css
     56ab29b5258cec79536a955a0b4ef67a40708e10
@@ -855,7 +855,7 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
-    2ee7ffb5e2f589d854e0cd304ab2fdbb77e6fa2a
+    ef211a6e0b3eb2fbd9b854def866ef48bcfcc9d4
 
 resources/css/src/apps/agentos/fleet/roster/peer/CardComponent.css
     e5605cd82b7da61640b0e2be8341a6e7ce5a490c
@@ -870,7 +870,7 @@ resources/css/src/apps/agentos/fleet/shared/GitIdentityContainer.css
     fafa94378a18a73cdc20b39e607f361ecc893a7c
 
 resources/css/src/apps/agentos/fleet/shared/StateDotComponent.css
-    3a5973a67fb554173d0bd3f8afc585031c181a46
+    a7800d5163588ae3590f17e8eb551fd313e2f293
 
 resources/css/src/apps/agentos/fleet/tasks/Container.css
     f214b01fbd9bee2ceef9b3f67bae820d12eb4e8c
@@ -906,7 +906,7 @@ resources/css/theme-neo/apps/agentos/Global.css
     5ed662d126821993b5c84570c1af11ab1c0fc291
 
 resources/css/theme-neo/apps/agentos/Viewport.css
-    c7ddd2e5bf961252d0d6691116234d8da96aaeb4
+    dc796acba888e24b56ee4a6c3021932aa15f3930
 
 resources/css/theme-neo/apps/agentos/childapps/missioncontrol/Viewport.css
     1f57eea5f4e5fb1e31c1a63f11f5e639f265619d
