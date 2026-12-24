@@ -31,17 +31,18 @@ class BrainHealthRead extends Base {
      * @summary The shell transport fact's full key set, every leaf `null`: the provider's declaration and the
      * "no fact" value. `setData` drills an object into leaf paths, and a key declared `null` stops the leaf
      * bubble on its first real answer, so the key set is declared and written in full ({@link #transportOf}).
-     * @returns {{elapsedMs: null, error: null, fleetPort: null, mode: null, phase: null, reason: null, since: null, up: null}}
+     * @returns {{docker: null, elapsedMs: null, error: null, fleetPort: null, mode: null, phase: null, reason: null, since: null, up: null}}
      */
     static blankTransport() {
-        return {elapsedMs: null, error: null, fleetPort: null, mode: null, phase: null, reason: null, since: null, up: null}
+        return {docker: null, elapsedMs: null, error: null, fleetPort: null, mode: null, phase: null, reason: null, since: null, up: null}
     }
 
     /**
      * @summary The answer's transport fact in its full key set: every key the previous fact held is
      * overwritten, so none survives into the next one. No fact (a plain browser, a failed pull) is the blank.
      * @param {Object|null} response The lifecycle owner's `{state, cause, transport?}` payload.
-     * @returns {Object} A `starting` fact (`phase`, `reason`, `since`, `elapsedMs`) or a `settled` one
+     * @returns {Object} A `starting` fact (`phase`, `reason`, `since`, `elapsedMs`, and `docker: false` when a silent local
+     *     plane meets a Docker that isn't running) or a `settled` one
      *     (`phase`, `mode`, `up`, `fleetPort`, `reason`, `error`), the other keys `null`.
      */
     static transportOf(response) {

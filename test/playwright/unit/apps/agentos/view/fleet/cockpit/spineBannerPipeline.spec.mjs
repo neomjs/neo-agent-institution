@@ -441,7 +441,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
 
         expect(provider.data.daemonState).toBeNull();
         expect(provider.data.shellTransport).toEqual({
-            elapsedMs: null, error: null, fleetPort: null, mode: null, phase: 'starting', reason: null, since: null, up: null
+            docker: null, elapsedMs: null, error: null, fleetPort: null, mode: null, phase: 'starting', reason: null, since: null, up: null
         });
         expect(verdictOf(provider.data).title).toContain('Fleet transport starting');
 
@@ -454,7 +454,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
         // an UNCHANGED fact keeps the provider truth deep-equal — the engine provider\'s equality
         // gate is what turns "no data change" into "no repaint"; the input-side invariant is ours
         host.applyBrainHealth({state: null, transport: {...fact}});
-        expect(provider.data.shellTransport).toEqual({elapsedMs: null, error: null, since: null, ...fact})
+        expect(provider.data.shellTransport).toEqual({docker: null, elapsedMs: null, error: null, since: null, ...fact})
     });
 
     /**
@@ -1049,7 +1049,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
                 host.applyBrainHealth({state: 'running', transport: {error: null, fleetPort: 8083, mode: 'plane-attach', phase: 'settled', reason: null, up: true}});
 
                 expect(provider.getData('shellTransport')).toEqual({
-                    elapsedMs: null, error: null, fleetPort: 8083, mode: 'plane-attach', phase: 'settled', reason: null, since: null, up: true
+                    docker: null, elapsedMs: null, error: null, fleetPort: 8083, mode: 'plane-attach', phase: 'settled', reason: null, since: null, up: true
                 });
 
                 // a failed pull drops the fact: without a shell story, the roster read speaks for itself again

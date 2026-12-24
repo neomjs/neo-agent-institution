@@ -124,6 +124,7 @@ import {settleSeatRoot, writeSeatRootRecord}                                    
 import {findFleetWriters, runSeatMoveStep, seatMoveBootHold, settleSeatRootMove}                    from './seatRootMove.mjs';
 import {SEAT_RENAME_CHANNELS, createSeatRenameBroker, createSeatRenameRuntime}                     from './seatRenameBroker.mjs';
 import {SEAT_ROOT_CHANNELS, createSeatRootBroker, createSeatRootRuntime}                           from './seatRootBroker.mjs';
+import {probeDocker}                                                                                from './dockerProbe.mjs';
 import {CONFIG_SOURCE_PATH, SETUP_CHANNELS, createSetupBroker, loadSetupModules, resolveSetupRoots} from './setupBroker.mjs';
 import {
     WAKE_RECEIVER_LAUNCH_AGENT,
@@ -191,6 +192,8 @@ smokeRoot && app.setPath('userData', path.join(smokeRoot, 'userData'));
 let
     agentosRuntimeRoot     = null,
     brainBootPromise       = Promise.resolve(null),
+    // The question to Docker a silent local plane raised, while it is open.
+    dockerProbe            = null,
     finishCockpitMounted   = null,
     fleetCapabilityPromise = null,
     // Ends a boot still waiting for a slow Fleet, so quitting never waits on a child that never answers.
@@ -1472,6 +1475,19 @@ async function bootProductBrain() {
             onPlaneStarting: fact => {
                 uiTransportFact = fact;
                 console.log(`HARNESS_BRAIN_PLANE_STARTING plane at ${plan.planeBase} not reachable at boot; re-probing while Agent OS starts`)
+            },
+            onPlaneSilent  : () => {
+                dockerProbe ??= probeDocker({planeBase: plan.planeBase, runtimeRoot: agentosRuntimeRoot}).catch(() => null).then(docker => {
+                    dockerProbe = null;
+
+                    if (uiTransportFact?.reason === 'plane-starting') {
+                        if (docker === false && uiTransportFact.docker !== false) {
+                            console.log(`HARNESS_BRAIN_DOCKER_DOWN Docker is not running on this machine, and the plane at ${plan.planeBase} is a local one`)
+                        }
+
+                        uiTransportFact = {...uiTransportFact, docker}
+                    }
+                })
             },
             planeConfig    : launchedPlane,
             probe          : probePlaneCredential,

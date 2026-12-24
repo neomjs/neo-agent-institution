@@ -556,6 +556,7 @@ function abortableWait(ms, signal) {
  * @param {String} options.mode The boot plan's mode (`'plane-attach'|'attach'|'own'`).
  * @param {Function} [options.now=Date.now] Clock seam for tests.
  * @param {Function} [options.onPlaneStarting] Called when entering `plane-starting`.
+ * @param {Function} [options.onPlaneSilent] Called after each re-probe nobody answered. The wait doesn't wait for it.
  * @param {Object|null} [options.planeConfig=null] The stored plane record (`launchedPlaneRecord`).
  * @param {Function|null} [options.probe=null] `probePlaneCredential`.
  * @param {Number} [options.retryMs=PLANE_STARTING_RETRY_MS] Delay after each settled probe before the next.
@@ -569,6 +570,7 @@ export async function bootFleetWithPlaneRecovery({
     children = null,
     mode,
     now = Date.now,
+    onPlaneSilent = () => {},
     onPlaneStarting = () => {},
     planeConfig = null,
     probe = null,
@@ -638,6 +640,10 @@ export async function bootFleetWithPlaneRecovery({
 
             if (signal?.aborted) {
                 break
+            }
+
+            if (cause === 'plane-unreachable') {
+                onPlaneSilent()
             }
 
             if (answer?.verdict === 'accepted' && cause === 'plane-refused') {

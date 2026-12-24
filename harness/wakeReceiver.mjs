@@ -127,9 +127,8 @@ function parsePlist(xml) {
  * installs. An absent or unparsable plane base is not local.
  * @param {String} [planeBase]
  * @returns {Boolean}
- * @private
  */
-function isLocalPlane(planeBase) {
+export function isLocalPlane(planeBase) {
     try {
         return LOCAL_HOSTS.includes(new URL(planeBase).hostname)
     } catch {
