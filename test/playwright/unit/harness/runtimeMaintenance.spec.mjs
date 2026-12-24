@@ -213,12 +213,18 @@ test.describe('harness/runtimeMaintenance — actual guarded retirement', () => 
 
     test('a pass whose await never settles releases both leases at its deadline and names the step', async () => {
         const lease = path.join(directory, references.RUNTIME_REFERENCE_LEASE);
-        let entered, later;
-        const result = await retireRuntimeGenerations({...options(), deadlineMs: 200}, {transactionFn, inspectProcesses: () => {
-            entered = fs.readFile(lease, 'utf8');
-            later   = new Promise(resolve => setTimeout(resolve, 100)).then(() => fs.readFile(lease, 'utf8'));
-            return new Promise(() => {});
-        }});
+        let entered, later, strike;
+        const result = await retireRuntimeGenerations({...options(), deadlineMs: 200}, {
+            transactionFn,
+            inspectProcesses: () => {
+                entered = fs.readFile(lease, 'utf8');
+                later   = new Promise(resolve => setTimeout(resolve, 100)).then(() => fs.readFile(lease, 'utf8'));
+                later.then(strike, strike);
+                return new Promise(() => {})
+            },
+            // The deadline strikes once the lease was read twice: on a slow machine a clock would end the pass before.
+            setTimeoutFn: (callback, ms) => { if (ms === 200) strike = callback; return 0 }
+        });
         expect(result).toMatchObject({state: 'deferred', reason: 'pass-deadline', phase: {step: 'census', id: unused.value.id}});
         // A stuck step does not pulse: the lease's lastPulse stays where the pass last made progress.
         expect(JSON.parse(await later).lastPulse).toBe(JSON.parse(await entered).lastPulse);
