@@ -194,7 +194,7 @@ function coldFallbackFor(transport) {
             if (transport.docker === false && seconds >= DOCKER_DOWN_SECONDS) {
                 return {
                     cause: null,
-                    lead : 'Docker is not running on this machine, and a local Agent OS runs in it. Start Docker; the Fleet joins by itself.',
+                    lead : 'Docker is not running on this machine, and a local Agent OS needs it. Start Docker; the Fleet joins by itself.',
                     text : `Docker not running · ${waited}`
                 }
             }

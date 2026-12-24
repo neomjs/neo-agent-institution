@@ -855,7 +855,7 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             const at60s = at(60_000, false);
 
             expect(at60s.text).toBe('Docker not running · 60 s');
-            expect(at60s.lead).toBe('Docker is not running on this machine, and a local Agent OS runs in it. Start Docker; the Fleet joins by itself.');
+            expect(at60s.lead).toBe('Docker is not running on this machine, and a local Agent OS needs it. Start Docker; the Fleet joins by itself.');
             expect(at60s.title).toBe(at60s.lead);
             expect(at60s.action).toBeNull();
             expect(at60s.kind).toBe('cold');
