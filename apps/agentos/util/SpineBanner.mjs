@@ -115,6 +115,12 @@ const PLANE_REFUSALS = Object.freeze({
 const PLANE_SILENT_SECONDS = 180;
 
 /**
+ * How long a stored plane is silent at boot before the `plane-starting` pill blames a Docker that isn't running.
+ * @type {Number}
+ */
+const DOCKER_DOWN_SECONDS = 60;
+
+/**
  * Maximum duration (in ms) for a plane outage that opens and closes within one cockpit refresh
  * cycle (`LivenessCadence.DEFAULT_INTERVALS`, 60 s). Longer outages are already named while down.
  * @type {Number}
@@ -180,20 +186,31 @@ function coldFallbackFor(transport) {
         }
 
         if (transport.reason === 'plane-starting') {
-            if (seconds >= PLANE_SILENT_SECONDS) {
-                const minutes = Math.floor(seconds / 60);
+            const
+                silent = seconds >= PLANE_SILENT_SECONDS,
+                waited = silent ? `${Math.floor(seconds / 60)} min` : `${seconds} s`;
 
+            // at login Docker itself needs up to a minute, and until then "starting" is the true word
+            if (transport.docker === false && seconds >= DOCKER_DOWN_SECONDS) {
                 return {
                     cause: null,
-                    lead : `Your Agent OS has not answered for ${minutes} min. Start it, or connect to another; the Fleet joins by itself when it answers.`,
-                    text : `Agent OS not answering · ${minutes} min`
+                    lead : 'Docker is not running on this machine, and a local Agent OS needs it. Start Docker; the Fleet joins by itself.',
+                    text : `Docker not running · ${waited}`
+                }
+            }
+
+            if (silent) {
+                return {
+                    cause: null,
+                    lead : `Your Agent OS has not answered for ${waited}. Start it, or connect to another; the Fleet joins by itself when it answers.`,
+                    text : `Agent OS not answering · ${waited}`
                 }
             }
 
             return {
                 cause: null,
                 lead : `Your Agent OS has not answered yet. The Fleet joins by itself when it does.${longer}`,
-                text : `Agent OS starting · ${seconds} s`
+                text : `Agent OS starting · ${waited}`
             }
         }
 

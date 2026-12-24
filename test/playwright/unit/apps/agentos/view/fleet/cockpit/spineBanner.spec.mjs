@@ -843,6 +843,30 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             expect(at(25 * 60_000 + 59_000).text).toBe('Agent OS not answering · 25 min')
         });
 
+        test('plane-starting with Docker down (#1296): from a minute on the pill names Docker and the next step, before that and for every other answer the words stay', () => {
+            const at = (elapsedMs, docker) => SpineBanner.deriveSpineBanner({
+                grid     : {state: 'cold', connection: {state: 'connecting'}},
+                stream   : {state: 'cold'},
+                transport: {docker, elapsedMs, phase: 'starting', reason: 'plane-starting', since: 1_000}
+            });
+
+            expect(at(59_999, false).text).toBe('Agent OS starting · 59 s');
+
+            const at60s = at(60_000, false);
+
+            expect(at60s.text).toBe('Docker not running · 60 s');
+            expect(at60s.lead).toBe('Docker is not running on this machine, and a local Agent OS needs it. Start Docker; the Fleet joins by itself.');
+            expect(at60s.title).toBe(at60s.lead);
+            expect(at60s.action).toBeNull();
+            expect(at60s.kind).toBe('cold');
+            expect(at(14 * 60_000, false).text).toBe('Docker not running · 14 min');
+
+            for (const docker of [null, undefined]) {
+                expect(at(60_000, docker).text).toBe('Agent OS starting · 60 s');
+                expect(at(180_000, docker).text).toBe('Agent OS not answering · 3 min')
+            }
+        });
+
         test('a starting transport outranks a cold grid connection verdict even before the 15s slow window', () => {
             const preWindow = SpineBanner.deriveSpineBanner({
                 grid     : {state: 'cold', connection: {state: 'timeout', reason: 'read timed out'}},

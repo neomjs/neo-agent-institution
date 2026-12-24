@@ -414,6 +414,7 @@ test.describe('harness pack stage', () => {
             'codexWakeArtifact.mjs',
             'contentPolicy.mjs',
             'credentialPrompt.mjs',
+            'dockerProbe.mjs',
             'externalPeers.mjs',
             'fixturePlane.mjs',
             'fleetCapability.mjs',

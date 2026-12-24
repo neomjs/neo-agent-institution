@@ -1844,6 +1844,48 @@ test.describe('transport starting fact & plane-starting recovery (#735, #739)', 
         expect(clock, 'the wait outlived the 180 s it used to end at').toBe(205_000)
     });
 
+    test('#1296: each unanswered re-probe says so, and the wait goes on without waiting for whoever listens', async () => {
+        let attemptCount = 0,
+            clock        = 0;
+
+        const
+            silentAt     = [],
+            // the boot's own typing probe, two silent re-probes, one the plane refuses while it comes up, then the plane
+            probeAnswers = [{verdict: 'unreachable'}, {verdict: 'unreachable'}, {verdict: 'unreachable'}, null, {verdict: 'accepted', identity: '@ada'}];
+
+        const result = await bootFleetWithPlaneRecovery({
+            mode         : 'plane-attach',
+            now          : () => clock,
+            onPlaneSilent: () => {
+                silentAt.push(clock);
+                return new Promise(() => {})
+            },
+            planeConfig  : {bearer: 'pat-secret', identity: '@ada', planeBase: 'http://127.0.0.1:8080'},
+            probe        : async () => probeAnswers.shift(),
+            sleep        : async ms => {clock += ms},
+            spawnAttempt : async () => {
+                attemptCount++;
+                const child = createFakeChild({pid: 6100 + attemptCount});
+
+                return attemptCount === 1
+                    ? {
+                        awaitReady: async () => {
+                            child.exitCode = 1;
+                            queueMicrotask(() => child.emit('close', 1, null));
+                            throw new Error('fleet transport exited before readiness (code=1)')
+                        },
+                        child,
+                        lastLine: () => '[fleet] plane unreachable'
+                    }
+                    : {awaitReady: async () => {}, child}
+            }
+        });
+
+        expect(result.ok).toBe(true);
+        expect(silentAt).toEqual([5_000, 10_000]);
+        expect(clock).toBe(20_000)
+    });
+
     test('#847: quit ends a silent wait with the boot\'s plane-unreachable refusal', async () => {
         let sleeps = 0;
 
