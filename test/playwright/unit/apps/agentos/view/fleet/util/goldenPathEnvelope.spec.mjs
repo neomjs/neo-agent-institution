@@ -157,10 +157,9 @@ test.describe('goldenPathEnvelope — one closed shape, one currency', () => {
         expect(landed.capability.reason, 'the degraded reason does not outlive its read').toBeNull();
         expect(GoldenPathEnvelope.currency(landed)).toBe('current');
 
-        // the control, and the sunset trigger: once the engine rebuilds an ancestor through a `null`
-        // block, this arm fails and the landing no longer needs to close absent blocks
-        expect(rawIn.data.goldenPathEnvelope.route, 'the null route stops the ancestor rebuild').toBeNull();
-        expect(rawIn.data.goldenPathEnvelope.capability.reason, 'and an omitted key keeps its old value').toBe('route-sidecar-missing');
+        // Engine `neomjs/neo#24885` (`4a7a3728e1`) retired the null-parent ancestor-rebuild stall;
+        // `ClosedShape` remains required because an omitted wire key still retains its stale value
+        expect(rawIn.data.goldenPathEnvelope.capability.reason, 'an omitted key keeps its old value').toBe('route-sidecar-missing');
 
         landedIn.destroy();
         rawIn.destroy()
