@@ -157,8 +157,7 @@ test.describe('goldenPathEnvelope — one closed shape, one currency', () => {
         expect(landed.capability.reason, 'the degraded reason does not outlive its read').toBeNull();
         expect(GoldenPathEnvelope.currency(landed)).toBe('current');
 
-        // Engine `neomjs/neo#24885` (`4a7a3728e1`) retired the null-parent ancestor-rebuild stall;
-        // `ClosedShape` remains required because an omitted wire key still retains its stale value
+        // `ClosedShape` stays required because an omitted wire key keeps its prior leaf value
         expect(rawIn.data.goldenPathEnvelope.capability.reason, 'an omitted key keeps its old value').toBe('route-sidecar-missing');
 
         landedIn.destroy();
