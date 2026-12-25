@@ -141,9 +141,10 @@ async function newestRecord({setupRoot, record, fsModule}) {
  * @param {String|null} [options.refusalReason=null] Explicit runtime-verification refusal reason when the packaged generation is rejected.
  * @param {Object} [options.fsModule=fs]
  * @param {Function} [options.now=Date.now]
+ * @param {Object|null} [options.persistenceTracker=null] Optional first-persistence tracker observing `verify` writes and evaluations.
  * @returns {Object} One handler per {@link SETUP_CHANNELS} key: `(event, request) => Promise<Object>`.
  */
-export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, fsModule = fs, now = Date.now}) {
+export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, fsModule = fs, now = Date.now, persistenceTracker = null}) {
     const
         refuse    = (reason, extra = {}) => ({ok: false, reason, ...extra}),
         layoutFor = cli => cli.hostLayout({stateRoot, ...(homeDir ? {homeDir} : {})});
@@ -235,18 +236,23 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
         } else {
             const resumed = await newestRecord({setupRoot, record: recordModule, fsModule});
 
+            let origin;
+
             if (resumed) {
-                ({record, recordPath} = resumed)
+                ({record, recordPath} = resumed);
+                origin = 'resumed'
             } else {
                 const runId = randomUUID();
 
                 record     = recordModule.createSetupRecord({runId, target: targetOf(null), recipeVersion: recipe.RECIPE_VERSION, now});
                 recordPath = recordModule.setupRecordPath(setupRoot, runId);
-                await hostEffects.persistSetupRecord(recordPath, record, host)
+                await hostEffects.persistSetupRecord(recordPath, record, host);
+                origin = 'created'
             }
 
             // bound once the record is on disk: a rejected first write binds nothing
-            boundRecordPath = recordPath
+            boundRecordPath = recordPath;
+            persistenceTracker?.recordRunOrigin(origin)
         }
 
         const
@@ -290,6 +296,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
         );
 
         boundRecordPath = recordPath;
+        persistenceTracker?.recordRunOrigin('fresh-restart');
 
         return heldPath ? path.basename(heldPath, '.json') : null
     }
@@ -359,7 +366,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                 return await serialize(async () => {
                     request?.fresh && (retired.retiredRunId = await startFreshRun(admitted.modules, requested));
 
-                    return {ok: true, evaluation: (await settleThenEvaluate(admitted.modules, requested)).evaluation, ...retired}
+                    const {evaluation, resolved} = await settleThenEvaluate(admitted.modules, requested);
+
+                    persistenceTracker?.observeEvaluation({record: resolved.record, evaluation});
+
+                    return {ok: true, evaluation, ...retired}
                 })
             } catch (error) {
                 return refuse(`the recipe could not be evaluated: ${error.message}`, retired)
@@ -490,12 +501,26 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         layout                             = layoutFor(cli),
                         reported                           = [];
 
-                    if (newAttempt && !evaluation.steps.find(step => step.effectId === effectId)?.exits?.includes(verify.VERIFY_EXITS.newAttempt)) {
-                        return refuse(`new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`, {effectId})
+                    if (effectId === 'verify') {
+                        persistenceTracker?.observeEvaluation({record, evaluation})
                     }
 
+                    if (newAttempt && !evaluation.steps.find(step => step.effectId === effectId)?.exits?.includes(verify.VERIFY_EXITS.newAttempt)) {
+                        const reason = `new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`;
+
+                        if (effectId === 'verify') {
+                            persistenceTracker?.observeVerifyRefusal({evaluation, reason, record})
+                        }
+
+                        return refuse(reason, {effectId})
+                    }
+
+                    const effectHost = effectId === 'verify' && persistenceTracker
+                        ? {...host, fsModule: persistenceTracker.wrapVerifyFs({fsModule: host.fsModule, recordPath})}
+                        : host;
+
                     const performed = await orchestration.performEffects({
-                        record, recordPath, host, layout, target, evaluation,
+                        record, recordPath, host: effectHost, layout, target, evaluation,
                         configSourcePath,
                         newAttempt,
                         effectIds: [effectId],
@@ -507,13 +532,36 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         moved     = receiptOf(performed) !== receiptOf(record);
 
                     if (reported.length > 0 && !moved) {
-                        return refuse(reported.join('; '), {effectId})
+                        const reason = reported.join('; ');
+
+                        if (effectId === 'verify') {
+                            persistenceTracker?.observeVerifyRefusal({evaluation, reason, record: performed})
+                        }
+
+                        return refuse(reason, {effectId})
                     }
 
-                    return {ok: true, evaluation: await evaluateRun(admitted.modules, {...resolved, record: performed})}
+                    const postEvaluation = await evaluateRun(admitted.modules, {...resolved, record: performed});
+
+                    if (effectId === 'verify') {
+                        persistenceTracker?.observeVerifyOutcome({
+                            evaluation: postEvaluation,
+                            moved,
+                            record    : performed,
+                            reported
+                        })
+                    }
+
+                    return {ok: true, evaluation: postEvaluation}
                 })
             } catch (error) {
-                return refuse(`${effectId} could not run: ${error.message}`, {effectId})
+                const reason = `${effectId} could not run: ${error.message}`;
+
+                if (effectId === 'verify') {
+                    persistenceTracker?.observeVerifyRefusal({error, reason})
+                }
+
+                return refuse(reason, {effectId})
             }
         },
 
