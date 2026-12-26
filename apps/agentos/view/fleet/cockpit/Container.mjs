@@ -1,27 +1,18 @@
-import ActivityStream         from '../activity/Container.mjs';
-import AgentDetail            from '../detail/Container.mjs';
+import CockpitPaneCatalog     from '../../../util/CockpitPaneCatalog.mjs';
+import CockpitPerspectives    from '../../../util/CockpitPerspectives.mjs';
+import CockpitStateProvider   from './StateProvider.mjs';
 import Container              from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import ControlToolbar         from './ControlToolbar.mjs';
 import DockDropIndicators     from '../../../../../node_modules/neo.mjs/src/dashboard/dock/interaction/DropIndicators.mjs';
 import DockPreview            from '../../../../../node_modules/neo.mjs/src/dashboard/dock/interaction/Preview.mjs';
+import DockService            from '../../../../../node_modules/neo.mjs/src/ai/client/DockService.mjs';
+import FleetCockpitController from './Controller.mjs';
+import LivenessCadence        from '../../../util/LivenessCadence.mjs';
+import PerspectiveLibrary     from '../../../../../node_modules/neo.mjs/src/dashboard/dock/persistence/PerspectiveLibrary.mjs';
 // NAMED registration import: the engine's dock LayoutAdapter emits `ntype: 'tab-container'` for tab zones
 // without importing the class (engine gap) — the dock consumer owns the registration, visibly, until it does.
 import TabContainer           from '../../../../../node_modules/neo.mjs/src/tab/Container.mjs';
-import CatchUpPane            from '../catchup/Container.mjs';
-import DockService           from '../../../../../node_modules/neo.mjs/src/ai/client/DockService.mjs';
 import VesselContainer        from './VesselContainer.mjs';
-import {boundAgentOsBind}     from '../instances/MenuList.mjs';
-import PerspectiveLibrary     from '../../../../../node_modules/neo.mjs/src/dashboard/dock/persistence/PerspectiveLibrary.mjs';
-import FleetCockpitController from './Controller.mjs';
-import FleetGrid              from '../roster/Container.mjs';
-import GoldenPathPane         from '../goldenpath/Container.mjs';
-import MemoriesPane           from '../memories/Container.mjs';
-import OperatorMailbox        from '../mailbox/OperatorContainer.mjs';
-import TasksPane              from '../tasks/Container.mjs';
-import CockpitStateProvider   from './StateProvider.mjs';
-import CockpitPerspectives    from '../../../util/CockpitPerspectives.mjs';
-import LivenessCadence        from '../../../util/LivenessCadence.mjs';
-import StageWindow            from '../../../util/StageWindow.mjs';
 
 /**
  * The bounded window (ms) a single liveness read gets before it is treated as a degrade.
@@ -40,9 +31,9 @@ const livenessReadTimeoutDefault = 10000;
  * with the secondary chrome panes (agent detail, perspectives) auto-hidden onto the right edge rail.
  *
  * The layout SSOT is the committed `neo.dock.zone.v1` document ({@link #dockModel}, seeded
- * from {@link module:cockpitDockDocument}); the visible tree is
- * {@link Neo.dashboard.dock.projection.LayoutAdapter}'s projection of it. The commit loop follows the proven
- * dashboard-dock pattern — a clean reducer / view-sync split:
+ * from {@link AgentOS.util.CockpitPaneCatalog} and {@link AgentOS.util.CockpitPerspectives}); the
+ * visible tree is {@link Neo.dashboard.dock.projection.LayoutAdapter}'s projection of it. The commit
+ * loop follows the proven dashboard-dock pattern — a clean reducer / view-sync split:
  * - {@link #applyDockZoneOperation} is the **reducer**: a pure `Neo.dashboard.dock.model.Operations.applyOperation` over
  *   the current document — splitter drags, cross-zone tab drops and NL-driven operations all
  *   funnel through it;
@@ -56,18 +47,18 @@ const livenessReadTimeoutDefault = 10000;
  * control-bar observers and the click-Memories verb that enters the same engine admission path.
  *
  * Reconciliation retains existing pane and tab-chrome identities; the panes are DECLARED
- * ({@link #panes} / {@link #zones}) and the engine parks a pane that leaves the tree. Runtime pane
- * state still lives on THIS owner, never only on instances: {@link #seedPane} hands a pane created
- * now the held state it reopens on, the provider bindings carry the rest, and the panes stay
+ * ({@link #panes} / {@link #perspectives}) and the engine parks a pane that leaves the tree. Runtime
+ * pane state still lives on THIS owner, never only on instances: {@link #seedPane} hands a pane
+ * created now the held state it reopens on, the provider bindings carry the rest, and the panes stay
  * layout-blind per the docking design's pane contract — ordinary configs only, no dock wiring.
  *
  * The roster data layer is ONE {@link AgentOS.store.FleetRoster} Store of
- * {@link AgentOS.model.FleetAgent} records, hosted by THIS view's `state.Provider` (`stores`
+ * {@link AgentOS.model.FleetAgent} records, hosted by the Viewport `state.Provider` (`stores`
  * block — the provider is the sharing scope and survives every re-projection; store classes are
- * never singletons). The store starts empty — nothing is seeded — the projected {@link FleetGrid}
+ * never singletons). The store starts empty — nothing is seeded — the projected roster grid
  * binds the instance via `bind: {store: 'stores.fleetRoster'}`, and {@link #loadRoster} fills it
- * with the running fleet's answer when the registry bridge wires up. The
- * activity zone composes {@link ActivityStream} → EventChip the same way ({@link #loadActivity}).
+ * with the running fleet's answer when the registry bridge wires up. The activity zone composes
+ * its stream surface the same way.
  *
  * @class AgentOS.view.fleet.cockpit.Container
  * @extends AgentOS.view.fleet.cockpit.VesselContainer
@@ -80,11 +71,7 @@ class FleetCockpit extends VesselContainer {
      * @protected
      * @static
      */
-    static paneStores = Object.freeze({
-        defineAgent: Object.freeze({instanceStore: 'fleetInstances'}),
-        detail     : Object.freeze({agentDefinitions: 'agentDefinitions', fleetTenants: 'fleetTenants', instanceStore: 'fleetInstances'}),
-        fleet      : Object.freeze({mergeQueueStore: 'fleetAwaitingMerge', peerStore: 'externalPeers'})
-    })
+    static paneStores = CockpitPaneCatalog.paneStores
 
     static config = {
         /**
@@ -98,182 +85,6 @@ class FleetCockpit extends VesselContainer {
          */
         ntype: 'fm-fleet-cockpit',
         /**
-         * Consumer identity supplements the inherited `neo-dock-workspace` override anchor.
-         * @member {String[]} cls=['fm-fleet-cockpit']
-         */
-        cls: ['fm-fleet-cockpit'],
-        /**
-         * The drill-in inspector's selected resident — OWN reactive state the view genuinely
-         * holds: a genuinely absent {@link AgentOS.view.fleet.detail.Container} pane
-         * rematerializes at this value (`null` = the honest "select an agent" empty state), and
-         * {@link #afterSetDetailRecord} pushes a LIVE pane in place. Written only through
-         * {@link #applySelection} (the one selection-write site).
-         * @member {Object|null} detailRecord_=null
-         * @reactive
-         */
-        detailRecord_: null,
-        /**
-         * The latest refused perspective switch (fail-closed VISIBLY: a refused restore must never
-         * look like a no-op) — OWN reactive state: {@link #afterSetPresetError} projects it into the
-         * perspectives drawer, and the next successful switch clears it.
-         * @member {String|null} presetError_=null
-         * @reactive
-         */
-        presetError_: null,
-        /**
-         * The cockpit's pane catalog, DECLARED: one component config per stable dock item id. The
-         * engine lowers the catalog fields (`reference`, `header.text` → `title`, `autoHidden`)
-         * into the dock document, instantiates a pane the first time the projection needs it, and
-         * parks one that leaves the tree (a released reveal, a perspective switch) — returned,
-         * never re-created. `reference` is the record's own name, lowered onto the pane.
-         *
-         * Static by construction: modules, provider bindings and string handlers. What a pane
-         * needs only at its FIRST creation is instance-bound and joins through {@link #seedPane}.
-         * @member {Object} panes
-         */
-        panes: {
-            fleet: {
-                module   : FleetGrid,
-                closable : false,
-                header   : {text: 'Fleet'},
-                reference: 'fleet-grid',
-                bind     : {
-                    adapterState      : data => data.gridAdapterState,
-                    daemonFault       : data => data.daemonFault,
-                    harnessGenerations: data => data.harnessGenerations,
-                    openWork          : data => data.openWork,
-                    planeAdmission    : data => data.planeAdmission,
-                    stageOutcome      : data => data.stageLaunch,
-                    presenceCapability: data => data.presenceCapability,
-                    store             : 'stores.fleetRoster'
-                },
-                // the bootstrap CTA (an empty fleet's path to its first agent) and the selection
-                // seam's drill (the roster controller wrote the provider truth pair; this listener
-                // drives the detail reveal)
-                listeners: {addAgentRequest: 'onAddAgentRequest', agentSelect: 'onAgentSelect', stageRequest: 'onStageRequest'}
-            },
-            stream: {
-                module   : ActivityStream,
-                header   : {text: 'Activity'},
-                reference: 'activity-stream',
-                bind     : {
-                    adapterState    : data => data.streamAdapterState,
-                    counts          : data => data.activityCounts,
-                    guidance        : data => data.activityGuidance,
-                    historyExhausted: data => data.streamHistoryExhausted,
-                    mode            : data => data.activityMode,
-                    observation     : data => data.activityObservation,
-                    store           : 'stores.fleetActivityEvents'
-                },
-                listeners: {historyRequest: 'onActivityHistoryRequest', messageOpen: 'onActivityMessageOpen', modeChange: 'onActivityModeChange'}
-            },
-            // south reading surfaces: per-agent session-summary recall, the WHAT axis of mission
-            // control, the operator's own mailbox + compose surface, and the historical Bird-View
-            // complement to the bounded Activity stream — resident tabs beside it, never rail-squeezed
-            memories: {
-                module   : MemoriesPane,
-                header   : {text: 'Memories'},
-                reference: 'memories',
-                listeners: {
-                    memoriesRequest     : 'onMemoriesRequest',
-                    sessionDetailRequest: 'onSessionDetailRequest',
-                    sessionDetailClosed : 'onSessionDetailClosed'
-                }
-            },
-            tasks: {
-                module   : TasksPane,
-                header   : {text: 'Tasks'},
-                reference: 'tasks',
-                listeners: {tasksRequest: 'onTasksRequest'}
-            },
-            operator: {
-                module   : OperatorMailbox,
-                header   : {text: 'Mailbox'},
-                reference: 'operator-mailbox',
-                bind     : {questionCount: data => data.questions},
-                listeners: {
-                    approvePublishRequest: 'onOperatorApprovePublish',
-                    compose              : 'onOperatorCompose',
-                    dropPublishRequest   : 'onOperatorDropPublish',
-                    editPublishRequest   : 'onOperatorEditPublish',
-                    inboxPageRequest     : 'onOperatorInboxPageRequest',
-                    markReadRequest      : 'onOperatorMarkRead',
-                    messageOpen          : 'onOperatorMessageOpen',
-                    openPublishSwitch    : 'onOperatorOpenPublishSwitch',
-                    resolveRequest       : 'onOperatorResolve'
-                }
-            },
-            catchUp: {
-                module   : CatchUpPane,
-                header   : {text: 'Catch up'},
-                reference: 'catch-up',
-                listeners: {
-                    historyRequest     : 'onCatchUpHistoryRequest',
-                    markCaughtUpRequest: 'onCatchUpMarkRequest',
-                    liveSurfaceRequest : 'onCatchUpLiveSurfaceRequest'
-                }
-            },
-            goldenPath: {
-                module   : GoldenPathPane,
-                header   : {text: 'Golden Path'},
-                reference: 'golden-path',
-                bind     : {envelope: data => data.goldenPathEnvelope},
-                listeners: {goldenPathRequest: 'onGoldenPathRequest'}
-            },
-            // the inspector and the invoked tools: auto-hidden onto the right edge's rail
-            detail: {
-                // EAGER by contract: the vessel layer adopts and re-adopts THIS live instance
-                // synchronously (park → window → reattach); a lazy module resolves through an async
-                // placeholder the vessel flow cannot carry
-                module    : AgentDetail,
-                // the selection and the pin are its lifecycle; a closed inspector would strand it
-                closable  : false,
-                header    : {text: 'Agent detail'},
-                reference : 'agent-detail',
-                autoHidden: true,
-                listeners : {lifecycleIntent: 'onAgentLifecycleIntent', seatRenamed: 'onSeatRenamed', seatSleepChanged: 'loadRoster'},
-                bind      : {...boundAgentOsBind, rosterState: data => data.gridAdapterState}
-            },
-            perspectives: {
-                module    : () => import('../perspectives/Container.mjs'),
-                header    : {text: 'Perspectives'},
-                reference : 'perspectives',
-                autoHidden: true,
-                bind      : {
-                    activePerspective: data => data.dock.perspective.active,
-                    perspectives     : data => data.perspectives
-                },
-                listeners : {perspectiveRequest: 'onPerspectiveRequest'}
-            },
-            // S5 define-agent (design ruling on record: rail placement, invoked-not-ambient) — the
-            // add-agent flow rides the same autoHidden tool chrome as perspectives; the pane answers
-            // to the record's own name, the former `add-agent-form` alias is gone with the resolver
-            defineAgent: {
-                module    : () => import('../instances/AddAgentForm.mjs'),
-                header    : {text: 'Add agent'},
-                reference : 'define-agent',
-                autoHidden: true,
-                bind      : {...boundAgentOsBind},
-                listeners : {agentDefinitionAccepted: 'up.onAgentDefinitionAccepted'}
-            },
-            wakeRoutes: {
-                module    : () => import('../wake/Container.mjs'),
-                header    : {text: 'Wake routes'},
-                reference : 'wakeRoutes',
-                autoHidden: true,
-                bind      : {viewerWake: data => data.viewerWake},
-                listeners : {wakeRoutesRequest: 'onWakeRoutesRequest'}
-            }
-        },
-        /**
-         * The cockpit's arrangements, DECLARED — the SSOT §01 duties (Overview · Focus · Review) as
-         * named `zones` over the one pane catalog, selected through the engine's
-         * {@link #activePerspective}. The trees and their rationale live with
-         * {@link AgentOS.util.CockpitPerspectives#declare}.
-         * @member {Object} perspectives=CockpitPerspectives.declare()
-         */
-        perspectives: CockpitPerspectives.declare(),
-        /**
          * The boot duty. The engine restores a declared name through the ordinary commit path and
          * publishes the committed one as `dock.perspective.active`, which the perspectives drawer
          * binds — a switch from any writer marks the right card.
@@ -282,44 +93,52 @@ class FleetCockpit extends VesselContainer {
          */
         activePerspective: 'Overview',
         /**
+         * Consumer identity supplements the inherited `neo-dock-workspace` override anchor.
+         * @member {String[]} cls=['fm-fleet-cockpit']
+         * @reactive
+         */
+        cls: ['fm-fleet-cockpit'],
+        /**
          * The B4÷C2 composition root: catches each card's `lifecycleIntent` and the whole-fleet
          * "▶ Start fleet" click, driving both through the C2 adapter to honest per-card
          * round-trip state. See {@link AgentOS.view.fleet.cockpit.Controller}.
          * @member {Neo.controller.Component} controller=FleetCockpitController
+         * @reactive
          */
         controller: FleetCockpitController,
         /**
+         * The drill-in inspector's selected resident — OWN reactive state the view genuinely
+         * holds: a genuinely absent {@link AgentOS.view.fleet.detail.Container} pane
+         * rematerializes at this value (`null` = the honest "select an agent" empty state), and
+         * {@link #afterSetDetailRecord} pushes a LIVE pane in place. Written only through
+         * `Controller#applySelection` (the one selection-write site).
+         * @member {Object|null} detailRecord_=null
+         * @reactive
+         */
+        detailRecord_: null,
+        /**
+         * The projected shell mounts into the declared dock host, never into the root vbox.
+         * @member {String} dockHostReference='dock-host'
+         */
+        dockHostReference: 'dock-host',
+        /**
          * A press outside the inspector's held reveal ends it and keeps the selection ({@link #onCockpitMouseDown}).
          * @member {Object} domListeners
+         * @reactive
          */
         domListeners: {mousedown: 'onCockpitMouseDown'},
         /**
-         * The end of the selection-driven inspector's reveal ({@link #onDetailRevealChange}).
-         * @member {Object} listeners
+         * Fleet is the first zero-grant consumer of the engine-owned tear-out lifecycle.
+         * @member {Boolean} enableDockTearOutLifecycle=true
          */
-        listeners: {dockRailRevealChange: 'onDetailRevealChange'},
-        /**
-         * The cockpit's state scope — shared render truths + formulas + the provider-owned
-         * stores; see {@link AgentOS.view.fleet.cockpit.StateProvider}.
-         * @member {Neo.state.Provider} stateProvider=CockpitStateProvider
-         * @reactive
-         */
-        stateProvider: CockpitStateProvider,
-        /**
-         * Vertical stack: the control bar over the dock projection (which owns the fleet-over-
-         * activity split per the committed document).
-         * @member {Object} layout={ntype:'vbox',align:'stretch'}
-         * @reactive
-         */
-        layout: {ntype: 'vbox', align: 'stretch'},
+        enableDockTearOutLifecycle: true,
         /**
          * The persistent chrome, DECLARED: the control bar ({@link AgentOS.view.fleet.cockpit.ControlToolbar})
-         * over the dock host. Static child items bind under the child provider (reviewer positive
-         * control + live re-measurement, 2026-08-29 — the earlier add()-path workaround rested on a
-         * misattributed root cause). Perspectives are applied from their drawer, never from the bar;
+         * over the dock host. Perspectives are applied from their drawer, never from the bar;
          * runtime injection stays limited to the one genuinely dynamic member, the dock projection
          * shell (document-derived, instance-bound callbacks).
          * @member {Object[]} items
+         * @reactive
          */
         items: [{
             module   : ControlToolbar,
@@ -344,15 +163,48 @@ class FleetCockpit extends VesselContainer {
             }]
         }],
         /**
-         * The projected shell mounts into the declared dock host, never into the root vbox.
-         * @member {String} dockHostReference='dock-host'
+         * Vertical stack: the control bar over the dock projection (which owns the fleet-over-
+         * activity split per the committed document).
+         * @member {Object} layout={ntype:'vbox',align:'stretch'}
+         * @reactive
          */
-        dockHostReference: 'dock-host',
+        layout: {ntype: 'vbox', align: 'stretch'},
         /**
-         * Fleet is the first zero-grant consumer of the engine-owned tear-out lifecycle.
-         * @member {Boolean} enableDockTearOutLifecycle=true
+         * The end of the selection-driven inspector's reveal ({@link #onDetailRevealChange}).
+         * @member {Object} listeners
+         * @reactive
          */
-        enableDockTearOutLifecycle: true,
+        listeners: {dockRailRevealChange: 'onDetailRevealChange'},
+        /**
+         * The cockpit's pane catalog, DECLARED: one component config per stable dock item id.
+         * Static descriptors and seed policies live in {@link AgentOS.util.CockpitPaneCatalog};
+         * instance-bound state joins on first creation through {@link #seedPane}.
+         * @member {Object} panes=CockpitPaneCatalog.declare()
+         */
+        panes: CockpitPaneCatalog.declare(),
+        /**
+         * The cockpit's arrangements, DECLARED — the SSOT §01 duties (Overview · Focus · Review) as
+         * named `zones` over the one pane catalog, selected through the engine's
+         * {@link #activePerspective}. The trees and their rationale live with
+         * {@link AgentOS.util.CockpitPerspectives#declare}.
+         * @member {Object} perspectives=CockpitPerspectives.declare()
+         */
+        perspectives: CockpitPerspectives.declare(),
+        /**
+         * The latest refused perspective switch (fail-closed VISIBLY: a refused restore must never
+         * look like a no-op) — OWN reactive state: {@link #afterSetPresetError} projects it into the
+         * perspectives drawer, and the next successful switch clears it.
+         * @member {String|null} presetError_=null
+         * @reactive
+         */
+        presetError_: null,
+        /**
+         * The cockpit's state scope — shared render truths + formulas + the provider-owned
+         * stores; see {@link AgentOS.view.fleet.cockpit.StateProvider}.
+         * @member {Neo.state.Provider} stateProvider=CockpitStateProvider
+         * @reactive
+         */
+        stateProvider: CockpitStateProvider,
         /**
          * Preserve the shipped widget-vessel URL contract while the engine remains product-neutral.
          * @member {String} tearOutHostParam='cockpitId'
@@ -361,22 +213,14 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * The capture library — a {@link Neo.dashboard.dock.persistence.PerspectiveLibrary} over a
-     * workspace-scope collection that seeds EMPTY and holds what the operator captures from the live
-     * layout. The duties are declared perspectives the engine selects, never records here;
-     * {@link #dockModel} stays the LIVE layout SSOT — a capture is a snapshot the switch restores from.
-     * @member {Neo.dashboard.dock.persistence.PerspectiveLibrary|null} perspectiveStore=null
+     * The cockpit-owned dock seam instance — the SAME `execute_dock_operation` path a live
+     * agent drives, injected into the tour runner so scripted ops and agent ops are one code
+     * path (this holder already implements the full contract: `getDockZoneDocument` /
+     * `applyDockZoneOperation` / `onDockZoneDocumentChange`).
+     * @member {Neo.ai.client.DockService|null} dockService=null
      * @protected
      */
-    perspectiveStore = null
-    /**
-     * The cap on concurrent UNDERLYING reads per surface. Above one so a permanently hung read cannot
-     * consume the last slot and stop liveness; small so a hung wire cannot accumulate. Injectable so
-     * witnesses pin it instead of inferring it.
-     * @member {Number} maxReadsInFlight=2
-     * @protected
-     */
-    maxReadsInFlight = 2
+    dockService = null
     /**
      * The interval (ms) each liveness read comes due on, keyed like
      * {@link AgentOS.util.LivenessCadence#READS}. Injectable, like the pass interval below.
@@ -392,13 +236,6 @@ class FleetCockpit extends VesselContainer {
      */
     livenessPollInterval = LivenessCadence.DEFAULT_PASS
     /**
-     * How often (ms) the liveness tick asks the shell whether the plane still admits the launched PAT
-     * ({@link AgentOS.util.PlaneCredentialCheck#recheck}). `0` disables the re-check; specs inject a short one.
-     * @member {Number} planeCredentialRecheckInterval=LivenessCadence.DEFAULT_RECHECK
-     * @protected
-     */
-    planeCredentialRecheckInterval = LivenessCadence.DEFAULT_RECHECK
-    /**
      * The bounded window (ms) ONE liveness read gets before it is treated as a degrade. Boundedness
      * is the contract — a read may fail, it may never hang — the same shape and the same reason as
      * the engine's bounded vessel admission. Injectable so specs pin a short window instead of
@@ -408,23 +245,35 @@ class FleetCockpit extends VesselContainer {
      */
     livenessReadTimeout = livenessReadTimeoutDefault
     /**
-     * Injectable connection catch-up seam, passed through to the stream consumer's `pollDigest`
-     * option when supplied. The browser page holds no plane credential BY DESIGN (mints live in
-     * transport closures), so no default exists here: compositions that own a plane-side
-     * poll-digest authority (tests, tooling hosts) inject it; every other topology renders the
-     * consumer's honest catch-up absence instead of a fabricated drain.
-     * @member {Function|null} wakePollDigest=null
-     */
-    wakePollDigest = null
-    /**
-     * The cockpit-owned dock seam instance — the SAME `execute_dock_operation` path a live
-     * agent drives, injected into the tour runner so scripted ops and agent ops are one code
-     * path (this holder already implements the full contract: `getDockZoneDocument` /
-     * `applyDockZoneOperation` / `onDockZoneDocumentChange`).
-     * @member {Neo.ai.client.DockService|null} dockService=null
+     * The cap on concurrent UNDERLYING reads per surface. Above one so a permanently hung read cannot
+     * consume the last slot and stop liveness; small so a hung wire cannot accumulate. Injectable so
+     * witnesses pin it instead of inferring it.
+     * @member {Number} maxReadsInFlight=2
      * @protected
      */
-    dockService = null
+    maxReadsInFlight = 2
+    /**
+     * The capture library — a {@link Neo.dashboard.dock.persistence.PerspectiveLibrary} over a
+     * workspace-scope collection that seeds EMPTY and holds what the operator captures from the live
+     * layout. The duties are declared perspectives the engine selects, never records here;
+     * {@link #dockModel} stays the LIVE layout SSOT — a capture is a snapshot the switch restores from.
+     * @member {Neo.dashboard.dock.persistence.PerspectiveLibrary|null} perspectiveStore=null
+     * @protected
+     */
+    perspectiveStore = null
+    /**
+     * How often (ms) the liveness tick asks the shell whether the plane still admits the launched PAT
+     * ({@link AgentOS.util.PlaneCredentialCheck#recheck}). `0` disables the re-check; specs inject a short one.
+     * @member {Number} planeCredentialRecheckInterval=LivenessCadence.DEFAULT_RECHECK
+     * @protected
+     */
+    planeCredentialRecheckInterval = LivenessCadence.DEFAULT_RECHECK
+    /**
+     * The identity of the last perspective list written into provider data — the guard that keeps
+     * {@link #publishPerspectives} idempotent across dock refreshes.
+     * @member {String|null} publishedPerspectives=null
+     */
+    publishedPerspectives = null
     /**
      * The share beat's v1 artifact: the exported perspective record as a JSON string. The v1
      * transfer boundary is the Neural Link property read (an agent on the shared heap reads
@@ -434,13 +283,15 @@ class FleetCockpit extends VesselContainer {
      * @member {String|null} sharedPerspectiveArtifact=null
      */
     sharedPerspectiveArtifact = null
-
     /**
-     * The identity of the last perspective list written into provider data — the guard that keeps
-     * {@link #publishPerspectives} idempotent across dock refreshes.
-     * @member {String|null} publishedPerspectives=null
+     * Injectable connection catch-up seam, passed through to the stream consumer's `pollDigest`
+     * option when supplied. The browser page holds no plane credential BY DESIGN (mints live in
+     * transport closures), so no default exists here: compositions that own a plane-side
+     * poll-digest authority (tests, tooling hosts) inject it; every other topology renders the
+     * consumer's honest catch-up absence instead of a fabricated drain.
+     * @member {Function|null} wakePollDigest=null
      */
-    publishedPerspectives = null
+    wakePollDigest = null
 
     /**
      * @summary The one service member the cockpit composes at construct. The layout SSOT is the
@@ -452,73 +303,6 @@ class FleetCockpit extends VesselContainer {
         super.construct(config);
 
         this.dockService = Neo.create(DockService, {})
-    }
-
-    /**
-     * @summary The first projection over the ACTIVE document and the empty capture library. The
-     * engine has seeded {@link #dockModel} by now — the active declared perspective lowered over
-     * `panes`, or a supplied document, which wins over the declaration and stays active. The
-     * cockpit is the app's main view, so its shell projects eagerly (the resident panes exist at
-     * boot, before the bridge answers) into the declared dock host's first slot, ahead of the
-     * host's persistent overlays; the engine's mount-time pass finds it there and leaves it. The
-     * duties are declared perspectives the engine selects, never records; the drawer's binding
-     * source (the projected list) is written once the library exists.
-     * @protected
-     */
-    onAfterConstructed() {
-        super.onAfterConstructed();
-
-        let me = this;
-
-        me.dockModel = CockpitPerspectives.reconcileDetailPin(me.dockModel);
-
-        me.getDockHost().insert(me.dockShellIndex, me.projectDockModel());
-        me.perspectiveStore = Neo.create(PerspectiveLibrary, {collection: CockpitPerspectives.emptyCollection()});
-        me.publishPerspectives()
-    }
-
-    /**
-     * Triggered after the detailRecord config got changed — push the LIVE detail pane in place
-     * (docked or vesseled, through the phase-blind accessor) and re-title its vessel window, which
-     * names the resident. Dock rematerialization reads the config directly at projection time.
-     * @param {Object|null} value
-     * @param {Object|null} oldValue
-     * @protected
-     */
-    afterSetDetailRecord(value, oldValue) {
-        // the record and the roster observation it was read under travel as ONE write: a re-seat
-        // inside an admission carries the admission's clock, so the pane never renders a new
-        // record against the previous roster's instant
-        oldValue !== undefined && this.getAgentDetailPane()?.set({
-            record          : value ?? null,
-            rosterObservedAt: this.getController()?.rosterObservedAt ?? null
-        });
-        this.pushVesselTitles()
-    }
-
-    /**
-     * Triggered after the presetError config got changed — the drawer names the refusal on its
-     * meta line ({@link #publishPerspectives}).
-     * @param {String|null} value
-     * @param {String|null} oldValue
-     * @protected
-     */
-    afterSetPresetError(value, oldValue) {
-        this.isConstructed && this.publishPerspectives()
-    }
-
-    /**
-     * Triggered after the activePerspective config got changed — the accepted intent's hook,
-     * reached by every writer (a preset click, the Neural Link, a peer's code), so the app's
-     * preparation runs here, BEFORE the engine restores: a declared arrangement that reveals the
-     * inspector seats a cold selection ({@link #seatInspector}).
-     * @param {String|null} value
-     * @param {String|null} oldValue
-     * @protected
-     */
-    afterSetActivePerspective(value, oldValue) {
-        this.seatInspector(this.perspectiveSelection?.document(value));
-        super.afterSetActivePerspective(value, oldValue)
     }
 
     /**
@@ -556,15 +340,10 @@ class FleetCockpit extends VesselContainer {
                 return me.refusePerspective(name, errors)
             }
 
-            // a host without a pane catalog has nothing to retire against, so it keeps every item
-            me.panes && (document = CockpitPerspectives.retireUndeclaredItems(document, Object.keys(me.panes)));
+            ({document, errors} = CockpitPaneCatalog.normalizeRestoredDocument({document, panes: me.panes}));
 
-            if (me.panes?.fleet) {
-                if (!document.items.fleet) {
-                    return me.refusePerspective(name, ['This layout has no Fleet roster. Choose Overview, Focus or Review.'])
-                }
-
-                document.items.fleet.closable = me.panes.fleet.closable
+            if (errors.length) {
+                return me.refusePerspective(name, errors)
             }
 
             if (pinned || me.perspectiveStore?.getPerspective(name)?.metadata?.source === 'fm-cockpit-capture') {
@@ -589,7 +368,7 @@ class FleetCockpit extends VesselContainer {
             }
 
             if (!errors.length && pinned) {
-                const reconciled = CockpitPerspectives.reconcileDetailPin(me.dockModel, true);
+                let reconciled = CockpitPerspectives.reconcileDetailPin(me.dockModel, true);
 
                 if (reconciled !== me.dockModel) {
                     await me.onDockZoneDocumentChange({document: reconciled})
@@ -616,122 +395,6 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary A refused switch, rendered: the live layout stays what it is and the reason lands
-     * on the perspectives drawer's meta line.
-     * @param {String} name
-     * @param {String[]} errors
-     * @returns {{switched: Boolean, errors: String[]}}
-     * @protected
-     */
-    refusePerspective(name, errors) {
-        this.presetError = `${name}: ${errors[0]}`;
-        this.syncControlBar();
-        return {errors, switched: false}
-    }
-
-    /**
-     * @summary A perspective that reveals the inspector must not land on the empty state: a cold
-     * entry (nothing inspected yet) seats the roster's first resident through the ONE
-     * selection-write site, so the provider pair and the memories write-through follow exactly
-     * like an operator click would; a prior selection stays the owner-held truth. Runs before the
-     * commit re-projects, so the materializing pane reads the seat — a parked one takes it through
-     * the {@link #detailRecord} hook. The placement decides what reveals, not the shared
-     * `autoHidden` flag ({@link AgentOS.util.CockpitPerspectives#revealsInspector}).
-     * @param {Object|null} document The document about to commit; nothing declared seats nothing.
-     * @protected
-     */
-    seatInspector(document) {
-        let me = this, controller;
-
-        if (document && CockpitPerspectives.revealsInspector(document) && !me.detailRecord) {
-            controller = me.getController();
-            controller.applySelection(controller.resolveFleetRosterStore()?.first() ?? null, {syncDock: false})
-        }
-    }
-
-    /** @summary A press anywhere in the cockpit ({@link AgentOS.util.CockpitPerspectives#detailPress}). @protected */
-    onCockpitMouseDown({path}) {
-        CockpitPerspectives.detailPress(this, path)
-    }
-
-    /**
-     * @summary A pane came home from its vessel. The inspector a reveal popped out comes back to its
-     * rail auto-hidden, so it follows the selection again ({@link AgentOS.util.CockpitPerspectives#syncDetailReveal}).
-     * @param {Object} data `{error, errors, itemId, pane, phase, returned}`
-     * @protected
-     */
-    onDockPaneReturn(data) {
-        super.onDockPaneReturn(data);
-        data.returned && data.itemId === 'detail' && CockpitPerspectives.syncDetailReveal(this, Boolean(this.detailRecord))
-    }
-
-    /** @summary A rail's reveal changed ({@link AgentOS.util.CockpitPerspectives#detailRevealChange}). @protected */
-    onDetailRevealChange(data) {
-        CockpitPerspectives.detailRevealChange(this, data)
-    }
-
-    /**
-     * @summary The share beat's EXPORT half ({@link AgentOS.util.CockpitPerspectives#exportArtifact}).
-     * The artifact is held on the instance.
-     * @param {String} name The stored perspective's name.
-     * @returns {{exported: Boolean, errors: String[]}}
-     */
-    exportPerspectiveArtifact(name) {
-        const {artifact, ...result} = CockpitPerspectives.exportArtifact(this.perspectiveStore, name);
-
-        artifact && (this.sharedPerspectiveArtifact = artifact);
-        return result
-    }
-
-    /**
-     * @summary The share beat's IMPORT half ({@link AgentOS.util.CockpitPerspectives#importArtifact}).
-     * An admitted artifact re-syncs the control bar.
-     * @returns {{imported: Boolean, errors: String[]}}
-     */
-    importPerspectiveArtifact() {
-        const result = CockpitPerspectives.importArtifact(this.perspectiveStore, this.sharedPerspectiveArtifact);
-
-        result.imported && this.syncControlBar();
-        return result
-    }
-
-    /**
-     * @summary The cockpit's public roster re-poll, for an owner outside it: the Viewport calls it
-     * when a definition is accepted, so a parent never reaches into this view's controller.
-     * @returns {Promise<*>} Settles with the controller's idempotent, fail-closed re-read.
-     */
-    loadRoster() {
-        return this.getController().loadRoster()
-    }
-
-    /**
-     * @summary The cockpit's public re-drive, for an owner outside it: the Viewport's controller
-     * calls it after an instance switch and after a tenant connects.
-     */
-    reconnectFleet() {
-        this.getController().reconnectFleet()
-    }
-
-    /**
-     * @summary Connects the cockpit to its host page once constructed.
-     * @param {...*} args
-     */
-    onConstructed(...args) {
-        super.onConstructed(...args);
-        this.connectHost()
-    }
-
-    /**
-     * Maps the engine's pre-projection chrome hook onto Fleet's persistent control bar.
-     * @param {Object} document
-     * @param {Object} refreshOptions
-     * @protected
-     */
-    beforeRefreshDockWorkspace(document, refreshOptions) {
-        this.syncControlBar()
-    }
-
-    /**
      * @summary Publishes the perspective list once a refresh has SETTLED — never from the
      * pre-projection hook. The perspectives drawer is a reveal pane inside the dock host and
      * re-renders its cards when the projected list moves; doing that while the host's own update
@@ -745,11 +408,182 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary Synchronizes the persistent chrome onto a fresh projection: the vessel chrome. A
-     * standing refusal needs nothing here — every refresh republishes it with the perspectives.
+     * Triggered after the activePerspective config got changed — the accepted intent's hook,
+     * reached by every writer (a preset click, the Neural Link, a peer's code), so the app's
+     * preparation runs here, BEFORE the engine restores: a declared arrangement that reveals the
+     * inspector seats a cold selection ({@link #seatInspector}).
+     * @param {String|null} value
+     * @param {String|null} oldValue
+     * @protected
      */
-    syncControlBar() {
-        this.syncVesselChrome()
+    afterSetActivePerspective(value, oldValue) {
+        this.seatInspector(this.perspectiveSelection?.document(value));
+        super.afterSetActivePerspective(value, oldValue)
+    }
+
+    /**
+     * Triggered after the detailRecord config got changed — push the LIVE detail pane in place
+     * (docked or vesseled, through the phase-blind accessor) and re-title its vessel window, which
+     * names the resident. Dock rematerialization reads the config directly at projection time.
+     * @param {Object|null} value
+     * @param {Object|null} oldValue
+     * @protected
+     */
+    afterSetDetailRecord(value, oldValue) {
+        let me = this;
+
+        // the record and the roster observation it was read under travel as ONE write: a re-seat
+        // inside an admission carries the admission's clock, so the pane never renders a new
+        // record against the previous roster's instant
+        oldValue !== undefined && me.getAgentDetailPane()?.set({
+            record          : value ?? null,
+            rosterObservedAt: me.getController()?.rosterObservedAt ?? null
+        });
+        me.pushVesselTitles()
+    }
+
+    /**
+     * Triggered after the presetError config got changed — the drawer names the refusal on its
+     * meta line ({@link #publishPerspectives}).
+     * @param {String|null} value
+     * @param {String|null} oldValue
+     * @protected
+     */
+    afterSetPresetError(value, oldValue) {
+        this.isConstructed && this.publishPerspectives()
+    }
+
+    /**
+     * Maps the engine's pre-projection chrome hook onto Fleet's persistent control bar.
+     * @param {Object} document
+     * @param {Object} refreshOptions
+     * @protected
+     */
+    beforeRefreshDockWorkspace(document, refreshOptions) {
+        this.syncControlBar()
+    }
+
+    /**
+     * @summary Detach Fleet-owned layout services; controller teardown releases host listeners and
+     * timers, the inherited vessel layer retires detached/torn panes and their windows, and the engine
+     * workspace retires its worker listeners, gesture vessels, captured panes and drop producer once.
+     * @param {...*} args
+     */
+    destroy(...args) {
+        let me = this;
+
+        me.dockService?.destroy();
+        me.dockService = null;
+        me.perspectiveStore?.destroy();
+        me.perspectiveStore = null;
+        super.destroy(...args)
+    }
+
+    /**
+     * @summary The share beat's EXPORT half ({@link AgentOS.util.CockpitPerspectives#exportArtifact}).
+     * The artifact is held on the instance.
+     * @param {String} name The stored perspective's name.
+     * @returns {{exported: Boolean, errors: String[]}}
+     */
+    exportPerspectiveArtifact(name) {
+        let {artifact, ...result} = CockpitPerspectives.exportArtifact(this.perspectiveStore, name);
+
+        artifact && (this.sharedPerspectiveArtifact = artifact);
+        return result
+    }
+
+    /**
+     * @summary Returns the preserved rail-pane ids present in {@link #dockModel}
+     * ({@link AgentOS.util.CockpitPaneCatalog#resolvePreservedItemIds}).
+     * @returns {String[]}
+     * @protected
+     */
+    getPreservedItemIds() {
+        return CockpitPaneCatalog.resolvePreservedItemIds(this.dockModel)
+    }
+
+    /**
+     * @summary The share beat's IMPORT half ({@link AgentOS.util.CockpitPerspectives#importArtifact}).
+     * An admitted artifact re-syncs the control bar.
+     * @returns {{imported: Boolean, errors: String[]}}
+     */
+    importPerspectiveArtifact() {
+        let me     = this,
+            result = CockpitPerspectives.importArtifact(me.perspectiveStore, me.sharedPerspectiveArtifact);
+
+        result.imported && me.syncControlBar();
+        return result
+    }
+
+    /**
+     * @summary The cockpit's public roster re-poll, for an owner outside it: the Viewport calls it
+     * when a definition is accepted, so a parent never reaches into this view's controller.
+     * @returns {Promise<*>} Settles with the controller's idempotent, fail-closed re-read.
+     */
+    loadRoster() {
+        return this.getController().loadRoster()
+    }
+
+    /**
+     * @summary The first projection over the ACTIVE document and the empty capture library. The
+     * engine has seeded {@link #dockModel} by now — the active declared perspective lowered over
+     * `panes`, or a supplied document, which wins over the declaration and stays active. The
+     * cockpit is the app's main view, so its shell projects eagerly (the resident panes exist at
+     * boot, before the bridge answers) into the declared dock host's first slot, ahead of the
+     * host's persistent overlays; the engine's mount-time pass finds it there and leaves it. The
+     * duties are declared perspectives the engine selects, never records; the drawer's binding
+     * source (the projected list) is written once the library exists.
+     * @protected
+     */
+    onAfterConstructed() {
+        super.onAfterConstructed();
+
+        let me = this;
+
+        me.dockModel = CockpitPerspectives.reconcileDetailPin(me.dockModel);
+
+        me.getDockHost().insert(me.dockShellIndex, me.projectDockModel());
+        me.perspectiveStore = Neo.create(PerspectiveLibrary, {collection: CockpitPerspectives.emptyCollection()});
+        me.publishPerspectives()
+    }
+
+    /**
+     * @summary A press anywhere in the cockpit ({@link AgentOS.util.CockpitPerspectives#detailPress}).
+     * @param {Object}   data      DOM mousedown event payload.
+     * @param {Object[]} data.path Event path, innermost target first.
+     * @protected
+     */
+    onCockpitMouseDown({path}) {
+        CockpitPerspectives.detailPress(this, path)
+    }
+
+    /**
+     * @summary Connects the cockpit to its host page once constructed.
+     * @param {...*} args
+     */
+    onConstructed(...args) {
+        super.onConstructed(...args);
+        this.connectHost()
+    }
+
+    /**
+     * @summary A rail's reveal changed ({@link AgentOS.util.CockpitPerspectives#detailRevealChange}).
+     * @param {Object} data Workspace `dockRailRevealChange` event payload.
+     * @protected
+     */
+    onDetailRevealChange(data) {
+        CockpitPerspectives.detailRevealChange(this, data)
+    }
+
+    /**
+     * @summary A pane came home from its vessel. The inspector a reveal popped out comes back to its
+     * rail auto-hidden, so it follows the selection again ({@link AgentOS.util.CockpitPerspectives#syncDetailReveal}).
+     * @param {Object} data `{error, errors, itemId, pane, phase, returned}`
+     * @protected
+     */
+    onDockPaneReturn(data) {
+        super.onDockPaneReturn(data);
+        data.returned && data.itemId === 'detail' && CockpitPerspectives.syncDetailReveal(this, Boolean(this.detailRecord))
     }
 
     /**
@@ -761,7 +595,7 @@ class FleetCockpit extends VesselContainer {
      * once more with the capture verdict, which rides the projection rather than a side channel.
      * @param {Object|null} [captureResult=null] The latest capture verdict, or `null`.
      */
-    publishPerspectives(captureResult = null) {
+    publishPerspectives(captureResult=null) {
         let me       = this,
             provider = me.getStateProvider(),
             next     = {
@@ -787,35 +621,25 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary Resolves one dock item to its pane — the engine's declared instance while it is
-     * alive (parked or projected), a fresh config from the declaration when it is not — with the
-     * two responsibilities that stay the cockpit's:
-     *
-     * 1. a vesseled item's live pane is owner-held (mid-gesture, mid-admission or adopted into
-     *    its window): a preset restore (or NL addTab) re-treeing the item while away must not
-     *    steal or duplicate the instance — an honest stand-in holds the slot, and the engine's
-     *    return hands the SAME live pane back to the projection when the vessel dies;
-     * 2. a pane created NOW carries its instance-bound seeds ({@link #seedPane}).
-     *
-     * Panes stay layout-blind per the docking design's pane contract; the FLIP marker is the
-     * engine's decoration around this hook. Optional-chained like every sibling field read: the
-     * projection specs drive these prototype methods over controlled state.
-     * @param {String} itemId The stable workspace identity from the item catalog.
-     * @param {Object} item The persisted item record.
-     * @returns {Object|Neo.component.Base}
+     * @summary The cockpit's public re-drive, for an owner outside it: the Viewport's controller
+     * calls it after an instance switch and after a tenant connects.
      */
-    resolvePane(itemId, item) {
-        let me = this;
+    reconnectFleet() {
+        this.getController().reconnectFleet()
+    }
 
-        if (me.isVesselOwned?.(itemId) || me.isVesselPending?.(itemId)) {
-            return {
-                ntype: 'component',
-                cls  : ['fm-pane-placeholder'],
-                html : `${item?.title ?? item?.reference ?? itemId} is open in its own window`
-            }
-        }
-
-        return me.seedPane(itemId, super.resolvePane(itemId, item))
+    /**
+     * @summary A refused switch, rendered: the live layout stays what it is and the reason lands
+     * on the perspectives drawer's meta line.
+     * @param {String}   name
+     * @param {String[]} errors
+     * @returns {{switched: Boolean, errors: String[]}}
+     * @protected
+     */
+    refusePerspective(name, errors) {
+        this.presetError = `${name}: ${errors[0]}`;
+        this.syncControlBar();
+        return {errors, switched: false}
     }
 
     /**
@@ -830,126 +654,61 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary Which declared panes the projection PARKS when they leave the tree — kept, returned
-     * as the same instance — rather than retires: the rail's inspector and invoked tools, so a
-     * perspective switch or a reveal/hide cycle never rebuilds the inspector. The south reading
-     * surfaces rematerialize from their seeds instead: their engine grids repaint the row pool
-     * they last painted when a parked pane remounts after its store emptied (grid remount,
-     * defect-noted), so until that lands a closed reading surface is rebuilt on reopen — the
-     * pre-declaration behavior, seeded by {@link #seedPane}. The engine merges the tear-out
-     * owner's held panes separately, so a vesseled pane stays preserved whatever this answers.
-     * @returns {String[]}
-     * @protected
+     * @summary Resolves one dock item to its live pane, a vessel stand-in while the pane is away
+     * ({@link AgentOS.util.CockpitPaneCatalog#buildVesselPlaceholder}), or a seeded fresh config
+     * ({@link #seedPane}).
+     * @param {String} itemId The stable workspace identity from the item catalog.
+     * @param {Object} item   The persisted item record.
+     * @returns {Object|Neo.component.Base}
      */
-    getPreservedItemIds() {
-        return ['detail', 'perspectives', 'defineAgent', 'wakeRoutes'].filter(itemId => this.dockModel?.items?.[itemId])
+    resolvePane(itemId, item) {
+        let me = this;
+
+        if (me.isVesselOwned?.(itemId) || me.isVesselPending?.(itemId)) {
+            return CockpitPaneCatalog.buildVesselPlaceholder({item, itemId})
+        }
+
+        return me.seedPane(itemId, super.resolvePane(itemId, item))
     }
 
     /**
-     * @summary The instance-bound half of a declared pane's config, applied to a fresh CONFIG only
-     * (a live instance, parked or projected, keeps its own state): the owner-held snapshots a
-     * pane reopens on — never a blank claim —, the selected resident, the inspector's stores, the
-     * shell-owned window toggles, and the listener scope. The scope is load-bearing: a vesseled
-     * pane (click pop-out / gesture tear-out) has no controller above it, so an unscoped string
-     * handler resolves dead there (a TypeError per fire). The roster's intents resolve through
-     * the roster's own controller chain and `define-agent` walks the component chain (`up.`), so
-     * those two stay unscoped.
-     * @param {String} itemId
+     * @summary A perspective that reveals the inspector must not land on the empty state: a cold
+     * entry (nothing inspected yet) seats the roster's first resident through the ONE
+     * selection-write site, so the provider pair and the memories write-through follow exactly
+     * like an operator click would; a prior selection stays the owner-held truth. Runs before the
+     * commit re-projects, so the materializing pane reads the seat — a parked one takes it through
+     * the {@link #detailRecord} hook. The placement decides what reveals, not the shared
+     * `autoHidden` flag ({@link AgentOS.util.CockpitPerspectives#revealsInspector}).
+     * @param {Object|null} document The document about to commit; nothing declared seats nothing.
+     * @protected
+     */
+    seatInspector(document) {
+        let me = this, controller;
+
+        if (document && CockpitPerspectives.revealsInspector(document) && !me.detailRecord) {
+            controller = me.getController();
+            controller.applySelection(controller.resolveFleetRosterStore()?.first() ?? null, {syncDock: false})
+        }
+    }
+
+    /**
+     * @summary Applies instance-bound stores, owner-held seeds, and controller listener scoping
+     * onto a fresh pane config candidate ({@link AgentOS.util.CockpitPaneCatalog#seedCandidate}).
+     * @param {String}                    itemId    Stable dock item id.
      * @param {Object|Neo.component.Base} candidate The engine's answer.
      * @returns {Object|Neo.component.Base} The candidate, seeded when it is a fresh config.
      * @protected
      */
     seedPane(itemId, candidate) {
-        if (!candidate || candidate.constructor !== Object) {
-            return candidate
-        }
-
-        let me         = this,
-            controller = me.getController(),
-            paneStores = me.resolvePaneStores(itemId),
-            seeds      = null;
-
-        switch (itemId) {
-            case 'fleet':
-                seeds = {stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[me.windowId] || Neo.config)};
-                break;
-            case 'stream':
-                seeds = {actorDirectory: controller.buildActivityActorDirectory()};
-                break;
-            case 'detail':
-                // Destination scalars stay live through the pane binding; the selected resident is
-                // OWNER-held so a pane created from true absence never drops the selection; the return
-                // verb (away phases only) is SHELL-owned config through the `shellTools` slot
-                seeds = {
-                    record          : me.detailRecord,
-                    // the roster admission instant the owner holds: a pane projected after the
-                    // roster landed ages its roster-read panes from the real observation
-                    rosterObservedAt: controller.rosterObservedAt,
-                    rosterState     : me.getStateProvider?.()?.getData?.('gridAdapterState') ?? null,
-                    // the owner-held recent-turns answer: a pane projected after the read landed shows
-                    // the seat's stream at once instead of waiting for the next cadence pass
-                    recentTurns     : controller.recentTurnsReader?.snapshot ?? null,
-                    shellTools      : [me.buildDetailWindowToggle()]
-                };
-                break;
-            case 'operator':
-                seeds = {
-                    record          : controller.operatorRecord,
-                    snapshot        : controller.operatorSnapshot,
-                    recipientOptions: controller.buildOperatorRecipientOptions(),
-                    identityPosture : controller.operatorIdentityPosture
-                };
-                break;
-            case 'catchUp':
-                seeds = {
-                    snapshot        : controller.catchUpSnapshot,
-                    markOutcome     : controller.catchUpMarkOutcome,
-                    partitionOptions: controller.buildCatchUpPartitionOptions()
-                };
-                break;
-            case 'memories':
-                // the selected target travels WITH the snapshot (one coherent state key), so a
-                // rematerialized pane never shows cards no selection points at; the target is the
-                // roster SELECTION's write-through ({@link #applySelection}), the cockpit's one picker
-                seeds = {
-                    activeAgent  : controller.memoriesTarget ?? controller.memoriesSnapshot?.target ?? null,
-                    snapshot     : controller.memoriesSnapshot,
-                    drillSession : controller.memoriesDrillSession,
-                    drillSnapshot: controller.memoriesDrillSnapshot,
-                    shellTools   : [me.buildMemoriesWindowToggle()]
-                };
-                break;
-            case 'wakeRoutes':
-                seeds = {snapshot: controller.wakeRoutesSnapshot};
-                break;
-            case 'tasks':
-                seeds = {snapshot: controller.tasksSnapshot};
-                break;
-        }
-
-        (paneStores || seeds) && Object.assign(candidate, paneStores, seeds);
-
-        if (candidate.listeners && itemId !== 'fleet' && itemId !== 'defineAgent') {
-            candidate.listeners = {...candidate.listeners, scope: controller}
-        }
-
-        return candidate
+        return CockpitPaneCatalog.seedCandidate({candidate, host: this, itemId})
     }
 
     /**
-     * @summary Detach Fleet-owned layout services; controller teardown releases host listeners and
-     * timers, the inherited vessel layer retires detached/torn panes and their windows, and the engine
-     * workspace retires its worker listeners, gesture vessels, captured panes and drop producer once.
-     * @param {...*} args
+     * @summary Synchronizes the persistent chrome onto a fresh projection: the vessel chrome. A
+     * standing refusal needs nothing here — every refresh republishes it with the perspectives.
      */
-    destroy(...args) {
-        let me = this;
-
-        me.dockService?.destroy();
-        me.dockService = null;
-        me.perspectiveStore?.destroy();
-        me.perspectiveStore = null;
-        super.destroy(...args)
+    syncControlBar() {
+        this.syncVesselChrome()
     }
 }
 

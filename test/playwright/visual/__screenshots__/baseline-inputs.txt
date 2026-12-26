@@ -248,6 +248,9 @@ apps/agentos/util/CardControlStatus.mjs
 apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
 
+apps/agentos/util/CockpitPaneCatalog.mjs
+    c9d38ec4161cc152df24eb25a1da35917348016a
+
 apps/agentos/util/CockpitPerspectives.mjs
     3ed04a7ad2f738a1c382921a51a807516d906e7a
 
@@ -432,7 +435,7 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    802cacb4bc796a47e2b7505f069c76acb449af3c
+    1a002708949e7cabc01db81d00d37196cf58365d
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
