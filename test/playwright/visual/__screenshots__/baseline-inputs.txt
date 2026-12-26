@@ -233,6 +233,9 @@ apps/agentos/util/ActivityObserver.mjs
 apps/agentos/util/AddAgentFlow.mjs
     b3d0d001b1b4f51a91684e72f4b65d50b9b1f018
 
+apps/agentos/util/AgentCardPresence.mjs
+    eb2ad7eebc37c20b3fc401925af1c46cc32e276e
+
 apps/agentos/util/AgentFreshness.mjs
     414cc366b7670829dfbbcd1f5f128c6033dfd7cc
 
@@ -657,10 +660,10 @@ apps/agentos/view/fleet/roster/SelectionModel.mjs
     0f9fcc21fa8136e8bf79c7bfd0722aef1b4f0973
 
 apps/agentos/view/fleet/roster/card/Container.mjs
-    824417590c7f5d1392e038aa9036af14b0d20eea
+    19b4d2594df1bbee5eca1a799f035378e905f759
 
 apps/agentos/view/fleet/roster/card/Controller.mjs
-    6be0a97126831188336d056730b994353b18fc3a
+    9ce3790e510813039e43b3a574763c3e79814327
 
 apps/agentos/view/fleet/roster/peer/CardComponent.mjs
     3ad7ad4d390903d504e2909f691e3c7ad23376ec

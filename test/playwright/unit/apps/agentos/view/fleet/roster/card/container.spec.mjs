@@ -2100,6 +2100,99 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(monogram().cls).toContain('fm-family-unclassified');
 
         card.destroy()
+    });
+
+    test('Controller owns abortable lane and admission aging timers and tears down every active wait on destroy (#1334)', async () => {
+        const
+            claimedAt = Date.parse('2026-10-07T10:00:00.000Z'),
+            first     = Date.parse('2026-10-07T10:00:10.000Z'),
+            now       = first + 50_000,
+            snapshot  = {
+                state  : 'active', reason: null, generation: 'generation-a', since: '2026-10-07T10:00:00Z',
+                servers: [{key: 'memory-core', state: 'active', reason: null}],
+                recent : [{at: new Date(first).toISOString(), server: 'memory-core', outcome: 'refused', code: 'proof-unavailable', reason: 'plane endpoint unreachable'}]
+            },
+            card       = createCard({agentId: 'vega', state: 'ok'}),
+            controller = card.controller,
+            waits      = [];
+
+        expect(controller.constructor.LANE_AGE_REFRESH_MS).toBe(30_000);
+        expect(card.laneAgeAbortController).toBeUndefined();
+        expect(card.admissionAgeAbortController).toBeUndefined();
+        expect(card.admissionUntil).toBeUndefined();
+
+        card.timeout = (ms, {signal} = {}) => new Promise((resolve, reject) => {
+            const wait = {ms, signal, resolve, reject};
+            waits.push(wait);
+            signal?.addEventListener('abort', () => reject(signal.reason), {once: true})
+        });
+
+        // Arm both lane-age and admission-age waits through the controller
+        controller.startLaneAging();
+        controller.startLaneAging(); // idempotent while active
+        expect(waits).toHaveLength(1);
+        expect(waits[0].ms).toBe(30_000);
+        expect(controller.laneAgeAbortController).toBeTruthy();
+
+        controller.scheduleAdmissionAging(first + 60_000, now);
+        controller.scheduleAdmissionAging(first + 60_000, now); // deduplicated for same instant
+        expect(waits).toHaveLength(2);
+        expect(waits[1].ms).toBe(10_000);
+        expect(controller.admissionAgeAbortController).toBeTruthy();
+        expect(controller.admissionUntil).toBe(first + 60_000);
+
+        // Changing admission target aborts the prior wait and arms a fresh one
+        controller.scheduleAdmissionAging(first + 75_000, now);
+        expect(waits[1].signal.aborted).toBe(true);
+        expect(waits).toHaveLength(3);
+        expect(waits[2].ms).toBe(25_000);
+
+        // Detaching the controller destroys it, aborts both active waits, and clears all timer handles
+        card.controller = null;
+        expect(controller.isDestroyed).toBe(true);
+        expect(waits[0].signal.aborted).toBe(true);
+        expect(waits[2].signal.aborted).toBe(true);
+        expect(controller.laneAgeAbortController).toBeFalsy();
+        expect(controller.admissionAgeAbortController).toBeFalsy();
+        expect(controller.admissionUntil).toBeFalsy();
+
+        // Destroyed controller never arms new timers
+        controller.startLaneAging();
+        controller.scheduleAdmissionAging(first + 90_000, now);
+        expect(waits).toHaveLength(3);
+
+        card.destroy();
+
+        // Destroying a card with BOTH live timers armed tears both down via its controller
+        const
+            cardWaits = [],
+            liveCard  = createCard({agentId: 'ada', state: 'ok'});
+
+        liveCard.timeout = (ms, {signal} = {}) => new Promise((resolve, reject) => {
+            const wait = {ms, signal, resolve, reject};
+            cardWaits.push(wait);
+            signal?.addEventListener('abort', () => reject(signal.reason), {once: true})
+        });
+
+        const originalNow = Date.now;
+        Date.now = () => now;
+        try {
+            applySet(liveCard, {
+                laneLine       : 'working on #1334',
+                laneClaimedAt  : new Date(claimedAt).toISOString(),
+                launchAdmission: snapshot,
+                sources        : {...observedSources, lane: observedLane}
+            });
+
+            expect(cardWaits).toHaveLength(2);
+            expect(cardWaits.every(wait => !wait.signal.aborted)).toBe(true);
+
+            liveCard.destroy();
+            expect(cardWaits.every(wait => wait.signal.aborted)).toBe(true)
+        } finally {
+            Date.now = originalNow;
+            liveCard.isDestroyed || liveCard.destroy()
+        }
     })
 });
 
