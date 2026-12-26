@@ -1110,8 +1110,8 @@ test.describe('AgentOS.view.ViewportController — cross-window theme reveal and
 
     test('onSwitchTheme delegates to WindowManager.startReveal with detached AgentOSWidget windowIds and coordinates, then flips theme', async () => {
         const
-            harness           = createThemeHarness(),
-            originalStart     = WindowManager.startReveal;
+            harness       = createThemeHarness(),
+            originalStart = WindowManager.startReveal;
 
         WindowManager.startReveal = async params => {
             harness.events.push(['startReveal', params]);
@@ -1119,9 +1119,9 @@ test.describe('AgentOS.view.ViewportController — cross-window theme reveal and
         };
 
         try {
-            await harness.controller.onSwitchTheme({clientX: 420, clientY: 24});
+            await harness.controller.onSwitchTheme({detail: 1, clientX: 420, clientY: 24, pointerType: 'mouse'});
 
-            expect(harness.events).toEqual([
+            expect(harness.events).toStrictEqual([
                 ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2'], x: 420, y: 24}],
                 ['setTheme', 'neo-theme-neo-light']
             ]);
@@ -1130,13 +1130,61 @@ test.describe('AgentOS.view.ViewportController — cross-window theme reveal and
             expect(harness.vesselViews.destroyed.theme, 'destroyed vessel is skipped').toBe('neo-theme-neo-dark');
             expect(harness.vesselViews.otherApp.theme, 'unrelated app is skipped').toBe('neo-theme-neo-dark');
 
-            // Keyboard activation carries no pointer coordinates — undefined x/y cross-fades cleanly
+            // Absent coordinates omit both x and y so the reveal cross-fades cleanly
             harness.events.length = 0;
             await harness.controller.onSwitchTheme({});
 
-            expect(harness.events).toEqual([
-                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2'], x: undefined, y: undefined}],
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2']}],
                 ['setTheme', 'neo-theme-neo-dark']
+            ])
+        } finally {
+            WindowManager.startReveal = originalStart;
+            harness.cleanup()
+        }
+    });
+
+    test('onSwitchTheme omits reveal coordinates for detail: 0 keyboard clicks while retaining genuine pointer clicks at (0, 0)', async () => {
+        const
+            harness       = createThemeHarness(),
+            originalStart = WindowManager.startReveal;
+
+        WindowManager.startReveal = async params => {
+            harness.events.push(['startReveal', params]);
+            return true
+        };
+
+        try {
+            // Native Enter/Space activation on a button dispatches click with detail 0 and (0, 0)
+            await harness.controller.onSwitchTheme({detail: 0, clientX: 0, clientY: 0, pointerType: ''});
+
+            const [, keyboardReveal] = harness.events[0];
+
+            expect(keyboardReveal).toStrictEqual({
+                delay    : 100,
+                windowId : 'win-main',
+                windowIds: ['win-vessel-1', 'win-vessel-2']
+            });
+            expect(Object.hasOwn(keyboardReveal, 'x')).toBe(false);
+            expect(Object.hasOwn(keyboardReveal, 'y')).toBe(false);
+            expect(harness.events[1]).toEqual(['setTheme', 'neo-theme-neo-light']);
+
+            // Genuine pointer click at viewport origin (0, 0) preserves both coordinates
+            harness.events.length = 0;
+            await harness.controller.onSwitchTheme({detail: 1, clientX: 0, clientY: 0, pointerType: 'mouse'});
+
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2'], x: 0, y: 0}],
+                ['setTheme', 'neo-theme-neo-dark']
+            ]);
+
+            // Any detail: 0 activation omits coordinates even if non-zero client coordinates arrive
+            harness.events.length = 0;
+            await harness.controller.onSwitchTheme({detail: 0, clientX: 120, clientY: 40, pointerType: ''});
+
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2']}],
+                ['setTheme', 'neo-theme-neo-light']
             ])
         } finally {
             WindowManager.startReveal = originalStart;

@@ -831,25 +831,26 @@ class ViewportController extends Controller {
      * @summary Toggles the harness between the Neo dark and light themes, from the one on screen: with no
      * theme stored and no dark preference the boot sets none, and the viewport shows the app's first
      * configured theme, which `getTheme()` answers where the `theme` config is still unset.
-     * @param {Object} [data] Click event; absent coordinates cross-fade cleanly on keyboard activation.
+     * @param {Object} [data] Click event; keyboard clicks (`detail: 0`) omit reveal coordinates so the
+     * transition cross-fades instead of wiping from `0, 0`.
      */
     async onSwitchTheme(data) {
         let me        = this,
             oldTheme  = me.component.getTheme(),
             newTheme  = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light',
-            windowIds = me.getReference('fleet-cockpit')?.getDetachedWindowIds?.() ?? [];
-
-        // A keyboard activation carries no coordinates. It used to reveal from 0,0 — a corner wipe
-        // for an interaction that happened nowhere in particular; it now cross-fades, while
-        // `WindowManager.startReveal` honors `prefersReducedMotion` and sweeps detached vessels in one wave.
-        try {
-            await WindowManager.startReveal({
+            windowIds = me.getReference('fleet-cockpit')?.getDetachedWindowIds?.() ?? [],
+            hasCoords = data?.detail !== 0 && Number.isFinite(data?.clientX) && Number.isFinite(data?.clientY),
+            reveal    = {
                 delay   : 100,
                 windowId: me.windowId,
                 windowIds,
-                x       : data?.clientX,
-                y       : data?.clientY
-            })
+                ...(hasCoords ? {x: data.clientX, y: data.clientY} : {})
+            };
+
+        // Native keyboard activation dispatches click with detail 0 and (0, 0); omitting reveal coordinates
+        // lets WindowManager.startReveal cross-fade while genuine pointer clicks keep their viewport origin.
+        try {
+            await WindowManager.startReveal(reveal)
         } catch {
             // The reveal is decorative; a rejected transport call never blocks the theme switch.
         }
