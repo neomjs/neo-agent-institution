@@ -1,8 +1,11 @@
 import {expect, test}            from '@playwright/test';
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import fsPromises                from 'node:fs/promises';
 import {tmpdir}                  from 'node:os';
 import path                      from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import * as runtimeVerifier      from 'neo-agent-brain/runtime-generation';
+import * as runtimeReferences    from 'neo-agent-brain/runtime-generation-lease';
 import {
     CONFIG_SOURCE_PATH,
     SETUP_CHANNELS,
@@ -11,6 +14,9 @@ import {
     loadSetupModules,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
+import {deriveCopySpecs, stageOwners} from '../../../../harness/pack.mjs';
+import {materializeRuntimeGeneration, removeOwnedRuntimeTree} from '../../../../harness/runtimeGeneration.mjs';
+import {WAKE_RECEIVER_LAUNCH_AGENT, readReceiverLaunchAgent, settleWakeReceiver} from '../../../../harness/wakeReceiver.mjs';
 import {
     buildFirstPersistenceReceipt,
     collectMachineProvenance,
@@ -1435,5 +1441,398 @@ test.describe('harness/setupBroker + readFirstPersistence over real pinned Brain
             verified              : true,
             publishable           : false
         })
+    })
+});
+
+test.describe('harness/setupBroker — AC-2 packaged runtime forwarding & isolated staged Create', () => {
+    const
+        genId    = 'a'.repeat(64),
+        digest   = 'b'.repeat(64),
+        genDir   = `/owned/runtime/${genId}`,
+        genPin   = Object.freeze({
+            id           : genId,
+            directory    : genDir,
+            runtimeRoot  : `${genDir}/host.runtime/Contents/Resources/organism`,
+            executable   : `${genDir}/host.runtime/Contents/MacOS/Neo Harness`,
+            payloadDigest: digest
+        }),
+        validRuntime = Object.freeze({
+            runtimeRoot: genPin.runtimeRoot,
+            executable : genPin.executable,
+            generation : genPin,
+            env        : Object.freeze({ELECTRON_RUN_AS_NODE: '1'})
+        });
+
+    test('forwards packaged runtime verbatim into cli.hostLayout only when packaged and provided, and refuses incomplete packaged runtime inputs before writing on start-wake-receiver', async () => {
+        const
+            seenLayouts = [],
+            {modules}   = fakeModules();
+
+        modules.orchestration.EFFECT_ORDER = ['write-secrets', 'write-env', 'compose-up', 'register-forge', 'start-wake-receiver'];
+        modules.cli.hostLayout = options => {
+            seenLayouts.push(options);
+
+            return {envFile: path.join(options.stateRoot, 'config', 'local-agent-os.env'), secretsDir: path.join(options.stateRoot, 'secrets')}
+        };
+
+        const
+            setupRoot = tempDir(),
+            stateRoot = tempDir(),
+            homeDir   = tempDir(),
+            broker    = createSetupBroker({
+                configSourcePath: '/runtime/ai/configBase.mjs',
+                homeDir,
+                isTrustedSender : event => event === trusted,
+                loadModules     : async () => modules,
+                packaged        : true,
+                promptCredential: async () => null,
+                runtime         : validRuntime,
+                setupRoot,
+                stateRoot
+            });
+
+        expect((await broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(seenLayouts.length).toBeGreaterThan(0);
+        expect(seenLayouts[0]).toEqual({
+            homeDir,
+            runtime  : validRuntime,
+            stateRoot
+        });
+
+        // Omitting runtime keeps hostLayout runtime-free for checkout/fixture callers.
+        seenLayouts.length = 0;
+        const noRuntimeBroker = createSetupBroker({
+            configSourcePath: '/runtime/ai/configBase.mjs',
+            homeDir,
+            isTrustedSender : event => event === trusted,
+            loadModules     : async () => modules,
+            packaged        : true,
+            promptCredential: async () => null,
+            setupRoot       : tempDir(),
+            stateRoot
+        });
+
+        expect((await noRuntimeBroker.evaluate(trusted, {})).ok).toBe(true);
+        expect(seenLayouts[0]).not.toHaveProperty('runtime');
+
+        // Incomplete packaged runtime inputs fail loud on start-wake-receiver BEFORE performEffects runs or writes anything.
+        const incompleteCases = [
+            ['empty object', {}, /runtimeRoot.*executable.*generation.*ELECTRON_RUN_AS_NODE/],
+            ['missing executable', {...validRuntime, executable: null}, /executable/],
+            ['missing generation', {...validRuntime, generation: null}, /generation/],
+            ['missing ELECTRON_RUN_AS_NODE', {...validRuntime, env: {}}, /ELECTRON_RUN_AS_NODE/],
+            ['mismatched generation executable', {...validRuntime, executable: `${genDir}/host.runtime/Contents/MacOS/Other`}, /disagrees with generation\.executable/]
+        ];
+
+        for (const [label, badRuntime, pattern] of incompleteCases) {
+            let performCalls = 0;
+
+            const guardedModules = {
+                ...modules,
+                orchestration: {
+                    ...modules.orchestration,
+                    performEffects: async (...args) => {
+                        performCalls++;
+
+                        return modules.orchestration.performEffects(...args)
+                    }
+                }
+            };
+            const
+                badSetupRoot = tempDir(),
+                badBroker    = createSetupBroker({
+                    configSourcePath: '/runtime/ai/configBase.mjs',
+                    homeDir,
+                    isTrustedSender : event => event === trusted,
+                    loadModules     : async () => guardedModules,
+                    packaged        : true,
+                    promptCredential: async () => null,
+                    runtime         : badRuntime,
+                    setupRoot       : badSetupRoot,
+                    stateRoot
+                });
+
+            const refused = await badBroker.effect(trusted, {effectId: 'start-wake-receiver'});
+
+            expect(refused.ok, label).toBe(false);
+            expect(refused.effectId, label).toBe('start-wake-receiver');
+            expect(refused.reason, label).toMatch(/^packaged-runtime-incomplete:/);
+            expect(refused.reason, label).toMatch(pattern);
+            expect(performCalls, `${label}: nothing executed`).toBe(0);
+            expect(readdirSync(badSetupRoot), `${label}: nothing written`).toEqual([])
+        }
+    });
+
+    test('isolated staged package Create (no checkout, no ambient system Node) emits a LaunchAgent plist that passes harness/wakeReceiver.mjs discovery cleanly', async () => {
+        const
+            root        = realpathSync(mkdtempSync(path.join(tmpdir(), 'packaged-create-e2e-'))),
+            productRoot = path.join(root, 'product'),
+            bundlePath  = path.join(root, 'Neo Harness.app'),
+            organismDir = path.join(bundlePath, 'Contents', 'Resources', 'organism'),
+            electronBin = path.join(bundlePath, 'Contents', 'MacOS', 'Neo Harness'),
+            runtimeDir  = path.join(root, 'userData', 'brain', 'runtime'),
+            setupRoot   = path.join(root, 'host-state', 'setup'),
+            stateRoot   = path.join(root, 'host-state'),
+            homeDir     = path.join(root, 'home');
+
+        try {
+            // Minimal product allowlist fixture so stageOwners stages the real Brain setup surface into an isolated bundle.
+            const specs = deriveCopySpecs();
+
+            specs.product.trees.forEach(tree => mkdirSync(path.join(productRoot, tree), {recursive: true}));
+            specs.product.files.forEach(file => {
+                mkdirSync(path.dirname(path.join(productRoot, file)), {recursive: true});
+                writeFileSync(path.join(productRoot, file), 'fixture', 'utf8')
+            });
+
+            stageOwners({roots: {brainRoot: BRAIN_ROOT, productRoot}, stageDir: organismDir});
+
+            // Self-contained staged organism metadata + minimal module stubs so imports resolve strictly inside the staged generation.
+            writeFileSync(path.join(organismDir, 'package.json'), JSON.stringify({name: 'neo-harness-organism', private: true, type: 'module'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'organism-build-info.json'), JSON.stringify({
+                electronVersion: '43.5.0',
+                owners         : {
+                    product: {revision: '1'.repeat(40)},
+                    brain  : {revision: '2'.repeat(40)},
+                    engine : {revision: '3'.repeat(40)}
+                }
+            }), 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'commander'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'commander', 'package.json'), JSON.stringify({name: 'commander', type: 'module', main: 'index.js'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'commander', 'index.js'), 'export class Command { name(){return this} description(){return this} option(){return this} parse(){return this} opts(){return {}} }\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'client'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'package.json'), JSON.stringify({name: '@modelcontextprotocol/sdk', type: 'module'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'client', 'index.js'), 'export class Client {}\n', 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'client', 'streamableHttp.js'), 'export class StreamableHTTPClientTransport {}\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'fs-extra'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'fs-extra', 'package.json'), JSON.stringify({name: 'fs-extra', type: 'module', main: 'index.js'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'fs-extra', 'index.js'), "import fs from 'node:fs/promises';\nexport default fs;\n", 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'better-sqlite3'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'better-sqlite3', 'package.json'), JSON.stringify({name: 'better-sqlite3', type: 'module', main: 'index.js'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'better-sqlite3', 'index.js'), 'export default class Database {}\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'protobufjs'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'protobufjs', 'package.json'), JSON.stringify({name: 'protobufjs', type: 'module'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'protobufjs', 'minimal.js'), 'export default {};\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'dotenv'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'dotenv', 'package.json'), JSON.stringify({name: 'dotenv', type: 'module', exports: {'./config': './config.js'}}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'dotenv', 'config.js'), 'export {};\n', 'utf8');
+            mkdirSync(path.dirname(electronBin), {recursive: true});
+            writeFileSync(electronBin, '#!/bin/sh\nexit 0\n', {mode: 0o755});
+
+            const generation = await materializeRuntimeGeneration({
+                bundlePath,
+                directory  : runtimeDir,
+                executable : electronBin,
+                probe      : () => ({
+                    arch           : process.arch,
+                    electronVersion: '43.5.0',
+                    launchProtocol : runtimeVerifier.LAUNCH_ADMISSION_PROTOCOL,
+                    moduleAbi      : process.versions.modules,
+                    nodeVersion    : process.versions.node,
+                    platform       : process.platform
+                }),
+                references : runtimeReferences,
+                runtimeRoot: organismDir,
+                verifier   : runtimeVerifier
+            });
+
+            // Remove the source bundle completely: Create must succeed solely from the sealed runtime generation.
+            rmSync(bundlePath, {force: true, recursive: true});
+
+            const
+                stagedModules           = await loadSetupModules({runtimeRoot: generation.runtimeRoot}),
+                {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(generation.runtimeRoot, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
+                wakeService             = {loaded: false, plistPath: null, running: false},
+                forge                   = {binding: null, state: 'absent'},
+                packagedRuntime         = {
+                    env        : {ELECTRON_RUN_AS_NODE: '1'},
+                    executable : generation.executable,
+                    generation,
+                    runtimeRoot: generation.runtimeRoot
+                };
+
+            let composeRecordsDir  = null,
+                composeUpSucceeded = false;
+
+            const
+                envRecordsDir = () => {
+                    try {
+                        const match = readFileSync(path.join(stateRoot, 'config', 'local-agent-os.env'), 'utf8')
+                            .match(/^NEO_WAKE_RECEIVER_RECORDS_HOST_DIR=(.+)$/m);
+
+                        return match ? path.resolve(match[1].trim()) : null
+                    } catch {
+                        return null
+                    }
+                },
+                run = async (command, args = []) => {
+                    if (args.includes(FORGE_CLI)) {
+                        const action = args[args.indexOf(FORGE_CLI) + 1];
+
+                        if (action === 'status') {
+                            return {stdout: JSON.stringify({ok: true, dataDir: '/app/.neo-ai-data', declared: FORGE_DECLARED, declaredReason: null, state: forge.state, reason: null, binding: forge.binding, tombstoned: false}), stderr: ''}
+                        }
+
+                        if (action === 'init') {
+                            forge.state = 'ok';
+                            return {stdout: JSON.stringify({ok: true, applied: true, version: 1}), stderr: ''}
+                        }
+
+                        if (action === 'register') {
+                            forge.binding = {authProvider: FORGE_DECLARED.authProvider, connectionId: 'forge-1'};
+                            return {stdout: JSON.stringify({ok: true, authProvider: FORGE_DECLARED.authProvider, connectionId: 'forge-1', endpoint: FORGE_DECLARED.endpoint}), stderr: ''}
+                        }
+                    }
+
+                    if (command === 'docker' && args[0] === 'ps' && args.includes('label=com.docker.compose.service=mc-server')) {
+                        return {stdout: composeUpSucceeded ? 'staged-mc-server\n' : '', stderr: ''}
+                    }
+
+                    if (command === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
+                        return {stdout: JSON.stringify(composeRecordsDir ? [{Destination: '/app/wake-receiver-records', Source: composeRecordsDir}] : []), stderr: ''}
+                    }
+
+                    if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
+                        composeUpSucceeded = true;
+                        composeRecordsDir  = envRecordsDir();
+                        return {stdout: '', stderr: ''}
+                    }
+
+                    if (command === 'launchctl') {
+                        if (args[0] === 'print') {
+                            if (!wakeService.loaded || !wakeService.plistPath) {
+                                throw new Error('Could not find service "com.neomjs.agent-os-wake" in domain')
+                            }
+
+                            const
+                                parsed   = parseLaunchAgentPlist(readFileSync(wakeService.plistPath, 'utf8'), {allowComments: false}),
+                                argLines = (parsed.ProgramArguments ?? []).map(arg => `\t\t${arg}`),
+                                envLines = Object.entries(parsed.EnvironmentVariables ?? {}).map(([key, value]) => `\t\t${key} => ${value}`);
+
+                            return {
+                                stdout: [
+                                    `\tstate = ${wakeService.running ? 'running' : 'not running'}`,
+                                    ...(wakeService.running ? ['\tpid = 4242'] : []),
+                                    `\tpath = ${wakeService.plistPath}`,
+                                    `\tprogram = ${parsed.ProgramArguments?.[0] ?? ''}`,
+                                    `\tworking directory = ${parsed.WorkingDirectory ?? ''}`,
+                                    '\targuments = {',
+                                    ...argLines,
+                                    '\t}',
+                                    '\tenvironment = {',
+                                    ...envLines,
+                                    '\t}'
+                                ].join('\n'),
+                                stderr: ''
+                            }
+                        }
+
+                        if (args[0] === 'bootstrap') {
+                            wakeService.loaded    = true;
+                            wakeService.running   = true;
+                            wakeService.plistPath = args[2] ?? wakeService.plistPath
+                        } else if (args[0] === 'bootout') {
+                            wakeService.loaded  = false;
+                            wakeService.running = false
+                        }
+                    }
+
+                    return {stdout: '', stderr: ''}
+                },
+                probe   = async () => ({...MACHINES.roomy, observed: {}, runningPlane: composeUpSucceeded ? {project: 'neo-local-agent-os'} : null}),
+                modules = {
+                    ...stagedModules,
+                    hostEffects: {
+                        ...stagedModules.hostEffects,
+                        createHost: options => stagedModules.hostEffects.createHost({
+                            ...options,
+                            platform             : () => 'darwin',
+                            probeWakeListener    : async ({host, port}) => wakeService.running
+                                ? {listening: true, reason: null, statusCode: 404, wakeReceiver: true}
+                                : {listening: false, reason: `connect ECONNREFUSED ${host}:${port}`, statusCode: null, wakeReceiver: false},
+                            run,
+                            wakeReadinessAttempts: 2,
+                            wakeReadinessDelayMs : 0
+                        })
+                    },
+                    probe: {...stagedModules.probe, probePlacement: probe},
+                    cli  : {
+                        ...stagedModules.cli,
+                        productionObservers: ({layout, host}) => stagedModules.cli.productionObservers({
+                            layout,
+                            host,
+                            healthcheck: async () => {
+                                if (!composeUpSucceeded) throw new Error('connect ECONNREFUSED 127.0.0.1:3102');
+
+                                return {plane: {dataRoot: layout.target.dataRoot, id: layout.target.planeId}, status: 'healthy'}
+                            },
+                            probe,
+                            validate: async ({preset}) => ({embedding: {dimension: preset.vectorDimension, ok: true}, provider: {ok: true}})
+                        })
+                    }
+                },
+                broker = createSetupBroker({
+                    configSourcePath: path.join(generation.runtimeRoot, CONFIG_SOURCE_PATH),
+                    homeDir,
+                    isTrustedSender : event => event === trusted,
+                    loadModules     : async () => modules,
+                    packaged        : true,
+                    promptCredential: async () => 'ghp_fixtureValueNeverReal0123456789',
+                    runtime         : packagedRuntime,
+                    setupRoot,
+                    stateRoot
+                });
+
+            await consented({broker}, null, 'enabled');
+
+            for (const effectId of ['write-secrets', 'write-env', 'compose-up', 'register-forge', 'start-wake-receiver']) {
+                const reply = await broker.effect(trusted, {effectId});
+
+                expect(reply.ok, `${effectId}: ${reply.reason}`).toBe(true);
+                expect(rowOf(reply, effectId), effectId).toMatchObject({status: 'ok'})
+            }
+
+            const
+                plistPath   = path.join(homeDir, 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+                custodyPath = path.join(stateRoot, 'wake-receiver', 'setup-custody.json'),
+                emittedXml  = readFileSync(plistPath, 'utf8'),
+                parsedPlist = parseLaunchAgentPlist(emittedXml, {allowComments: false}),
+                custody     = JSON.parse(readFileSync(custodyPath, 'utf8'));
+
+            // Plist binds exclusively to the sealed packaged runtime generation (never ambient Node or a checkout).
+            expect(parsedPlist.ProgramArguments[0]).toBe(generation.executable);
+            expect(parsedPlist.ProgramArguments[0]).not.toBe(process.execPath);
+            expect(parsedPlist.ProgramArguments).toContain(`--neo-runtime-generation=${generation.directory}`);
+            expect(parsedPlist.WorkingDirectory).toBe(generation.runtimeRoot);
+            expect(parsedPlist.EnvironmentVariables.ELECTRON_RUN_AS_NODE).toBe('1');
+
+            // Custody records the sealed generation pin cleanly.
+            expect(custody.runtimeGeneration).toEqual(runtimeVerifier.runtimeGenerationPin(generation));
+            expect(custody.installState).toBe('active');
+
+            // harness/wakeReceiver.mjs discovers the emitted LaunchAgent cleanly on a Finder-style empty env.
+            expect(readReceiverLaunchAgent({plistPath})).toEqual({
+                manifest: path.join(stateRoot, 'wake-receiver', 'manifest.json'),
+                port    : 3199,
+                stateDir: path.join(stateRoot, 'wake-receiver')
+            });
+            expect(settleWakeReceiver({env: {}, planeBase: 'http://127.0.0.1:3102', plistPath})).toEqual({
+                base    : 'http://host.docker.internal:3199',
+                manifest: path.join(stateRoot, 'wake-receiver', 'manifest.json'),
+                origin  : 'launch-agent',
+                reason  : null,
+                stateDir: path.join(stateRoot, 'wake-receiver')
+            })
+        } finally {
+            await removeOwnedRuntimeTree(root)
+        }
+    });
+
+    test('harness/main.mjs forwards packaged setup runtime and wake-receiver retention paths', () => {
+        const mainSource = readFileSync(fileURLToPath(new URL('../../../../harness/main.mjs', import.meta.url)), 'utf8');
+
+        expect(mainSource).toContain('buildPackagedSetupRuntime(launcherRuntime)');
+        expect(mainSource).toContain('wakeReceiverPlistPath');
+        expect(mainSource).toContain('wakeReceiverCustodyPath')
     })
 });

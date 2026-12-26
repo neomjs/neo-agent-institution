@@ -5,7 +5,10 @@ import {tmpdir}                         from 'node:os';
 import path                             from 'node:path';
 import {startBrainChild}                from '../../../../harness/brain.mjs';
 import {
+    WAKE_RECEIVER_CUSTODY_FILE,
+    inspectWakeReceiverRuntimeReferences,
     readReceiverLaunchAgent,
+    readReceiverLaunchAgentRuntime,
     settleWakeReceiver,
     wakeReceiverEnv
 } from '../../../../harness/wakeReceiver.mjs';
@@ -232,5 +235,80 @@ test.describe('harness/wakeReceiver — the host receiver the installed Fleet ar
                 saved === undefined ? delete process.env[half] : process.env[half] = saved;
             }
         }
+    });
+
+    test('readReceiverLaunchAgentRuntime and inspectWakeReceiverRuntimeReferences reuse strict plist parsing and fail safe on malformed or symlinked files', () => {
+        const
+            dir        = mkdtempSync(path.join(tmpdir(), 'wake-receiver-rt-')),
+            genId      = 'a'.repeat(64),
+            genDir     = path.join(dir, 'runtime', genId),
+            runtimeDir = path.join(genDir, 'host.runtime', 'Contents', 'Resources', 'organism'),
+            execPath   = path.join(genDir, 'host.runtime', 'Contents', 'MacOS', 'Neo Harness'),
+            plistPath  = path.join(dir, 'com.neomjs.agent-os-wake.plist'),
+            custodyPath = path.join(dir, WAKE_RECEIVER_CUSTODY_FILE),
+            packagedXml = [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+                '<plist version="1.0">',
+                '<dict>',
+                '\t<key>Label</key><string>com.neomjs.agent-os-wake</string>',
+                '\t<key>WorkingDirectory</key><string>' + runtimeDir + '</string>',
+                '\t<key>ProgramArguments</key>',
+                '\t<array>',
+                `\t\t<string>${execPath}</string>`,
+                '\t\t<string>ai/daemons/wake/receiver.mjs</string>',
+                `\t\t<string>--manifest</string><string>${MANIFEST}</string>`,
+                '\t\t<string>--state-dir</string><string>/tmp/wake/state</string>',
+                '\t\t<string>--port</string><string>3199</string>',
+                `\t\t<string>--neo-runtime-generation=${genDir}</string>`,
+                '\t</array>',
+                '</dict>',
+                '</plist>'
+            ].join('\n');
+
+        // Absent files -> observed empty references.
+        expect(readReceiverLaunchAgentRuntime({plistPath})).toBeNull();
+        expect(inspectWakeReceiverRuntimeReferences({plistPath, custodyPath})).toEqual({
+            state     : 'observed',
+            reason    : null,
+            references: []
+        });
+
+        writeFileSync(plistPath, packagedXml, 'utf8');
+        expect(readReceiverLaunchAgentRuntime({plistPath})).toEqual({
+            executable         : execPath,
+            entrypoint         : path.join(runtimeDir, 'ai/daemons/wake/receiver.mjs'),
+            workingDirectory   : runtimeDir,
+            generationDirectory: genDir
+        });
+
+        const observed = inspectWakeReceiverRuntimeReferences({plistPath, custodyPath});
+        const realDir  = fs.realpathSync(dir);
+
+        expect(observed.state).toBe('observed');
+        expect(observed.references).toEqual([{
+            source             : 'launch-agent',
+            pin                : null,
+            generationDirectory: path.join(realDir, 'runtime', genId),
+            runtimeRoot        : path.join(realDir, 'runtime', genId, 'host.runtime', 'Contents', 'Resources', 'organism'),
+            executable         : path.join(realDir, 'runtime', genId, 'host.runtime', 'Contents', 'MacOS', 'Neo Harness'),
+            entrypoint         : path.join(realDir, 'runtime', genId, 'host.runtime', 'Contents', 'Resources', 'organism', 'ai/daemons/wake/receiver.mjs')
+        }]);
+
+        // Corrupt custody keeps launch-agent positive holder while marking state unknown.
+        writeFileSync(custodyPath, '{not json', 'utf8');
+        const partial = inspectWakeReceiverRuntimeReferences({plistPath, custodyPath});
+
+        expect(partial.state).toBe('unknown');
+        expect(partial.reason).toContain('setup-custody');
+        expect(partial.references).toHaveLength(1);
+        expect(partial.references[0].source).toBe('launch-agent');
+
+        // Missing paths fail safe.
+        expect(inspectWakeReceiverRuntimeReferences({plistPath: null, custodyPath})).toEqual({
+            state     : 'unknown',
+            reason    : 'wake-receiver-paths-missing',
+            references: []
+        });
     });
 });

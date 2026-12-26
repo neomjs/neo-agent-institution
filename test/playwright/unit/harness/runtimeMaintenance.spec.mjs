@@ -6,8 +6,11 @@ import * as verifier                                                            
 import * as references                                                                 from 'neo-agent-brain/runtime-generation-lease';
 import * as journal                                                                    from 'neo-agent-brain/launch-admission-journal';
 import * as leases                                                                     from 'neo-agent-brain/file-lease';
+import {pathToFileURL}                                                                 from 'node:url';
+import {fileURLToPath}                                                                 from 'node:url';
 import {materializeRuntimeGeneration, removeOwnedRuntimeTree}                          from '../../../../harness/runtimeGeneration.mjs';
 import {holdPackageTransaction, inspectPackageSlot, publishPackageSlots}               from '../../../../harness/packageSlots.mjs';
+import {WAKE_RECEIVER_LAUNCH_AGENT}                                                    from '../../../../harness/wakeReceiver.mjs';
 import {RUNTIME_MAINTENANCE_LEASED_DEADLINE_MS, retireRuntimeGenerations, runtimeMaintenanceReporter, startRuntimeMaintenance}
                                                                                        from '../../../../harness/runtimeMaintenance.mjs';
 
@@ -43,7 +46,11 @@ test.describe('harness/runtimeMaintenance — actual guarded retirement', () => 
     let root, directory, current, rollback, unused, owner, journalDirectory;
     const snapshot      = (seats = [], generations = []) => ({version: journal.ADMISSION_SNAPSHOT_VERSION, seats, generations});
     const transactionFn = () => holdPackageTransaction({directory: path.join(root, 'installer'), acquireLease: leases.holdFileLease});
-    const options       = () => ({directory, currentGeneration: current.value, journalDirectory, verifier, references, journal, leases});
+    const options       = () => ({
+        directory, currentGeneration: current.value, journalDirectory, verifier, references, journal, leases,
+        wakeReceiverPlistPath  : path.join(root, 'home', 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+        wakeReceiverCustodyPath: path.join(root, 'state', 'wake-receiver', 'setup-custody.json')
+    });
     const emptyCensus   = async () => ({state: 'observed', reason: null, processes: []});
     const maintain      = overrides => retireRuntimeGenerations(options(), {transactionFn, inspectProcesses: emptyCensus, ...overrides});
     test.beforeEach(async () => {
@@ -454,6 +461,179 @@ test.describe('harness/runtimeMaintenance — actual guarded retirement', () => 
             expect((await fs.readdir(directory)).filter(name => name.startsWith('.retiring-'))).toEqual([]);
         } finally { held.release() }
         expect(transactionFn().release()).toBe(true);
+    });
+
+    test('AC-3: maintenance retains a generation referenced by the wake-receiver plist or setup-custody across upgrades until the receiver switches to a newer generation', async () => {
+        const
+            brainRoot  = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../node_modules/neo-agent-brain'),
+            {serializeWakeReceiverPlist} = await import(pathToFileURL(path.join(brainRoot, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
+            templateXml = await fs.readFile(path.join(brainRoot, 'deploy/host/com.neomjs.agent-os-wake.plist'), 'utf8'),
+            plistPath   = path.join(root, 'home', 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+            stateDir    = path.join(root, 'state', 'wake-receiver'),
+            custodyPath = path.join(stateDir, 'setup-custody.json'),
+            manifestPath = path.join(stateDir, 'manifest.json'),
+            maintainWithWake = overrides => retireRuntimeGenerations({
+                ...options(),
+                wakeReceiverCustodyPath: custodyPath,
+                wakeReceiverPlistPath  : plistPath
+            }, {transactionFn, inspectProcesses: emptyCensus, ...overrides}),
+            writePlistFor = async gen => {
+                await fs.mkdir(path.dirname(plistPath), {recursive: true});
+                await fs.writeFile(plistPath, serializeWakeReceiverPlist({
+                    executable       : gen.executable,
+                    extraEnv         : {ELECTRON_RUN_AS_NODE: '1'},
+                    manifestPath,
+                    runtimeGeneration: gen,
+                    runtimeRoot      : gen.runtimeRoot,
+                    stateDir,
+                    templateXml
+                }), 'utf8')
+            },
+            writeCustodyFor = async (gen, extras = {}) => {
+                await fs.mkdir(stateDir, {recursive: true});
+                await fs.writeFile(custodyPath, JSON.stringify({
+                    executable       : gen.executable,
+                    installState     : 'active',
+                    label            : 'com.neomjs.agent-os-wake',
+                    manifestPath,
+                    plistPath,
+                    runtimeGeneration: verifier.runtimeGenerationPin(gen),
+                    runtimeRoot      : gen.runtimeRoot,
+                    schemaVersion    : 1,
+                    stateDir,
+                    ...extras
+                }, null, 2), 'utf8')
+            };
+
+        // 1. Plist alone references `unused`: retained across sweep.
+        await writePlistFor(unused.value);
+        let result = await maintainWithWake();
+        expect(result.generations.find(row => row.id === unused.value.id)).toMatchObject({
+            reasons: expect.arrayContaining([{code: 'wake-receiver-reference-held', subject: 'launch-agent'}]),
+            state  : 'retained'
+        });
+        expect(await verifier.readRuntimeGeneration({directory: unused.value.directory})).toEqual(unused.value);
+
+        // 2. Custody alone references `unused` (plist absent): still retained.
+        await fs.unlink(plistPath);
+        await writeCustodyFor(unused.value);
+        result = await maintainWithWake();
+        expect(result.generations.find(row => row.id === unused.value.id)).toMatchObject({
+            reasons: expect.arrayContaining([{code: 'wake-receiver-reference-held', subject: 'setup-custody'}]),
+            state  : 'retained'
+        });
+
+        // 3. Mid-upgrade (`installState: 'installing'`, plist already on `current`, `previousOwned` still on `unused`): `unused` remains retained!
+        await writePlistFor(current.value);
+        await writeCustodyFor(current.value, {
+            installState : 'installing',
+            previousOwned: {
+                executable       : unused.value.executable,
+                runtimeGeneration: verifier.runtimeGenerationPin(unused.value),
+                runtimeRoot      : unused.value.runtimeRoot
+            }
+        });
+        result = await maintainWithWake();
+        expect(result.generations.find(row => row.id === unused.value.id)).toMatchObject({
+            reasons: expect.arrayContaining([{code: 'wake-receiver-reference-held', subject: 'setup-custody'}]),
+            state  : 'retained'
+        });
+
+        // 4. Fresh wake-receiver evidence after the process census await prevents a stale absence decision.
+        await writeCustodyFor(current.value);
+        result = await maintainWithWake({
+            inspectProcesses: async () => {
+                await writePlistFor(unused.value);
+                return emptyCensus()
+            }
+        });
+        expect(result.generations.find(row => row.id === unused.value.id)).toMatchObject({
+            reasons: expect.arrayContaining([{code: 'wake-receiver-reference-held', subject: 'launch-agent'}]),
+            state  : 'retained'
+        });
+
+        // 5. Once BOTH plist and active custody switch to `current`, `unused` retires cleanly!
+        await writePlistFor(current.value);
+        await writeCustodyFor(current.value);
+        result = await maintainWithWake();
+        expect(result.generations.find(row => row.id === unused.value.id)).toMatchObject({state: 'removed'});
+        await expect(fs.stat(unused.value.directory)).rejects.toMatchObject({code: 'ENOENT'})
+    });
+
+    test('AC-3: unreadable, malformed, symlinked, or omitted wake-receiver plist/custody fails safe and prunes nothing', async () => {
+        const
+            plistPath   = path.join(root, 'home', 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+            stateDir    = path.join(root, 'state', 'wake-receiver'),
+            custodyPath = path.join(stateDir, 'setup-custody.json'),
+            maintainWithWake = (overrides = {}) => retireRuntimeGenerations({
+                ...options(),
+                wakeReceiverCustodyPath: custodyPath,
+                wakeReceiverPlistPath  : plistPath,
+                ...overrides
+            }, {transactionFn, inspectProcesses: emptyCensus});
+
+        await fs.mkdir(path.dirname(plistPath), {recursive: true});
+        await fs.mkdir(stateDir, {recursive: true});
+
+        const malformedPlists = [
+            ['binary plist', 'bplist00\u0000\u0001'],
+            ['comment-injected plist', '<?xml version="1.0"?><plist version="1.0"><dict><!-- comment --><key>ProgramArguments</key><array><string>/bin/sh</string></array></dict></plist>'],
+            ['truncated XML', '<plist version="1.0"><dict><key>ProgramArguments</key>'],
+            ['duplicate --neo-runtime-generation', `<?xml version="1.0"?><plist version="1.0"><dict><key>ProgramArguments</key><array><string>/bin/node</string><string>--neo-runtime-generation=${current.value.directory}</string><string>--neo-runtime-generation=${unused.value.directory}</string></array></dict></plist>`]
+        ];
+
+        for (const [label, content] of malformedPlists) {
+            await fs.writeFile(plistPath, content, 'utf8');
+            const result = await maintainWithWake();
+
+            expect(result.generations.find(row => row.id === unused.value.id), label).toMatchObject({
+                reasons: expect.arrayContaining([{code: 'wake-receiver-references-unknown'}]),
+                state  : 'retained'
+            });
+            expect(await verifier.readRuntimeGeneration({directory: unused.value.directory}), label).toEqual(unused.value)
+        }
+
+        await fs.unlink(plistPath);
+
+        const malformedCustody = [
+            ['invalid JSON', '{not json'],
+            ['unknown schemaVersion', JSON.stringify({schemaVersion: 99})],
+            ['malformed runtimeGeneration pin', JSON.stringify({schemaVersion: 1, runtimeGeneration: {id: 'not-a-pin'}})]
+        ];
+
+        for (const [label, content] of malformedCustody) {
+            await fs.writeFile(custodyPath, content, 'utf8');
+            const result = await maintainWithWake();
+
+            expect(result.generations.find(row => row.id === unused.value.id), label).toMatchObject({
+                reasons: expect.arrayContaining([{code: 'wake-receiver-references-unknown'}]),
+                state  : 'retained'
+            });
+            expect(await verifier.readRuntimeGeneration({directory: unused.value.directory}), label).toEqual(unused.value)
+        }
+
+        // Symlinked custody file fails safe.
+        const realTarget = path.join(root, 'target.json');
+
+        await fs.writeFile(realTarget, JSON.stringify({schemaVersion: 1}), 'utf8');
+        await fs.unlink(custodyPath);
+        await fs.symlink(realTarget, custodyPath);
+        const symlinkResult = await maintainWithWake();
+
+        expect(symlinkResult.generations.find(row => row.id === unused.value.id)).toMatchObject({
+            reasons: expect.arrayContaining([{code: 'wake-receiver-references-unknown'}]),
+            state  : 'retained'
+        });
+        await fs.unlink(custodyPath);
+
+        // Omitted wake-receiver paths fail safe (never silently skip wake-receiver checks in production).
+        const omittedResult = await maintainWithWake({wakeReceiverCustodyPath: null, wakeReceiverPlistPath: null});
+
+        expect(omittedResult.generations.find(row => row.id === unused.value.id)).toMatchObject({
+            reasons: expect.arrayContaining([{code: 'wake-receiver-references-unknown'}]),
+            state  : 'retained'
+        });
+        expect(await verifier.readRuntimeGeneration({directory: unused.value.directory})).toEqual(unused.value)
     });
 });
 

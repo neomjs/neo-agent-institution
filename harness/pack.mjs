@@ -36,15 +36,34 @@ const
 
 export const STAGE_DIR = path.join(harnessDir, '.stage', 'organism');
 
-// Runtime trees the renderer allowlist cannot know about: the Brain's `ai/` and its own `src/`
-// (composition, evolution — `ai/` imports it relatively). Both resolve against the BRAIN root, never
-// this checkout; the Engine modules the Brain imports bare (`neo.mjs/src/…`, its sanitizer among
-// them) come from the staged dependency install, like every node_modules-prefixed allowlist entry.
-// The Brain's `src/` lands beside the product's `src/` in the stage: distinct subtrees today, and a
-// same-path collision between the two owners fails the copy loud.
+// Runtime trees the renderer allowlist cannot know about: the Brain's `ai/`, its own `src/`
+// (composition, evolution — `ai/` imports it relatively), and `deploy/cloud` (Compose definitions,
+// Caddyfiles, and `kb-config.yaml` consumed by packaged first-run Create). All resolve against the
+// BRAIN root, never this checkout; the Engine modules the Brain imports bare (`neo.mjs/src/…`, its
+// sanitizer among them) come from the staged dependency install, like every node_modules-prefixed
+// allowlist entry. The Brain's `src/` lands beside the product's `src/` in the stage: distinct
+// subtrees today, and a same-path collision between the two owners fails the copy loud.
 export const BRAIN_TREES = Object.freeze([
     'ai',
-    'src'
+    'src',
+    'deploy/cloud'
+]);
+
+// Exact Brain-owned files outside `BRAIN_TREES` required by packaged first-run Create: the
+// LaunchAgent template for `com.neomjs.agent-os-wake` (other host plists stay out of scope).
+export const BRAIN_FILES = Object.freeze([
+    'deploy/host/com.neomjs.agent-os-wake.plist'
+]);
+
+// Required Brain setup inputs verified BEFORE staging touches `stageDir` and again after staging,
+// so a missing or empty Compose/plist input fails loud instead of shipping a partial bundle.
+export const BRAIN_REQUIRED_SETUP_FILES = Object.freeze([
+    'deploy/cloud/docker-compose.yml',
+    'deploy/cloud/docker-compose.local-agent-os.yml',
+    'deploy/cloud/kb-config.yaml',
+    'deploy/cloud/Caddyfile',
+    'deploy/cloud/ingress-local/Caddyfile',
+    'deploy/host/com.neomjs.agent-os-wake.plist'
 ]);
 
 // Coordinates inside staged trees that are NOT runtime surface. Entries may name a subtree or one
@@ -146,8 +165,8 @@ export const OPTIONAL_LAZY_PACKAGES = Object.freeze([
 /**
  * @summary Derives the copy specs per OWNER: the renderer's source graph from the allowlist (URL-path
  * form, product-root-relative) and the Brain set (Brain-root-relative). One authority each: a new
- * allowlist prefix ships automatically; the Brain set is `BRAIN_TREES`.
- * @returns {{brain: {trees: String[]}, product: {files: String[], trees: String[]}}}
+ * allowlist prefix ships automatically; the Brain set is `BRAIN_TREES` plus `BRAIN_FILES`.
+ * @returns {{brain: {files: String[], trees: String[]}, product: {files: String[], trees: String[]}}}
  */
 export function deriveCopySpecs() {
     const
@@ -167,8 +186,40 @@ export function deriveCopySpecs() {
     }
 
     return {
-        brain  : {trees: [...BRAIN_TREES]},
+        brain  : {files: [...BRAIN_FILES].sort(), trees: [...BRAIN_TREES]},
         product: {files: [...files].sort(), trees: [...trees].sort()}
+    }
+}
+
+/**
+ * @summary Verifies every Brain setup asset required by packaged Create (`deploy/cloud` Compose inputs
+ * and `deploy/host/com.neomjs.agent-os-wake.plist`) exists as a readable non-empty regular file under
+ * `root`. Runs before staging mutates `stageDir` and again after staging so missing or filtered setup
+ * assets fail loud instead of writing a partial bundle.
+ * @param {Object} options
+ * @param {String} options.root Absolute Brain source root or staged organism root.
+ * @param {String} [options.label='brain root'] Human-readable owner label for diagnostics.
+ * @returns {void}
+ */
+export function assertSetupAssets({root, label = 'brain root'}) {
+    const missing = [];
+
+    for (const relative of BRAIN_REQUIRED_SETUP_FILES) {
+        const target = path.join(root, relative);
+
+        try {
+            const stat = fs.statSync(target);
+
+            if (!stat.isFile() || stat.size === 0) {
+                missing.push(relative)
+            }
+        } catch {
+            missing.push(relative)
+        }
+    }
+
+    if (missing.length > 0) {
+        throw new Error(`pack: the ${label} ${root} is missing required setup asset(s): ${missing.join(', ')} — refusing to stage`)
     }
 }
 
@@ -177,8 +228,8 @@ export function deriveCopySpecs() {
  * mutated: the PRODUCT root (this checkout — the renderer graph and its `package.json`), the ENGINE
  * package (the pinned `neo.mjs` install inside it), and the BRAIN root (`NEO_AGENTOS_RUNTIME_ROOT`,
  * absolute by the one runtime-root contract in brain.mjs — never a cwd or sibling guess). A missing
- * or relative Brain authority, or a root without its markers, throws here: no stage dir removed, no
- * theme built, nothing installed.
+ * or relative Brain authority, or a root without its markers or required setup assets, throws here:
+ * no stage dir removed, no theme built, nothing installed.
  * @param {Object} [options]
  * @param {Object} [options.env=process.env]
  * @param {String} [options.productRoot] Defaults to this checkout.
@@ -192,7 +243,7 @@ export function resolvePackRoots({env = process.env, productRoot = repoRoot} = {
         owners            = [
             ['product',        resolvedProduct,   ['apps/agentos', 'package.json']],
             ['engine package', enginePackageRoot, ['package.json', ENGINE_THEME_BUILD]],
-            ['brain',          brainRoot,         ['package.json', ...BRAIN_TREES]]
+            ['brain',          brainRoot,         ['package.json', 'ai', 'src']]
         ];
 
     for (const [owner, root, markers] of owners) {
@@ -202,6 +253,8 @@ export function resolvePackRoots({env = process.env, productRoot = repoRoot} = {
             }
         }
     }
+
+    assertSetupAssets({root: brainRoot});
 
     const verifier = readPackageJson(brainRoot).exports?.['./runtime-generation'];
     if (typeof verifier !== 'string' || !verifier.startsWith('./') || verifier.split('/').includes('..') ||
@@ -868,7 +921,10 @@ export function stageOwners({roots, stageDir}) {
     const
         {brain, product} = deriveCopySpecs(),
         copied           = {
-            brain  : brain.trees.flatMap(tree => copyTree(roots.brainRoot, stageDir, tree)),
+            brain  : [
+                ...brain.trees.flatMap(tree => copyTree(roots.brainRoot, stageDir, tree)),
+                ...brain.files.map(file => copyFile(roots.brainRoot, stageDir, file))
+            ],
             product: [
                 ...product.trees.flatMap(tree => copyTree(roots.productRoot, stageDir, tree)),
                 ...product.files.map(file => copyFile(roots.productRoot, stageDir, file))
@@ -974,6 +1030,7 @@ export function stageOrganism({electronVersion, env = process.env, productRoot =
     // The closure is checked on the COMPLETE stage: the configs above are import targets.
     assertImportClosure({manifest, stageDir, trees});
     assertBridgeScript({manifest, stageDir});
+    assertSetupAssets({label: 'staged organism', root: stageDir});
 
     const shimsDir = path.join(stageDir, 'shims');
 
