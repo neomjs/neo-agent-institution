@@ -160,13 +160,23 @@ class Observatory extends GraphScene {
 
     /**
      * @summary Forgets the pane's scene and selection with the engine's scene.
+     * A `data` payload whose `canvasId` or `windowId` does not match the owned graph is a no-op.
+     * @param {Object} [data]
+     * @param {String} [data.canvasId]
+     * @param {String} [data.windowId]
      */
-    clearGraph() {
-        super.clearGraph();
-        this.heat        = null;
-        this.lens        = null;
-        this.selected    = -1;
-        this.sourceScene = null
+    clearGraph(data) {
+        const me = this;
+
+        if (!me.matchesGraph(data)) {
+            return
+        }
+
+        super.clearGraph(data);
+        me.heat        = null;
+        me.lens        = null;
+        me.selected    = -1;
+        me.sourceScene = null
     }
 
     /**

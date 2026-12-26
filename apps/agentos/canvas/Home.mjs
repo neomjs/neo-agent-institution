@@ -230,11 +230,19 @@ class Home extends Base {
 
     /**
      * @summary Forgets the field with the canvas; the host hands its inputs over again once a canvas returns.
+     * A `data` payload whose `canvasId` or `windowId` does not match the owned graph is a no-op.
+     * @param {Object} [data]
+     * @param {String} [data.canvasId]
+     * @param {String} [data.windowId]
      */
-    clearGraph() {
+    clearGraph(data) {
         const me = this;
 
-        super.clearGraph();
+        if (!me.matchesGraph(data)) {
+            return
+        }
+
+        super.clearGraph(data);
         me.lastTime   = 0;
         me.markAngles = null;
         me.markXY     = null;
