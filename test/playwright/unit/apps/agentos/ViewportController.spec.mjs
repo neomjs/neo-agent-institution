@@ -23,7 +23,8 @@ import FleetAdmission         from '../../../../../apps/agentos/util/FleetAdmiss
 import FleetCockpit           from '../../../../../apps/agentos/view/fleet/cockpit/Container.mjs';
 import FleetRoster            from '../../../../../apps/agentos/store/FleetRoster.mjs';
 import FleetTenants           from '../../../../../apps/agentos/store/FleetTenants.mjs';
-import {deriveFleetProfileId} from '../../../../../apps/agentos/fleet/connectionProfiles.mjs';
+import {createFleetProfile, deriveFleetProfileId} from '../../../../../apps/agentos/fleet/connectionProfiles.mjs';
+import FleetInstanceRoster  from '../../../../../apps/agentos/util/FleetInstanceRoster.mjs';
 import SetupPanel             from '../../../../../apps/agentos/view/setup/Panel.mjs';
 import SpineAction            from '../../../../../apps/agentos/util/SpineAction.mjs';
 import Viewport               from '../../../../../apps/agentos/view/Viewport.mjs';
@@ -1311,6 +1312,72 @@ test.describe('AgentOS.view.ViewportController — cross-window theme reveal and
         } finally {
             addon.LocalStorage = originalLS;
             Neo.windowConfigs  = originalWindowConfigs
+        }
+    })
+});
+
+test.describe('AgentOS.view.ViewportController — switchToProfile positional record authority', () => {
+    test('keeps the first positional profile authoritative over competing or undefined opts.record while forwarding bearerToken and preserving controller overrides', async () => {
+        const primary   = createFleetProfile({custodian: 'session-only', endpoint: 'http://127.0.0.1:8083/fleet'}),
+              competing = createFleetProfile({custodian: 'session-only', endpoint: 'http://127.0.0.1:8099/fleet'}),
+              original  = FleetInstanceRoster.switchToProfile,
+              forwarded = [],
+              controller = Object.create(ViewportController.prototype);
+
+        FleetInstanceRoster.switchToProfile = async (owner, payload) => {
+            forwarded.push({owner, payload});
+            return true
+        };
+
+        try {
+            await expect(controller.switchToProfile(primary)).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {})).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {bearerToken: 'tok-1'})).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {bearerToken: 'tok-2', record: competing, extra: 'ignored'})).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {record: undefined})).resolves.toBe(true);
+
+            expect(forwarded).toEqual([
+                {owner: controller, payload: {bearerToken: undefined, record: primary}},
+                {owner: controller, payload: {bearerToken: undefined, record: primary}},
+                {owner: controller, payload: {bearerToken: 'tok-1',   record: primary}},
+                {owner: controller, payload: {bearerToken: 'tok-2',   record: primary}},
+                {owner: controller, payload: {bearerToken: undefined, record: primary}}
+            ])
+        } finally {
+            FleetInstanceRoster.switchToProfile = original
+        }
+
+        // End-to-end through the real helper: positional primary wins over opts.record and controller hooks still run
+        const originalGlobal = globalThis.AgentOS,
+              hookCalls      = [],
+              writes         = [],
+              realController = Object.assign(Object.create(ViewportController.prototype), {
+                  component: {
+                      stateProvider: {
+                          setData: data => writes.push(data)
+                      }
+                  },
+                  getReference   : ref => ref === 'fleet-cockpit' ? {reconnectFleet: () => hookCalls.push('reconnectFleet')} : null,
+                  pushTearOutTitles: () => hookCalls.push('pushTearOutTitles'),
+                  syncBoundInstance: () => hookCalls.push('syncBoundInstance')
+              });
+
+        try {
+            globalThis.AgentOS = {};
+
+            await expect(realController.switchToProfile(primary, {record: competing})).resolves.toBe(false);
+            expect(globalThis.AgentOS.fleet.registryBridge.profileId).toBe(primary.profileId);
+            expect(hookCalls).toEqual(['syncBoundInstance', 'pushTearOutTitles', 'reconnectFleet']);
+            expect(writes[0]).toEqual({instanceState: 'starting', operatorPresence: FleetAdmission.operatorPresenceOf(null)});
+
+            hookCalls.length   = 0;
+            globalThis.AgentOS = {};
+
+            await expect(realController.switchToProfile(primary, {record: undefined})).resolves.toBe(false);
+            expect(globalThis.AgentOS.fleet.registryBridge.profileId).toBe(primary.profileId);
+            expect(hookCalls).toEqual(['syncBoundInstance', 'pushTearOutTitles', 'reconnectFleet'])
+        } finally {
+            globalThis.AgentOS = originalGlobal
         }
     })
 });

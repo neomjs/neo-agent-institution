@@ -402,7 +402,7 @@ apps/agentos/view/Viewport.mjs
     24bcc4296208444654f82b5a9e9ebe82af4a9c9c
 
 apps/agentos/view/ViewportController.mjs
-    b1486a74c83209bfe66b6babb0c8bb59e47ff3b2
+    3d671aa113d892b52c84e856679179d4cccb58a2
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc

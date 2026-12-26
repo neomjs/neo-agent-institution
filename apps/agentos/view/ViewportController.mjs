@@ -516,7 +516,10 @@ class ViewportController extends Controller {
      * @returns {Promise<Boolean>} Whether custody verified.
      */
     switchToProfile(record, opts) {
-        return FleetInstanceRoster.switchToProfile(this, {record, ...opts})
+        return FleetInstanceRoster.switchToProfile(this, {
+            bearerToken: opts?.bearerToken,
+            record
+        })
     }
 
     /**
