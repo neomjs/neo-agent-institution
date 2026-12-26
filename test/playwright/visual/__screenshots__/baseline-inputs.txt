@@ -699,7 +699,10 @@ apps/agentos/view/setup/ConnectContainer.mjs
     8b8927356a891a9534384c870287d179af187a67
 
 apps/agentos/view/setup/CreateContainer.mjs
-    7b112d53a178564c42090055226fd27b5a32b63c
+    e31ece052637063383bcd4fac43193e25608ce94
+
+apps/agentos/view/setup/CreateController.mjs
+    bf8c8a5264a07296f169d8668b22756770581fac
 
 apps/agentos/view/setup/Panel.mjs
     cc93139f9e13dd29f9014e741fb6343af2d0cba7
