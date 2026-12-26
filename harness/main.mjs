@@ -94,8 +94,9 @@ import {
 import {createSmokeSafeStorage, FIXTURE_PLANE_ID, startFixturePlane} from './fixturePlane.mjs';
 import {
     FIRST_PERSISTENCE_RECEIPT_PREFIX,
+    buildFirstPersistenceReceipt,
     collectMachineProvenance,
-    createFirstPersistenceTracker
+    createLaunchClock
 } from './firstPersistence.mjs';
 import {
     awaitFirstBackupOutcome,
@@ -156,7 +157,8 @@ const
     brainMode              = resolveBrainMode({env: process.env, packaged: packagedMode}),
     hasConfiguredBrainRoot = packagedMode || brainMode || process.env.NEO_AGENTOS_RUNTIME_ROOT !== undefined,
     readProcessUptimeMs    = () => Math.round(process.uptime() * 1000),
-    bootEpochMs            = Date.now() - readProcessUptimeMs(),
+    launchClock            = createLaunchClock({uptimeMs: readProcessUptimeMs}),
+    bootEpochMs            = launchClock.bootEpochMs,
     FLEET_SLOW_BOOT_MS     = 15_000,
     // The fixture-plane arm: the Brain smoke attaches to a plane of its own, through a record whose
     // bearer only this run can decrypt, so the OS keychain is never touched.
@@ -255,63 +257,71 @@ const bootTimer = createBootTimer();
 
 bootTimer.step('main-log-ready', {brainMode, diagnosticMode, packaged: packagedMode});
 
-/**
- * @summary Names the current shell launch profile for J3 first-persistence receipts.
- * Only a non-diagnostic packaged launch (`packaged-product`) is eligible for published J3 numbers.
- * @returns {String}
- */
-function resolveFirstPersistenceLaunchProfile() {
-    if (packagedMode) {
-        if (rehearsal.rehearsal) return 'packaged-rehearsal';
-        if (lifecycleWitnessMode) return 'packaged-lifecycle-witness';
-        if (smokePlaneMode) return 'packaged-smoke-fixture';
-        if (smokeMode) return 'packaged-smoke';
-        return 'packaged-product'
-    }
+const
+    launchMachine = collectMachineProvenance(),
+    launchProfile = `${packagedMode ? 'packaged' : 'checkout'}-${
+        rehearsal.rehearsal ? 'rehearsal' : lifecycleWitnessMode ? 'lifecycle-witness' :
+        smokePlaneMode ? 'smoke-fixture' : smokeMode ? 'smoke' : packagedMode ? 'product' : 'dev'
+    }`;
 
-    if (rehearsal.rehearsal) return 'checkout-rehearsal';
-    if (lifecycleWitnessMode) return 'checkout-lifecycle-witness';
-    if (smokePlaneMode) return 'checkout-smoke-fixture';
-    if (smokeMode) return 'checkout-smoke';
-    return 'checkout-dev'
-}
+let
+    lastPersistenceSnapshot = null,
+    loggedHistoryOnlyRunId  = null;
 
 /**
  * @summary Reads path-free, secret-free candidate identity lazily when emitting a persistence receipt.
  * @returns {Object}
  */
 function readFirstPersistenceCandidate() {
+    const electronVersion = process.versions.electron ?? null;
+
     if (packagedMode) {
-        try {
-            return {source: 'packaged', ...readOrganismIdentity(packagedOrganismRoot)}
-        } catch {
-            return {digest: null, electronVersion: process.versions.electron ?? null, owners: null, source: 'packaged'}
-        }
+        try { return {source: 'packaged', ...readOrganismIdentity(packagedOrganismRoot)} }
+        catch { return {digest: null, electronVersion, owners: null, source: 'packaged'} }
     }
 
-    try {
-        const identity = readCheckoutIdentity(agentosRuntimeRoot ?? repoRoot);
-
-        return {
-            electronVersion: process.versions.electron ?? null,
-            revision       : identity.revision ?? null,
-            source         : 'checkout'
-        }
-    } catch {
-        return {electronVersion: process.versions.electron ?? null, revision: null, source: 'checkout'}
-    }
+    try { return {electronVersion, revision: readCheckoutIdentity(agentosRuntimeRoot ?? repoRoot).revision ?? null, source: 'checkout'} }
+    catch { return {electronVersion, revision: null, source: 'checkout'} }
 }
 
-const firstPersistenceTracker = createFirstPersistenceTracker({
-    bootEpochMs,
-    candidate    : readFirstPersistenceCandidate,
-    coldWarmState: smokePlaneMode ? 'fixture' : 'cold',
-    getFirstPaint: () => primaryFirstPaint,
-    launchProfile: resolveFirstPersistenceLaunchProfile(),
-    machine      : collectMachineProvenance(),
-    onReceipt    : receipt => console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`),
-    uptimeMs     : readProcessUptimeMs
-});
+/**
+ * @summary Builds a J3 first-persistence receipt from one setup snapshot and this launch's context.
+ * @param {Object} [options={}]
+ * @returns {Object}
+ */
+function currentFirstPersistenceReceipt({
+    record        = lastPersistenceSnapshot?.record ?? null,
+    evaluation    = lastPersistenceSnapshot?.evaluation ?? null,
+    refusalReason = lastPersistenceSnapshot?.refusalReason ?? null,
+    firstPaint    = primaryFirstPaint
+} = {}) {
+    return buildFirstPersistenceReceipt({
+        bootEpochMs, candidate: readFirstPersistenceCandidate(), evaluation, firstPaint,
+        fixture: smokePlaneMode, launchProfile, machine: launchMachine, record, refusalReason
+    })
+}
+
+/**
+ * @summary Retains the latest setup snapshot and logs `HARNESS_FIRST_PERSISTENCE_RECEIPT` on `verify`
+ * settlements or once when an already-accepted `history-only` record is evaluated.
+ * @param {Object} [snapshot={}]
+ */
+function onSetupPersistence({record = null, evaluation = null, refusalReason = null, source = 'verify'} = {}) {
+    if (source === 'verify-refused' && lastPersistenceSnapshot && currentFirstPersistenceReceipt().verified) return;
+
+    lastPersistenceSnapshot = {evaluation, record, refusalReason};
+    const receipt = currentFirstPersistenceReceipt();
+
+    if (source === 'evaluate') {
+        if (receipt.classification === 'history-only' && record?.runId !== loggedHistoryOnlyRunId) {
+            loggedHistoryOnlyRunId = record?.runId ?? '__history__';
+            console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`)
+        }
+        return
+    }
+
+    console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`)
+}
 
 protocol.registerSchemesAsPrivileged([
     {scheme: 'app', privileges: {standard: true, secure: true, supportFetchAPI: true}}
@@ -2439,13 +2449,14 @@ app.whenReady().then(async () => {
         ? ensureLauncherRuntime().then(() => null, error => error)
         : Promise.resolve(null)
     ).then(runtimeError => createSetupBroker({
-        configSourcePath  : agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
-        isTrustedSender   : isTrustedIpcSender,
-        loadModules       : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
-        packaged          : packagedMode,
-        persistenceTracker: firstPersistenceTracker,
-        promptCredential  : promptFleetCredential,
-        refusalReason     : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
+        configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
+        isTrustedSender : isTrustedIpcSender,
+        loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
+        now             : launchClock.now,
+        onPersistence   : onSetupPersistence,
+        packaged        : packagedMode,
+        promptCredential: promptFleetCredential,
+        refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
         ...resolveSetupRoots({env: process.env})
     }));
 
@@ -2857,7 +2868,7 @@ app.whenReady().then(async () => {
             productWitnessPassed,
             productWitnessUnmet
         },
-        firstPersistenceReceipt = firstPersistenceTracker.buildReceipt({firstPaint: firstPaintReceipt}),
+        firstPersistenceReceipt = currentFirstPersistenceReceipt({firstPaint: firstPaintReceipt}),
         results = {
             assetFailures,
             boot1,

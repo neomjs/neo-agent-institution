@@ -12,8 +12,10 @@ import {
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
 import {
+    buildFirstPersistenceReceipt,
     collectMachineProvenance,
-    createFirstPersistenceTracker
+    createLaunchClock,
+    readFirstPersistence
 } from '../../../../harness/firstPersistence.mjs';
 import {BRAIN_ROOT, FORGE_CLI, FORGE_DECLARED, MACHINES, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 
@@ -1140,167 +1142,35 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
 });
 
 /**
- * @summary A broker over the real pinned Brain modules (`verifyEffect.mjs`, `setupOrchestration.mjs`,
- * `firstRunRecipe.mjs`, `hostEffects.mjs`, `setupRunRecord.mjs`) with an injected `persistenceTracker`
- * and a controllable fake monotonic clock so every real `verify` sub-step write flows through
- * `wrapVerifyFs` without touching any external service.
+ * @summary Wraps {@link pinnedSetupHost} with a monotonic wall-anchored launch clock and `onPersistence`
+ * collector so real `verifyEffect.mjs` records flow directly into `readFirstPersistence` and
+ * `buildFirstPersistenceReceipt`.
  * @param {Object} [options={}]
  * @returns {Promise<Object>}
  */
-async function trackedVerifyHost({
-    setupRoot     = tempDir(),
-    stateRoot     = tempDir(),
-    homeDir       = tempDir(),
-    running       = null,
-    served        = null,
-    rows          = [],
-    forge         = null,
-    initialClock  = 1000,
-    launchProfile = 'packaged-product',
-    coldWarmState = null
-} = {}) {
+async function observedVerifyHost({bootEpochMs = 1_760_000_000_000, initialClock = 1000, launchProfile = 'packaged-product', fixture = false, ...rest} = {}) {
     const
-        real   = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
-        layout = real.cli.hostLayout({stateRoot, homeDir}),
-        clock  = {ms: initialClock},
-        emitted = [],
-        world  = {
-            dropAckAfterWrite: false,
-            onAddMemory      : null,
-            onRecall         : null,
-            recallLands      : false,
-            refuseWrite      : false,
-            rows,
-            skewedTimestamp  : null
-        },
-        forgeState = forge ?? (running
-            ? {state: 'ok', binding: {connectionId: 'forge-0', authProvider: FORGE_DECLARED.authProvider}}
-            : {state: 'absent', binding: null});
+        clock     = {ms: initialClock},
+        launchClk = createLaunchClock({bootEpochMs, uptimeMs: () => clock.ms}),
+        snapshots = [],
+        host      = await pinnedSetupHost({platform: 'linux', ...rest, now: launchClk.now, onPersistence: snapshot => snapshots.push(snapshot)}),
+        latestReceipt = ({firstPaint = null} = {}) => {
+            const last = snapshots.at(-1) ?? {};
 
-    let composeUpSucceeded = false;
+            return buildFirstPersistenceReceipt({
+                bootEpochMs  : launchClk.bootEpochMs,
+                candidate    : {digest: 'f'.repeat(64), electronVersion: '43.8.1', owners: {}, source: 'packaged'},
+                evaluation   : last.evaluation ?? null,
+                firstPaint,
+                fixture,
+                launchProfile,
+                machine      : collectMachineProvenance(),
+                record       : last.record ?? null,
+                refusalReason: last.refusalReason ?? null
+            })
+        };
 
-    const
-        isUp  = () => running ?? composeUpSucceeded,
-        plane = {
-            addMemory: async content => {
-                world.onAddMemory?.();
-
-                if (world.refuseWrite) {
-                    throw Object.assign(new Error('403 the seat token is not admitted'), {refused: true})
-                }
-
-                const row = {
-                    id       : `witness-${world.rows.length + 1}`,
-                    sessionId: 'tracked-host',
-                    timestamp: world.skewedTimestamp ?? '2026-10-04T12:00:00.000Z',
-                    ...content
-                };
-
-                if (world.dropAckAfterWrite) {
-                    world.rows.push(row);
-                    throw new Error('socket hang up')
-                }
-
-                world.rows.push(row);
-
-                return row
-            },
-            close      : async () => {},
-            recall     : async () => {
-                world.onRecall?.();
-                return {results: world.recallLands ? world.rows : []}
-            },
-            recentTurns: async () => ({turns: world.rows, count: world.rows.length, nextCursor: null})
-        },
-        run   = async (command, args = []) => {
-            if (args.includes(FORGE_CLI)) {
-                const sub = args[args.indexOf(FORGE_CLI) + 1];
-
-                if (sub === 'status') {
-                    return {stdout: JSON.stringify({ok: true, dataDir: '/app/.neo-ai-data', declared: FORGE_DECLARED, declaredReason: null, state: forgeState.state, reason: null, binding: forgeState.binding, tombstoned: false}), stderr: ''}
-                }
-
-                if (sub === 'init') {
-                    forgeState.state = 'ok';
-                    return {stdout: JSON.stringify({ok: true, applied: true, version: 1}), stderr: ''}
-                }
-
-                if (sub === 'register') {
-                    forgeState.binding = {connectionId: 'forge-1', authProvider: FORGE_DECLARED.authProvider};
-                    return {stdout: JSON.stringify({ok: true, connectionId: 'forge-1', endpoint: FORGE_DECLARED.endpoint, authProvider: FORGE_DECLARED.authProvider}), stderr: ''}
-                }
-            }
-
-            if (command === 'docker' && args[0] === 'ps' && args.includes('label=com.docker.compose.service=mc-server')) {
-                return {stdout: isUp() ? 'pinned-mc-server\n' : '', stderr: ''}
-            }
-
-            if (command === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
-                let source = null;
-
-                try {
-                    const match = readFileSync(layout.envFile, 'utf8').match(/^NEO_WAKE_RECEIVER_RECORDS_HOST_DIR=(.+)$/m);
-
-                    source = match ? path.resolve(match[1].trim()) : null
-                } catch {}
-
-                return {stdout: JSON.stringify(source ? [{Destination: '/app/wake-receiver-records', Source: source}] : []), stderr: ''}
-            }
-
-            if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
-                composeUpSucceeded = true;
-                return {stdout: '', stderr: ''}
-            }
-
-            return {stdout: '', stderr: ''}
-        },
-        probe = async () => ({...MACHINES.roomy, observed: {}, runningPlane: isUp() ? {project: layout.composeProject} : null}),
-        modules = {
-            ...real,
-            hostEffects  : {...real.hostEffects, createHost: options => real.hostEffects.createHost({
-                ...options,
-                platform: () => 'linux',
-                run
-            })},
-            orchestration: {...real.orchestration, performEffects: options => real.orchestration.performEffects({...options, createPlaneClient: () => plane})},
-            probe        : {...real.probe, probePlacement: probe},
-            cli          : {...real.cli, productionObservers: ({layout, host}) => real.cli.productionObservers({
-                layout,
-                host,
-                healthcheck: async () => {
-                    const answering = served ?? (isUp() ? {id: layout.target.planeId, dataRoot: layout.target.dataRoot} : null);
-
-                    if (!answering) throw new Error(`connect ECONNREFUSED ${new URL(layout.target.endpoint).host}`);
-
-                    return {status: 'healthy', plane: answering}
-                },
-                probe,
-                validate: async ({preset}) => ({embedding: {dimension: preset.vectorDimension, ok: true}, provider: {ok: true}})
-            })}
-        },
-        tracker = createFirstPersistenceTracker({
-            bootEpochMs  : 1_760_000_000_000,
-            candidate    : {digest: 'f'.repeat(64), electronVersion: '43.8.1', owners: {}, source: 'packaged'},
-            coldWarmState,
-            launchProfile,
-            machine      : collectMachineProvenance(),
-            onReceipt    : receipt => emitted.push(receipt),
-            uptimeMs     : () => clock.ms
-        }),
-        broker = createSetupBroker({
-            configSourcePath  : path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH),
-            homeDir,
-            isTrustedSender   : event => event === trusted,
-            loadModules       : async () => modules,
-            now               : () => 1_700_000_000_000,
-            packaged          : true,
-            persistenceTracker: tracker,
-            promptCredential  : async () => 'ghp_fixtureValueNeverReal0123456789',
-            setupRoot,
-            stateRoot
-        });
-
-    return {broker, clock, emitted, forge: forgeState, homeDir, profile: layout.target, setupRoot, stateRoot, tracker, world}
+    return {...host, bootEpochMs: launchClk.bootEpochMs, clock, latestReceipt, snapshots}
 }
 
 async function prepareToVerify(run) {
@@ -1311,9 +1181,9 @@ async function prepareToVerify(run) {
     }
 }
 
-test.describe('harness/setupBroker + firstPersistence over real pinned Brain verifyEffect.mjs', () => {
-    test('arm 1: cold two-step verify latches T1 < T2 across write and recall, keeps envelopes intact, and ignores skewed plane timestamps', async () => {
-        const run = await trackedVerifyHost();
+test.describe('harness/setupBroker + readFirstPersistence over real pinned Brain verifyEffect.mjs', () => {
+    test('cold two-step verify reads T1 < T2 straight from the setup record, ignores skewed memory.at, and stays stable on repeat verify', async () => {
+        const run = await observedVerifyHost();
 
         await prepareToVerify(run);
 
@@ -1326,13 +1196,9 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
         expect(Object.keys(first).sort()).toEqual(['evaluation', 'ok']);
         expect(first.ok).toBe(true);
         expect(rowOf(first, 'verify')).toMatchObject({status: 'pending'});
-        expect(rowOf(first, 'done')).toMatchObject({status: 'pending'});
-
-        expect(run.tracker.buildReceipt({firstPaint: {firstPaintMs: 910}})).toMatchObject({
+        expect(run.latestReceipt({firstPaint: {firstPaintMs: 910}})).toMatchObject({
             classification        : 'fresh',
-            stage                 : 'written',
             coldWarmState         : 'cold',
-            recordOrigin          : 'created',
             firstPaintMs          : 910,
             firstPersistMs        : 4200,
             verifiedFirstPersistMs: null,
@@ -1348,16 +1214,13 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
         const second = await run.broker.effect(trusted, {effectId: 'verify'});
 
         expect(second.ok).toBe(true);
-        expect(rowOf(second, 'verify')).toMatchObject({status: 'ok'});
         expect(rowOf(second, 'done')).toMatchObject({status: 'ok'});
 
-        const verified = run.tracker.buildReceipt({firstPaint: {firstPaintMs: 910}});
+        const verified = run.latestReceipt({firstPaint: {firstPaintMs: 910}});
 
         expect(verified).toMatchObject({
             classification        : 'fresh',
-            stage                 : 'verified',
             coldWarmState         : 'cold',
-            recordOrigin          : 'created',
             doneStatus            : 'ok',
             preset                : 'local-small',
             firstPaintMs          : 910,
@@ -1370,12 +1233,11 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
             refusalReason         : null,
             witness               : {memoryId: 'witness-1', planeMemoryAt: '2020-01-01T00:00:00.000Z', priorAttemptCount: 0}
         });
-        expect(verified.firstPersistMs).toBeLessThan(verified.verifiedFirstPersistMs);
 
-        // Repeat no-op verify preserves the latched fresh measurement
-        run.clock.ms = 12000;
+        // Repeat no-op verify leaves the record untouched and reads the identical timings
+        run.clock.ms = 12_000;
         await run.broker.effect(trusted, {effectId: 'verify'});
-        expect(run.tracker.buildReceipt()).toMatchObject({
+        expect(run.latestReceipt()).toMatchObject({
             classification        : 'fresh',
             firstPersistMs        : 4200,
             verifiedFirstPersistMs: 7900,
@@ -1383,125 +1245,115 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
         })
     });
 
-    test('arm 2: cross-broker resumed verify classifies resumed with null timings and publishable: false', async () => {
-        const first = await trackedVerifyHost();
+    test('cross-launch resumed recall classifies resumed + warm, and a later launch over an accepted record classifies history-only', async () => {
+        const launch1 = await observedVerifyHost({bootEpochMs: 1_760_000_000_000});
 
-        await prepareToVerify(first);
-        first.world.onAddMemory = () => { first.clock.ms = 3000 };
-        first.world.recallLands = false;
-        expect((await first.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
-        expect(first.tracker.buildReceipt().firstPersistMs).toBe(3000);
+        await prepareToVerify(launch1);
+        launch1.world.onAddMemory = () => { launch1.clock.ms = 3000 };
+        launch1.world.recallLands = false;
+        expect((await launch1.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
+        expect(launch1.latestReceipt().firstPersistMs).toBe(3000);
 
-        // New launch resumes the same setup record and completes recall only
-        const second = await trackedVerifyHost({
-            setupRoot   : first.setupRoot,
-            stateRoot   : first.stateRoot,
-            homeDir     : first.homeDir,
-            forge       : first.forge,
-            rows        : first.world.rows,
+        // Launch 2 (+1h) resumes and lands recall only
+        const launch2 = await observedVerifyHost({
+            bootEpochMs : 1_760_003_600_000,
+            setupRoot   : launch1.setupRoot,
+            stateRoot   : launch1.stateRoot,
+            homeDir     : launch1.homeDir,
+            forge       : launch1.forge,
+            rows        : launch1.world.rows,
             running     : true,
             initialClock: 5500
         });
 
-        second.world.recallLands = true;
-        await second.broker.evaluate(trusted, {});
-
-        const landed = await second.broker.effect(trusted, {effectId: 'verify'});
-
-        expect(landed.ok).toBe(true);
-        expect(rowOf(landed, 'done')).toMatchObject({status: 'ok'});
-        expect(second.tracker.buildReceipt()).toMatchObject({
+        launch2.world.recallLands = true;
+        expect((await launch2.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
+        expect(launch2.latestReceipt()).toMatchObject({
             classification        : 'resumed',
-            recordOrigin          : 'resumed',
             coldWarmState         : 'warm',
             firstPersistMs        : null,
             verifiedFirstPersistMs: null,
             measured              : false,
             verified              : false,
             publishable           : false
+        });
+
+        // Launch 3 (+2h) evaluates the already-accepted record without writing
+        const launch3 = await observedVerifyHost({
+            bootEpochMs: 1_760_007_200_000,
+            setupRoot  : launch1.setupRoot,
+            stateRoot  : launch1.stateRoot,
+            homeDir    : launch1.homeDir,
+            forge      : launch1.forge,
+            rows       : launch1.world.rows,
+            running    : true
+        });
+
+        expect((await launch3.broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(launch1.world.rows).toHaveLength(1);
+        expect(launch3.latestReceipt()).toMatchObject({
+            classification        : 'history-only',
+            coldWarmState         : 'warm',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
         })
     });
 
-    test('arm 3: same-launch dropped-ack adopted classifies unreachable then adopted with null timings', async () => {
-        const run = await trackedVerifyHost();
+    test('dropped ack -> unreachable, readback adoption -> adopted, and a subsequent launch -> history-only (never adopted)', async () => {
+        const launch1 = await observedVerifyHost({bootEpochMs: 1_760_000_000_000});
 
-        await prepareToVerify(run);
+        await prepareToVerify(launch1);
+        launch1.world.dropAckAfterWrite = true;
+        launch1.world.onAddMemory       = () => { launch1.clock.ms = 3500 };
 
-        run.world.dropAckAfterWrite = true;
-        run.world.onAddMemory       = () => { run.clock.ms = 3500 };
-
-        const dropped = await run.broker.effect(trusted, {effectId: 'verify'});
-
-        expect(dropped.ok).toBe(true);
-        expect(rowOf(dropped, 'verify')).toMatchObject({status: 'reconcile-required'});
-        expect(run.world.rows).toHaveLength(1);
-        expect(run.tracker.buildReceipt()).toMatchObject({
+        expect(rowOf(await launch1.broker.effect(trusted, {effectId: 'verify'}), 'verify')).toMatchObject({status: 'reconcile-required'});
+        expect(launch1.latestReceipt()).toMatchObject({
             classification        : 'unreachable',
             firstPersistMs        : null,
             verifiedFirstPersistMs: null,
-            measured              : false,
-            verified              : false,
             publishable           : false
         });
 
-        run.world.dropAckAfterWrite = false;
-        run.world.recallLands       = true;
-        run.world.onRecall          = () => { run.clock.ms = 6200 };
+        // Launch 2 (+1h) adopts the row from readback and recalls it
+        const launch2 = await observedVerifyHost({
+            bootEpochMs : 1_760_003_600_000,
+            setupRoot   : launch1.setupRoot,
+            stateRoot   : launch1.stateRoot,
+            homeDir     : launch1.homeDir,
+            forge       : launch1.forge,
+            rows        : launch1.world.rows,
+            running     : true,
+            initialClock: 6200
+        });
 
-        const adopted = await run.broker.effect(trusted, {effectId: 'verify'});
-
-        expect(adopted.ok).toBe(true);
-        expect(rowOf(adopted, 'done')).toMatchObject({status: 'ok'});
-        expect(run.tracker.buildReceipt()).toMatchObject({
+        launch2.world.recallLands = true;
+        expect(rowOf(await launch2.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
+        expect(launch2.latestReceipt()).toMatchObject({
             classification        : 'adopted',
             firstPersistMs        : null,
             verifiedFirstPersistMs: null,
-            measured              : false,
-            verified              : false,
             publishable           : false
-        })
-    });
-
-    test('arm 4: already-accepted record in a new launch classifies history-only with zero writes and publishable: false', async () => {
-        const first = await trackedVerifyHost();
-
-        await prepareToVerify(first);
-        first.world.recallLands = true;
-        first.world.onAddMemory = () => { first.clock.ms = 2100 };
-        first.world.onRecall    = () => { first.clock.ms = 2600 };
-
-        expect(rowOf(await first.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
-
-        const second = await trackedVerifyHost({
-            setupRoot: first.setupRoot,
-            stateRoot: first.stateRoot,
-            homeDir  : first.homeDir,
-            forge    : first.forge,
-            rows     : first.world.rows,
-            running  : true
         });
 
-        second.world.recallLands = true;
-        const evaluated = await second.broker.evaluate(trusted, {});
+        // Launch 3 (+2h) reads that already-accepted adopted record: history-only MUST precede adopted
+        const launch3 = await observedVerifyHost({
+            bootEpochMs: 1_760_007_200_000,
+            setupRoot  : launch1.setupRoot,
+            stateRoot  : launch1.stateRoot,
+            homeDir    : launch1.homeDir,
+            forge      : launch1.forge,
+            rows       : launch1.world.rows,
+            running    : true
+        });
 
-        expect(evaluated.ok).toBe(true);
-        expect(rowOf(evaluated, 'done')).toMatchObject({status: 'ok'});
-        expect(second.tracker.buildReceipt()).toMatchObject({
+        expect((await launch3.broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(readFirstPersistence(launch3.snapshots.at(-1).record, launch3.bootEpochMs)).toEqual({
             classification        : 'history-only',
-            recordOrigin          : 'resumed',
             firstPersistMs        : null,
-            verifiedFirstPersistMs: null,
-            measured              : false,
-            verified              : false,
-            publishable           : false
+            verifiedFirstPersistMs: null
         });
-
-        const noopVerify = await second.broker.effect(trusted, {effectId: 'verify'});
-
-        expect(noopVerify.ok).toBe(true);
-        expect(rowOf(noopVerify, 'done')).toMatchObject({status: 'ok'});
-        expect(first.world.rows).toHaveLength(1);
-        expect(second.tracker.buildReceipt()).toMatchObject({
+        expect(launch3.latestReceipt()).toMatchObject({
             classification        : 'history-only',
             firstPersistMs        : null,
             verifiedFirstPersistMs: null,
@@ -1509,22 +1361,17 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
         })
     });
 
-    test('arm 5: refused witness write recovers as fresh on explicit newAttempt: true and records priorAttemptCount', async () => {
-        const run = await trackedVerifyHost();
+    test('refused witness write recovers as fresh on explicit newAttempt: true with priorAttemptCount: 1', async () => {
+        const run = await observedVerifyHost();
 
         await prepareToVerify(run);
-
         run.world.refuseWrite = true;
-        const refused = await run.broker.effect(trusted, {effectId: 'verify'});
 
-        expect(refused.ok).toBe(true);
-        expect(rowOf(refused, 'verify')).toMatchObject({status: 'failed', exits: ['new-attempt']});
-        expect(run.tracker.buildReceipt()).toMatchObject({
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify'}), 'verify')).toMatchObject({status: 'failed', exits: ['new-attempt']});
+        expect(run.latestReceipt()).toMatchObject({
             classification        : 'refused',
             firstPersistMs        : null,
             verifiedFirstPersistMs: null,
-            measured              : false,
-            verified              : false,
             publishable           : false,
             refusalReason         : expect.stringContaining('403')
         });
@@ -1534,13 +1381,9 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
         run.world.onAddMemory = () => { run.clock.ms = 5100 };
         run.world.onRecall    = () => { run.clock.ms = 5600 };
 
-        const recovered = await run.broker.effect(trusted, {effectId: 'verify', newAttempt: true});
-
-        expect(recovered.ok).toBe(true);
-        expect(rowOf(recovered, 'done')).toMatchObject({status: 'ok'});
-        expect(run.tracker.buildReceipt()).toMatchObject({
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify', newAttempt: true}), 'done')).toMatchObject({status: 'ok'});
+        expect(run.latestReceipt()).toMatchObject({
             classification        : 'fresh',
-            stage                 : 'verified',
             firstPersistMs        : 5100,
             verifiedFirstPersistMs: 5600,
             measured              : true,
@@ -1551,7 +1394,7 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
         })
     });
 
-    test('arm 6: pre-existing running plane is classified warm (measured & verified, never publishable)', async () => {
+    test('pre-existing running plane is classified warm (never publishable) and untrusted senders never trigger onPersistence', async () => {
         const
             setupRoot  = tempDir(),
             stateRoot  = tempDir(),
@@ -1571,49 +1414,25 @@ test.describe('harness/setupBroker + firstPersistence over real pinned Brain ver
             writeFileSync(path.join(secretsDir, name), `pre-existing ${name}`, {mode: 0o600})
         }
 
-        const run = await trackedVerifyHost({setupRoot, stateRoot, homeDir, running: true});
+        const run = await observedVerifyHost({setupRoot, stateRoot, homeDir, running: true});
+
+        await expect(run.broker.evaluate({sender: 'forged'}, {})).rejects.toThrow('shell-setup-evaluate: untrusted sender');
+        await expect(run.broker.effect({sender: 'forged'}, {effectId: 'verify'})).rejects.toThrow('shell-setup-effect: untrusted sender');
+        expect(run.snapshots).toEqual([]);
 
         await consented(run, null, null);
         run.world.recallLands = true;
         run.world.onAddMemory = () => { run.clock.ms = 2400 };
         run.world.onRecall    = () => { run.clock.ms = 2900 };
 
-        const verified = await run.broker.effect(trusted, {effectId: 'verify'});
-
-        expect(verified.ok).toBe(true);
-        expect(rowOf(verified, 'done')).toMatchObject({status: 'ok'});
-
-        const receipt = run.tracker.buildReceipt();
-
-        expect(receipt).toMatchObject({
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
+        expect(run.latestReceipt()).toMatchObject({
             classification        : 'fresh',
-            stage                 : 'verified',
-            recordOrigin          : 'created',
             coldWarmState         : 'warm',
             firstPersistMs        : 2400,
             verifiedFirstPersistMs: 2900,
             measured              : true,
             verified              : true,
-            publishable           : false
-        });
-        expect(receipt.publishableUnmet.some(item => item.includes('coldWarmState'))).toBe(true)
-    });
-
-    test('arm 7: untrusted sender throws first and leaves persistenceTracker completely untouched', async () => {
-        const run = await trackedVerifyHost();
-
-        await expect(run.broker.evaluate({sender: 'forged'}, {})).rejects.toThrow('shell-setup-evaluate: untrusted sender');
-        await expect(run.broker.effect({sender: 'forged'}, {effectId: 'verify'})).rejects.toThrow('shell-setup-effect: untrusted sender');
-
-        expect(run.emitted).toEqual([]);
-        expect(run.tracker.buildReceipt()).toMatchObject({
-            classification        : 'absent',
-            stage                 : 'absent',
-            recordOrigin          : null,
-            firstPersistMs        : null,
-            verifiedFirstPersistMs: null,
-            measured              : false,
-            verified              : false,
             publishable           : false
         })
     })

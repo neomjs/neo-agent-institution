@@ -71,11 +71,11 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
  * @param {Object|null}  [options.served=null] A plane that answers whatever the run did; `null` follows the run: nothing answers until the project is up, then the profile's plane
  * @returns {Promise<{broker: Object, homeDir: String, profile: Object, setupRoot: String, stateRoot: String, world: Object}>} `profile` is the target the pinned Brain's layout declares
  */
-export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null} = {}) {
+export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null} = {}) {
     const
         real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
         {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
-        world                   = {commands: [], dropWrite: false, failCompose: false, forgeCalls: [], recallLands: false, refuseWrite: false, rows: []},
+        world                   = {commands: [], dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null},
         layout                  = real.cli.hostLayout({stateRoot, homeDir}),
         wakeService             = {loaded: false, plistPath: null, running: false},
         envRecordsDir           = () => {
@@ -89,6 +89,8 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
         },
         plane   = {
             addMemory          : async content => {
+                world.onAddMemory?.();
+
                 if (world.refuseWrite) {
                     throw Object.assign(new Error('403 the seat token is not admitted'), {refused: true})
                 }
@@ -97,14 +99,18 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                     throw new Error('socket hang up')
                 }
 
-                const row = {id: `witness-${world.rows.length + 1}`, sessionId: 'pinned-host', timestamp: '2026-10-04T12:00:00.000Z', ...content};
+                const row = {id: `witness-${world.rows.length + 1}`, sessionId: 'pinned-host', timestamp: world.skewedTimestamp ?? '2026-10-04T12:00:00.000Z', ...content};
 
                 world.rows.push(row);
+
+                if (world.dropAckAfterWrite) {
+                    throw new Error('socket hang up')
+                }
 
                 return row
             },
             close      : async () => {},
-            recall     : async () => ({results: world.recallLands ? world.rows : []}),
+            recall     : async () => { world.onRecall?.(); return {results: world.recallLands ? world.rows : []} },
             recentTurns: async () => ({turns: world.rows, count: world.rows.length, nextCursor: null})
         },
         // the plane's forge-connection registry, as its CLI answers inside the Fleet service: the canonical
@@ -112,9 +118,9 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
         // (`init`, `register`) — scripted, so the row's own observer and effect run their real code against it
         // a plane that already runs when the host is scripted (`running: true`) was set up before this run,
         // so its registry already binds the declared forge: the row adopts it, performed by nobody here
-        forge   = running
+        forge   = initialForge ?? (running
             ? {state: 'ok', binding: {connectionId: 'forge-0', authProvider: FORGE_DECLARED.authProvider}}
-            : {state: 'absent', binding: null},
+            : {state: 'absent', binding: null}),
         forgeAnswer = args => {
             const command = args[args.indexOf(FORGE_CLI) + 1];
 
@@ -250,10 +256,11 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
             promptCredential: async () => 'ghp_fixtureValueNeverReal0123456789',
             setupRoot,
             stateRoot,
-            now             : () => 1_700_000_000_000
+            now,
+            onPersistence
         });
 
-    return {broker, homeDir, profile: layout.target, setupRoot, stateRoot, world}
+    return {broker, forge, homeDir, profile: layout.target, setupRoot, stateRoot, world}
 }
 
 /**
