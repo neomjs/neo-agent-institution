@@ -141,9 +141,10 @@ async function newestRecord({setupRoot, record, fsModule}) {
  * @param {String|null} [options.refusalReason=null] Explicit runtime-verification refusal reason when the packaged generation is rejected.
  * @param {Object} [options.fsModule=fs]
  * @param {Function} [options.now=Date.now]
+ * @param {Function|null} [options.onPersistence=null] Optional `({record, evaluation, refusalReason, source})` observer called on `evaluate` and `verify` settlement/refusal.
  * @returns {Object} One handler per {@link SETUP_CHANNELS} key: `(event, request) => Promise<Object>`.
  */
-export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, fsModule = fs, now = Date.now}) {
+export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, fsModule = fs, now = Date.now, onPersistence = null}) {
     const
         refuse    = (reason, extra = {}) => ({ok: false, reason, ...extra}),
         layoutFor = cli => cli.hostLayout({stateRoot, ...(homeDir ? {homeDir} : {})});
@@ -359,7 +360,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                 return await serialize(async () => {
                     request?.fresh && (retired.retiredRunId = await startFreshRun(admitted.modules, requested));
 
-                    return {ok: true, evaluation: (await settleThenEvaluate(admitted.modules, requested)).evaluation, ...retired}
+                    const {evaluation, resolved} = await settleThenEvaluate(admitted.modules, requested);
+
+                    onPersistence?.({evaluation, record: resolved.record, source: 'evaluate'});
+
+                    return {ok: true, evaluation, ...retired}
                 })
             } catch (error) {
                 return refuse(`the recipe could not be evaluated: ${error.message}`, retired)
@@ -491,7 +496,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         reported                           = [];
 
                     if (newAttempt && !evaluation.steps.find(step => step.effectId === effectId)?.exits?.includes(verify.VERIFY_EXITS.newAttempt)) {
-                        return refuse(`new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`, {effectId})
+                        const reason = `new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`;
+
+                        effectId === 'verify' && onPersistence?.({evaluation, record, refusalReason: reason, source: 'verify-refused'});
+
+                        return refuse(reason, {effectId})
                     }
 
                     const performed = await orchestration.performEffects({
@@ -507,13 +516,25 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         moved     = receiptOf(performed) !== receiptOf(record);
 
                     if (reported.length > 0 && !moved) {
-                        return refuse(reported.join('; '), {effectId})
+                        const reason = reported.join('; ');
+
+                        effectId === 'verify' && onPersistence?.({evaluation, record: performed, refusalReason: reason, source: 'verify-refused'});
+
+                        return refuse(reason, {effectId})
                     }
 
-                    return {ok: true, evaluation: await evaluateRun(admitted.modules, {...resolved, record: performed})}
+                    const postEvaluation = await evaluateRun(admitted.modules, {...resolved, record: performed});
+
+                    effectId === 'verify' && onPersistence?.({evaluation: postEvaluation, record: performed, source: 'verify'});
+
+                    return {ok: true, evaluation: postEvaluation}
                 })
             } catch (error) {
-                return refuse(`${effectId} could not run: ${error.message}`, {effectId})
+                const reason = `${effectId} could not run: ${error.message}`;
+
+                effectId === 'verify' && onPersistence?.({evaluation: null, record: null, refusalReason: reason, source: 'verify-refused'});
+
+                return refuse(reason, {effectId})
             }
         },
 

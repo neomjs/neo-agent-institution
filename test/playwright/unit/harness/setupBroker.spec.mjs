@@ -11,7 +11,13 @@ import {
     loadSetupModules,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
-import {BRAIN_ROOT, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
+import {
+    buildFirstPersistenceReceipt,
+    collectMachineProvenance,
+    createLaunchClock,
+    readFirstPersistence
+} from '../../../../harness/firstPersistence.mjs';
+import {BRAIN_ROOT, FORGE_CLI, FORGE_DECLARED, MACHINES, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 
 const tempDir = () => mkdtempSync(path.join(tmpdir(), 'setup-broker-'));
 
@@ -1132,5 +1138,302 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         expect(composeFailed.ok, 'failed compose-up moved its receipt and answers the evaluated run').toBe(true);
         expect(rowOf(composeFailed, 'compose-up')).toMatchObject({status: 'failed'});
         expect(hostChanges(failed.world.commands)).toHaveLength(1)
+    })
+});
+
+/**
+ * @summary Wraps {@link pinnedSetupHost} with a monotonic wall-anchored launch clock and `onPersistence`
+ * collector so real `verifyEffect.mjs` records flow directly into `readFirstPersistence` and
+ * `buildFirstPersistenceReceipt`.
+ * @param {Object} [options={}]
+ * @returns {Promise<Object>}
+ */
+async function observedVerifyHost({bootEpochMs = 1_760_000_000_000, initialClock = 1000, launchProfile = 'packaged-product', fixture = false, ...rest} = {}) {
+    const
+        clock     = {ms: initialClock},
+        launchClk = createLaunchClock({bootEpochMs, uptimeMs: () => clock.ms}),
+        snapshots = [],
+        host      = await pinnedSetupHost({platform: 'linux', ...rest, now: launchClk.now, onPersistence: snapshot => snapshots.push(snapshot)}),
+        latestReceipt = ({firstPaint = null} = {}) => {
+            const last = snapshots.at(-1) ?? {};
+
+            return buildFirstPersistenceReceipt({
+                bootEpochMs  : launchClk.bootEpochMs,
+                candidate    : {digest: 'f'.repeat(64), electronVersion: '43.8.1', owners: {}, source: 'packaged'},
+                evaluation   : last.evaluation ?? null,
+                firstPaint,
+                fixture,
+                launchProfile,
+                machine      : collectMachineProvenance(),
+                record       : last.record ?? null,
+                refusalReason: last.refusalReason ?? null
+            })
+        };
+
+    return {...host, bootEpochMs: launchClk.bootEpochMs, clock, latestReceipt, snapshots}
+}
+
+async function prepareToVerify(run) {
+    await consented(run, null, null);
+
+    for (const effectId of ['write-secrets', 'write-env', 'compose-up', 'register-forge']) {
+        expect(rowOf(await run.broker.effect(trusted, {effectId}), effectId), effectId).toMatchObject({status: 'ok'})
+    }
+}
+
+test.describe('harness/setupBroker + readFirstPersistence over real pinned Brain verifyEffect.mjs', () => {
+    test('cold two-step verify reads T1 < T2 straight from the setup record, ignores skewed memory.at, and stays stable on repeat verify', async () => {
+        const run = await observedVerifyHost();
+
+        await prepareToVerify(run);
+
+        run.world.skewedTimestamp = '2020-01-01T00:00:00.000Z';
+        run.world.onAddMemory     = () => { run.clock.ms = 4200 };
+        run.world.recallLands     = false;
+
+        const first = await run.broker.effect(trusted, {effectId: 'verify'});
+
+        expect(Object.keys(first).sort()).toEqual(['evaluation', 'ok']);
+        expect(first.ok).toBe(true);
+        expect(rowOf(first, 'verify')).toMatchObject({status: 'pending'});
+        expect(run.latestReceipt({firstPaint: {firstPaintMs: 910}})).toMatchObject({
+            classification        : 'fresh',
+            coldWarmState         : 'cold',
+            firstPaintMs          : 910,
+            firstPersistMs        : 4200,
+            verifiedFirstPersistMs: null,
+            measured              : true,
+            verified              : false,
+            publishable           : false,
+            witness               : {planeMemoryAt: '2020-01-01T00:00:00.000Z'}
+        });
+
+        run.world.recallLands = true;
+        run.world.onRecall    = () => { run.clock.ms = 7900 };
+
+        const second = await run.broker.effect(trusted, {effectId: 'verify'});
+
+        expect(second.ok).toBe(true);
+        expect(rowOf(second, 'done')).toMatchObject({status: 'ok'});
+
+        const verified = run.latestReceipt({firstPaint: {firstPaintMs: 910}});
+
+        expect(verified).toMatchObject({
+            classification        : 'fresh',
+            coldWarmState         : 'cold',
+            doneStatus            : 'ok',
+            preset                : 'local-small',
+            firstPaintMs          : 910,
+            firstPersistMs        : 4200,
+            verifiedFirstPersistMs: 7900,
+            measured              : true,
+            verified              : true,
+            publishable           : true,
+            publishableUnmet      : [],
+            refusalReason         : null,
+            witness               : {memoryId: 'witness-1', planeMemoryAt: '2020-01-01T00:00:00.000Z', priorAttemptCount: 0}
+        });
+
+        // Repeat no-op verify leaves the record untouched and reads the identical timings
+        run.clock.ms = 12_000;
+        await run.broker.effect(trusted, {effectId: 'verify'});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'fresh',
+            firstPersistMs        : 4200,
+            verifiedFirstPersistMs: 7900,
+            publishable           : true
+        })
+    });
+
+    test('cross-launch resumed recall classifies resumed + warm, and a later launch over an accepted record classifies history-only', async () => {
+        const launch1 = await observedVerifyHost({bootEpochMs: 1_760_000_000_000});
+
+        await prepareToVerify(launch1);
+        launch1.world.onAddMemory = () => { launch1.clock.ms = 3000 };
+        launch1.world.recallLands = false;
+        expect((await launch1.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
+        expect(launch1.latestReceipt().firstPersistMs).toBe(3000);
+
+        // Launch 2 (+1h) resumes and lands recall only
+        const launch2 = await observedVerifyHost({
+            bootEpochMs : 1_760_003_600_000,
+            setupRoot   : launch1.setupRoot,
+            stateRoot   : launch1.stateRoot,
+            homeDir     : launch1.homeDir,
+            forge       : launch1.forge,
+            rows        : launch1.world.rows,
+            running     : true,
+            initialClock: 5500
+        });
+
+        launch2.world.recallLands = true;
+        expect((await launch2.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
+        expect(launch2.latestReceipt()).toMatchObject({
+            classification        : 'resumed',
+            coldWarmState         : 'warm',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            measured              : false,
+            verified              : false,
+            publishable           : false
+        });
+
+        // Launch 3 (+2h) evaluates the already-accepted record without writing
+        const launch3 = await observedVerifyHost({
+            bootEpochMs: 1_760_007_200_000,
+            setupRoot  : launch1.setupRoot,
+            stateRoot  : launch1.stateRoot,
+            homeDir    : launch1.homeDir,
+            forge      : launch1.forge,
+            rows       : launch1.world.rows,
+            running    : true
+        });
+
+        expect((await launch3.broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(launch1.world.rows).toHaveLength(1);
+        expect(launch3.latestReceipt()).toMatchObject({
+            classification        : 'history-only',
+            coldWarmState         : 'warm',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        })
+    });
+
+    test('dropped ack -> unreachable, readback adoption -> adopted, and a subsequent launch -> history-only (never adopted)', async () => {
+        const launch1 = await observedVerifyHost({bootEpochMs: 1_760_000_000_000});
+
+        await prepareToVerify(launch1);
+        launch1.world.dropAckAfterWrite = true;
+        launch1.world.onAddMemory       = () => { launch1.clock.ms = 3500 };
+
+        expect(rowOf(await launch1.broker.effect(trusted, {effectId: 'verify'}), 'verify')).toMatchObject({status: 'reconcile-required'});
+        expect(launch1.latestReceipt()).toMatchObject({
+            classification        : 'unreachable',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        });
+
+        // Launch 2 (+1h) adopts the row from readback and recalls it
+        const launch2 = await observedVerifyHost({
+            bootEpochMs : 1_760_003_600_000,
+            setupRoot   : launch1.setupRoot,
+            stateRoot   : launch1.stateRoot,
+            homeDir     : launch1.homeDir,
+            forge       : launch1.forge,
+            rows        : launch1.world.rows,
+            running     : true,
+            initialClock: 6200
+        });
+
+        launch2.world.recallLands = true;
+        expect(rowOf(await launch2.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
+        expect(launch2.latestReceipt()).toMatchObject({
+            classification        : 'adopted',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        });
+
+        // Launch 3 (+2h) reads that already-accepted adopted record: history-only MUST precede adopted
+        const launch3 = await observedVerifyHost({
+            bootEpochMs: 1_760_007_200_000,
+            setupRoot  : launch1.setupRoot,
+            stateRoot  : launch1.stateRoot,
+            homeDir    : launch1.homeDir,
+            forge      : launch1.forge,
+            rows       : launch1.world.rows,
+            running    : true
+        });
+
+        expect((await launch3.broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(readFirstPersistence(launch3.snapshots.at(-1).record, launch3.bootEpochMs)).toEqual({
+            classification        : 'history-only',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null
+        });
+        expect(launch3.latestReceipt()).toMatchObject({
+            classification        : 'history-only',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        })
+    });
+
+    test('refused witness write recovers as fresh on explicit newAttempt: true with priorAttemptCount: 1', async () => {
+        const run = await observedVerifyHost();
+
+        await prepareToVerify(run);
+        run.world.refuseWrite = true;
+
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify'}), 'verify')).toMatchObject({status: 'failed', exits: ['new-attempt']});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'refused',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false,
+            refusalReason         : expect.stringContaining('403')
+        });
+
+        run.world.refuseWrite = false;
+        run.world.recallLands = true;
+        run.world.onAddMemory = () => { run.clock.ms = 5100 };
+        run.world.onRecall    = () => { run.clock.ms = 5600 };
+
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify', newAttempt: true}), 'done')).toMatchObject({status: 'ok'});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'fresh',
+            firstPersistMs        : 5100,
+            verifiedFirstPersistMs: 5600,
+            measured              : true,
+            verified              : true,
+            publishable           : true,
+            refusalReason         : null,
+            witness               : {priorAttemptCount: 1}
+        })
+    });
+
+    test('pre-existing running plane is classified warm (never publishable) and untrusted senders never trigger onPersistence', async () => {
+        const
+            setupRoot  = tempDir(),
+            stateRoot  = tempDir(),
+            homeDir    = tempDir(),
+            envFile    = path.join(stateRoot, 'config', 'local-agent-os.env'),
+            secretsDir = path.join(stateRoot, 'secrets'),
+            recordsDir = path.join(stateRoot, 'wake-receiver-disabled', 'records'),
+            rosterDir  = path.join(stateRoot, 'tenant-family-roster');
+
+        mkdirSync(path.dirname(envFile), {recursive: true});
+        mkdirSync(secretsDir, {mode: 0o700, recursive: true});
+        mkdirSync(recordsDir, {mode: 0o700, recursive: true});
+        mkdirSync(rosterDir, {mode: 0o700, recursive: true});
+        writeFileSync(envFile, `NEO_PLANE_ID=neo-local-canonical\nNEO_WAKE_RECEIVER_RECORDS_HOST_DIR=${recordsDir}\nNEO_TENANT_FAMILY_ROSTER_HOST_DIR=${rosterDir}\n`, {mode: 0o600});
+
+        for (const name of ['fleet-plane-token', 'mcp-auth-token']) {
+            writeFileSync(path.join(secretsDir, name), `pre-existing ${name}`, {mode: 0o600})
+        }
+
+        const run = await observedVerifyHost({setupRoot, stateRoot, homeDir, running: true});
+
+        await expect(run.broker.evaluate({sender: 'forged'}, {})).rejects.toThrow('shell-setup-evaluate: untrusted sender');
+        await expect(run.broker.effect({sender: 'forged'}, {effectId: 'verify'})).rejects.toThrow('shell-setup-effect: untrusted sender');
+        expect(run.snapshots).toEqual([]);
+
+        await consented(run, null, null);
+        run.world.recallLands = true;
+        run.world.onAddMemory = () => { run.clock.ms = 2400 };
+        run.world.onRecall    = () => { run.clock.ms = 2900 };
+
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'fresh',
+            coldWarmState         : 'warm',
+            firstPersistMs        : 2400,
+            verifiedFirstPersistMs: 2900,
+            measured              : true,
+            verified              : true,
+            publishable           : false
+        })
     })
 });

@@ -416,6 +416,7 @@ test.describe('harness pack stage', () => {
             'credentialPrompt.mjs',
             'dockerProbe.mjs',
             'externalPeers.mjs',
+            'firstPersistence.mjs',
             'fixturePlane.mjs',
             'fleetCapability.mjs',
             'fleetEventStream.mjs',

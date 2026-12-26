@@ -21,6 +21,7 @@ files:
     - credentialPrompt.preload.cjs
     - dockerProbe.mjs
     - externalPeers.mjs
+    - firstPersistence.mjs
     - fixturePlane.mjs
     - fleetCapability.mjs
     - fleetEventStream.mjs

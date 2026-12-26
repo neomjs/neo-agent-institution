@@ -93,6 +93,12 @@ import {
 } from './brain.mjs';
 import {createSmokeSafeStorage, FIXTURE_PLANE_ID, startFixturePlane} from './fixturePlane.mjs';
 import {
+    FIRST_PERSISTENCE_RECEIPT_PREFIX,
+    buildFirstPersistenceReceipt,
+    collectMachineProvenance,
+    createLaunchClock
+} from './firstPersistence.mjs';
+import {
     awaitFirstBackupOutcome,
     probeServerHealthRows,
     REHEARSAL_FAMILIES,
@@ -150,7 +156,9 @@ const
     // on a checkout (dev machines carry a canonical Brain; see brain.mjs#resolveBrainMode).
     brainMode              = resolveBrainMode({env: process.env, packaged: packagedMode}),
     hasConfiguredBrainRoot = packagedMode || brainMode || process.env.NEO_AGENTOS_RUNTIME_ROOT !== undefined,
-    bootEpochMs            = Date.now() - Math.round(process.uptime() * 1000),
+    readProcessUptimeMs    = () => Math.round(process.uptime() * 1000),
+    launchClock            = createLaunchClock({uptimeMs: readProcessUptimeMs}),
+    bootEpochMs            = launchClock.bootEpochMs,
     FLEET_SLOW_BOOT_MS     = 15_000,
     // The fixture-plane arm: the Brain smoke attaches to a plane of its own, through a record whose
     // bearer only this run can decrypt, so the OS keychain is never touched.
@@ -201,6 +209,7 @@ let
     fleetRuntimeContracts  = null,
     launcherRuntime        = null,
     primaryCockpitLogged   = false,
+    primaryFirstPaint      = null,
     primaryWebContentsId   = null,
     runtimeBootstrapPromise = null,
     runtimeMaintenance     = null,
@@ -247,6 +256,72 @@ try {
 const bootTimer = createBootTimer();
 
 bootTimer.step('main-log-ready', {brainMode, diagnosticMode, packaged: packagedMode});
+
+const
+    launchMachine = collectMachineProvenance(),
+    launchProfile = `${packagedMode ? 'packaged' : 'checkout'}-${
+        rehearsal.rehearsal ? 'rehearsal' : lifecycleWitnessMode ? 'lifecycle-witness' :
+        smokePlaneMode ? 'smoke-fixture' : smokeMode ? 'smoke' : packagedMode ? 'product' : 'dev'
+    }`;
+
+let
+    lastPersistenceSnapshot = null,
+    loggedHistoryOnlyRunId  = null;
+
+/**
+ * @summary Reads path-free, secret-free candidate identity lazily when emitting a persistence receipt.
+ * @returns {Object}
+ */
+function readFirstPersistenceCandidate() {
+    const electronVersion = process.versions.electron ?? null;
+
+    if (packagedMode) {
+        try { return {source: 'packaged', ...readOrganismIdentity(packagedOrganismRoot)} }
+        catch { return {digest: null, electronVersion, owners: null, source: 'packaged'} }
+    }
+
+    try { return {electronVersion, revision: readCheckoutIdentity(agentosRuntimeRoot ?? repoRoot).revision ?? null, source: 'checkout'} }
+    catch { return {electronVersion, revision: null, source: 'checkout'} }
+}
+
+/**
+ * @summary Builds a J3 first-persistence receipt from one setup snapshot and this launch's context.
+ * @param {Object} [options={}]
+ * @returns {Object}
+ */
+function currentFirstPersistenceReceipt({
+    record        = lastPersistenceSnapshot?.record ?? null,
+    evaluation    = lastPersistenceSnapshot?.evaluation ?? null,
+    refusalReason = lastPersistenceSnapshot?.refusalReason ?? null,
+    firstPaint    = primaryFirstPaint
+} = {}) {
+    return buildFirstPersistenceReceipt({
+        bootEpochMs, candidate: readFirstPersistenceCandidate(), evaluation, firstPaint,
+        fixture: smokePlaneMode, launchProfile, machine: launchMachine, record, refusalReason
+    })
+}
+
+/**
+ * @summary Retains the latest setup snapshot and logs `HARNESS_FIRST_PERSISTENCE_RECEIPT` on `verify`
+ * settlements or once when an already-accepted `history-only` record is evaluated.
+ * @param {Object} [snapshot={}]
+ */
+function onSetupPersistence({record = null, evaluation = null, refusalReason = null, source = 'verify'} = {}) {
+    if (source === 'verify-refused' && lastPersistenceSnapshot && currentFirstPersistenceReceipt().verified) return;
+
+    lastPersistenceSnapshot = {evaluation, record, refusalReason};
+    const receipt = currentFirstPersistenceReceipt();
+
+    if (source === 'evaluate') {
+        if (receipt.classification === 'history-only' && record?.runId !== loggedHistoryOnlyRunId) {
+            loggedHistoryOnlyRunId = record?.runId ?? '__history__';
+            console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`)
+        }
+        return
+    }
+
+    console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`)
+}
 
 protocol.registerSchemesAsPrivileged([
     {scheme: 'app', privileges: {standard: true, secure: true, supportFetchAPI: true}}
@@ -708,7 +783,7 @@ function sanitizeFirstPaintReport(report) {
         cardCount           : report.cardCount,
         cockpitVisible      : report.cockpitVisible,
         emptyCta            : report.emptyCta,
-        firstPaintMs        : report.rendererFirstPaintMs === null ? null : Math.round(process.uptime() * 1000),
+        firstPaintMs        : report.rendererFirstPaintMs === null ? null : readProcessUptimeMs(),
         rendererFirstPaintMs: report.rendererFirstPaintMs,
         rosterLabel         : report.rosterLabel,
         rosterState         : report.rosterState,
@@ -782,11 +857,19 @@ function onFirstPaintReport(event, report) {
         return
     }
 
-    const
-        senderId = event.sender.id,
-        waiter   = firstPaintWaiters.get(senderId);
+    const senderId = event.sender.id;
 
-    diagnosticMode && console.log('HARNESS_FIRST_PAINT_REPORT ' + JSON.stringify(normalized));
+    if (senderId === primaryWebContentsId && primaryFirstPaint === null) {
+        primaryFirstPaint = normalized
+    }
+
+    if (!diagnosticMode) {
+        return
+    }
+
+    const waiter = firstPaintWaiters.get(senderId);
+
+    console.log('HARNESS_FIRST_PAINT_REPORT ' + JSON.stringify(normalized));
 
     if (waiter) {
         clearTimeout(waiter.timer);
@@ -2258,12 +2341,13 @@ app.whenReady().then(async () => {
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback(false));
 
-    // One-shot primary-cockpit mount timing is logged on every launch; waiter/cache retention stays
-    // diagnostic-only inside `onBootReport` so normal operation retains zero per-window reports.
+    // One-shot primary-cockpit mount and first-paint timings are observed on every launch;
+    // waiter/cache retention stays diagnostic-only inside each listener so normal operation retains
+    // at most one primary-window snapshot.
     ipcMain.on('shell-boot-report', onBootReport);
+    ipcMain.on('shell-first-paint-report', onFirstPaintReport);
 
     if (diagnosticMode) {
-        ipcMain.on('shell-first-paint-report', onFirstPaintReport);
         ipcMain.on('shell-runtime-error', onRuntimeError)
     }
 
@@ -2368,6 +2452,8 @@ app.whenReady().then(async () => {
         configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
         isTrustedSender : isTrustedIpcSender,
         loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
+        now             : launchClock.now,
+        onPersistence   : onSetupPersistence,
         packaged        : packagedMode,
         promptCredential: promptFleetCredential,
         refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
@@ -2782,12 +2868,14 @@ app.whenReady().then(async () => {
             productWitnessPassed,
             productWitnessUnmet
         },
+        firstPersistenceReceipt = currentFirstPersistenceReceipt({firstPaint: firstPaintReceipt}),
         results = {
             assetFailures,
             boot1,
             boot2,
             brain,
             firstPaint       : firstPaintReceipt,
+            firstPersistence : firstPersistenceReceipt,
             popupMaterialized: Boolean(win2),
             rendererErrors,
             requiredAssetsReady,
@@ -2830,6 +2918,7 @@ app.whenReady().then(async () => {
             brainPassed;
 
     console.log('HARNESS_FIRST_PAINT_RESULTS=' + JSON.stringify(firstPaintReceipt, null, 2));
+    console.log('HARNESS_FIRST_PERSISTENCE_RESULTS=' + JSON.stringify(firstPersistenceReceipt, null, 2));
     console.log('HARNESS_SMOKE_RESULTS=' + JSON.stringify(results, null, 2));
     await appLifecycle.exitTerminal(passed ? 0 : 1)
 });
