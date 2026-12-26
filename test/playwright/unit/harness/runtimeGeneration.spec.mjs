@@ -347,6 +347,66 @@ test.describe('harness/runtimeGeneration — retention evidence', () => {
         expect(evaluate({seats: [holder], generations: [admission('active', pin(other))]}))
             .toEqual({eligible: true, reasons: []});
     });
+
+    test('AC-3: wake-receiver LaunchAgent and custody references retain their generation and unknown/malformed evidence fails safe', () => {
+        // Observed with no wake-receiver references allows retirement.
+        expect(evaluate({wakeReceiver: {state: 'observed', reason: null, references: []}}))
+            .toEqual({eligible: true, reasons: []});
+
+        // LaunchAgent referencing generation directory retains that generation only.
+        const launchAgentRef = {
+            source             : 'launch-agent',
+            pin                : null,
+            generationDirectory: pin().directory,
+            runtimeRoot        : pin().runtimeRoot,
+            executable         : pin().executable,
+            entrypoint         : `${pin().runtimeRoot}/ai/daemons/wake/receiver.mjs`
+        };
+
+        expect(evaluate({wakeReceiver: {state: 'observed', reason: null, references: [launchAgentRef]}}))
+            .toEqual({eligible: false, reasons: [{code: 'wake-receiver-reference-held', subject: 'launch-agent'}]});
+
+        // Unrelated generation is not retained by another generation's plist/custody reference.
+        const otherLaunchRef = {
+            source             : 'launch-agent',
+            pin                : null,
+            generationDirectory: pin(other).directory,
+            runtimeRoot        : pin(other).runtimeRoot,
+            executable         : pin(other).executable,
+            entrypoint         : null
+        };
+
+        expect(evaluate({wakeReceiver: {state: 'observed', reason: null, references: [otherLaunchRef]}}))
+            .toEqual({eligible: true, reasons: []});
+
+        // Sibling prefix directory never creates a false match.
+        expect(evaluate({
+            wakeReceiver: {
+                state     : 'observed',
+                reason    : null,
+                references: [{source: 'launch-agent', pin: null, generationDirectory: null, runtimeRoot: `${pin().directory}-sibling/organism`, executable: null, entrypoint: null}]
+            }
+        })).toEqual({eligible: true, reasons: []});
+
+        // Setup custody pin retains the referenced generation.
+        const custodyRef = {source: 'setup-custody', pin: pin(), generationDirectory: pin().directory, runtimeRoot: pin().runtimeRoot, executable: pin().executable, entrypoint: null};
+
+        expect(evaluate({wakeReceiver: {state: 'observed', reason: null, references: [custodyRef]}}))
+            .toEqual({eligible: false, reasons: [{code: 'wake-receiver-reference-held', subject: 'setup-custody'}]});
+
+        // Unknown, null, or malformed wake-receiver evidence fails safe and retains all generations while preserving positive holders.
+        for (const bad of [null, {state: 'unknown', reason: 'malformed plist', references: []}, {state: 'observed', references: 'bad'}]) {
+            expect(evaluate({wakeReceiver: bad}).reasons).toContainEqual({code: 'wake-receiver-references-unknown'});
+        }
+
+        const partialUnknown = evaluate({wakeReceiver: {state: 'unknown', reason: 'custody unreadable', references: [launchAgentRef]}});
+
+        expect(partialUnknown.eligible).toBe(false);
+        expect(partialUnknown.reasons).toEqual([
+            {code: 'wake-receiver-references-unknown'},
+            {code: 'wake-receiver-reference-held', subject: 'launch-agent'}
+        ]);
+    });
 });
 
 test.describe('harness/runtimeGeneration — verified package copies', () => {

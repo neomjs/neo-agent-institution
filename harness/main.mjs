@@ -131,8 +131,9 @@ import {findFleetWriters, runSeatMoveStep, seatMoveBootHold, settleSeatRootMove}
 import {SEAT_RENAME_CHANNELS, createSeatRenameBroker, createSeatRenameRuntime}                     from './seatRenameBroker.mjs';
 import {SEAT_ROOT_CHANNELS, createSeatRootBroker, createSeatRootRuntime}                           from './seatRootBroker.mjs';
 import {probeDocker}                                                                                from './dockerProbe.mjs';
-import {CONFIG_SOURCE_PATH, SETUP_CHANNELS, createSetupBroker, loadSetupModules, resolveSetupRoots} from './setupBroker.mjs';
+import {CONFIG_SOURCE_PATH, SETUP_CHANNELS, buildPackagedSetupRuntime, createSetupBroker, loadSetupModules, resolveSetupRoots} from './setupBroker.mjs';
 import {
+    WAKE_RECEIVER_CUSTODY_FILE,
     WAKE_RECEIVER_LAUNCH_AGENT,
     settleWakeReceiver,
     wakeReceiverEnv
@@ -2448,17 +2449,23 @@ app.whenReady().then(async () => {
     const getSetupBroker = () => setupBrokerPromise ??= (hasConfiguredBrainRoot
         ? ensureLauncherRuntime().then(() => null, error => error)
         : Promise.resolve(null)
-    ).then(runtimeError => createSetupBroker({
-        configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
-        isTrustedSender : isTrustedIpcSender,
-        loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
-        now             : launchClock.now,
-        onPersistence   : onSetupPersistence,
-        packaged        : packagedMode,
-        promptCredential: promptFleetCredential,
-        refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
-        ...resolveSetupRoots({env: process.env})
-    }));
+    ).then(runtimeError => {
+        const homeDir = app.getPath('home');
+
+        return createSetupBroker({
+            configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
+            homeDir,
+            isTrustedSender : isTrustedIpcSender,
+            loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
+            now             : launchClock.now,
+            onPersistence   : onSetupPersistence,
+            packaged        : packagedMode,
+            promptCredential: promptFleetCredential,
+            refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
+            runtime         : packagedMode ? buildPackagedSetupRuntime(launcherRuntime) : null,
+            ...resolveSetupRoots({env: process.env, homeDir})
+        })
+    });
 
     for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
         ipcMain.handle(channel, async (event, request) => {
@@ -2609,9 +2616,14 @@ app.whenReady().then(async () => {
                 const [verifier, references, contracts] = await Promise.all([
                     loadRuntimeGenerationVerifier(source), loadRuntimeGenerationReferences(source), loadRuntimeMaintenanceContracts(source)
                 ]);
+                const
+                    homeDir     = app.getPath('home'),
+                    {stateRoot} = resolveSetupRoots({env: process.env, homeDir});
                 runtimeMaintenance = startRuntimeMaintenance(({signal}) => retireRuntimeGenerations({
-                    directory       : path.dirname(launcherRuntime.generation.directory), currentGeneration: launcherRuntime.generation,
-                    journalDirectory: path.join(app.getPath('userData'), 'brain', 'fleet', 'launch-admission'),
+                    directory              : path.dirname(launcherRuntime.generation.directory), currentGeneration: launcherRuntime.generation,
+                    journalDirectory       : path.join(app.getPath('userData'), 'brain', 'fleet', 'launch-admission'),
+                    wakeReceiverPlistPath  : path.join(homeDir, 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+                    wakeReceiverCustodyPath: path.join(stateRoot, 'wake-receiver', WAKE_RECEIVER_CUSTODY_FILE),
                     verifier, references, ...contracts, signal
                 }), {
                     onResult: runtimeMaintenanceReporter(),

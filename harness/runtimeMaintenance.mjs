@@ -4,6 +4,7 @@ import path                                                                     
 import {retireCodexWakeArtifacts}                                                                      from './codexWakeArtifact.mjs';
 import {classifyRuntimeGenerationRetention, inspectRuntimeGenerationProcesses, removeOwnedRuntimeTree} from './runtimeGeneration.mjs';
 import {holdPackageTransaction, inspectPackageProtection}                                              from './packageSlots.mjs';
+import {inspectWakeReceiverRuntimeReferences}                                                          from './wakeReceiver.mjs';
 
 /**
  * @module harness/runtimeMaintenance
@@ -117,18 +118,22 @@ function readRemovalReceipt(target, verifier) {
  * the leases the pass took, and the result names the step and generation it stopped in. A removal is never
  * abandoned: it deletes by path, so a successor holding the leases could see its tree retained or replaced.
  * It finishes under both leases, and a halt takes effect at the next step.
- * @param {Object} options Explicit host generation, trusted Brain contracts and custody directory.
+ * @param {Object} options Explicit host generation, trusted Brain contracts, custody directory, and wake-receiver plist/custody paths.
+ * @param {String|null} [options.wakeReceiverPlistPath=null] Installed wake-receiver LaunchAgent plist path; missing/malformed fails safe.
+ * @param {String|null} [options.wakeReceiverCustodyPath=null] Setup custody JSON path; missing/malformed fails safe.
  * @param {Number} [options.deadlineMs=RUNTIME_MAINTENANCE_DEADLINE_MS] Longest time the pass runs.
  * @param {Number} [options.leasedDeadlineMs=RUNTIME_MAINTENANCE_LEASED_DEADLINE_MS] Longest wait on a read under both leases.
  * @param {AbortSignal} [options.signal] The owner's teardown; aborting ends the pass at its pending step.
- * @param {Object} [dependencies] Isolated transaction, census, interruption and clock seams for fixtures.
+ * @param {Object} [dependencies] Isolated transaction, census, wake-receiver observer, interruption and clock seams for fixtures.
  * @returns {Promise<Object>} Per-generation removal/retention facts; never readiness or seat migration.
  * A halted pass returns `{state: 'deferred', reason: 'pass-deadline' | 'lease-deadline' | 'pass-aborted', phase: {step, id}}`.
  */
 export async function retireRuntimeGenerations({directory, currentGeneration, journalDirectory, verifier, references, journal, leases,
+    wakeReceiverPlistPath = null, wakeReceiverCustodyPath = null,
     deadlineMs = RUNTIME_MAINTENANCE_DEADLINE_MS, leasedDeadlineMs = RUNTIME_MAINTENANCE_LEASED_DEADLINE_MS, signal}, {
     transactionFn = () => holdPackageTransaction({acquireLease: leases.holdFileLease}),
-    inspectProcesses = inspectRuntimeGenerationProcesses, removeTree = removeOwnedRuntimeTree, renameTree = fs.renameSync,
+    inspectProcesses = inspectRuntimeGenerationProcesses, inspectWakeReceiver = inspectWakeReceiverRuntimeReferences,
+    removeTree = removeOwnedRuntimeTree, renameTree = fs.renameSync,
     setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout
 } = {}) {
     const generations = [];
@@ -162,11 +167,12 @@ export async function retireRuntimeGenerations({directory, currentGeneration, jo
         packageGuard.assertCurrent();
         references.assertRuntimeGenerationReferences(referenceGuard, directory);
     }
-    /** @summary Reads the full journal, never the registry-filtered cockpit projection; unguarded, it only chooses what to verify. */
+    /** @summary Reads the full journal and wake-receiver references; unguarded, it only chooses what to verify. */
     function evidence(guarded = true) {
         if (guarded) assertCurrent();
-        const packages = inspectPackageProtection({directory, verifier});
-        let   snapshot = null;
+        const packages     = inspectPackageProtection({directory, verifier});
+        const wakeReceiver = inspectWakeReceiver({plistPath: wakeReceiverPlistPath, custodyPath: wakeReceiverCustodyPath, verifier});
+        let   snapshot     = null;
         try {
             const observed = journal.readLaunchAdmissionJournal({directory: journalDirectory,
                 validateSnapshot: journal.isRuntimeReferenceSnapshot});
@@ -174,7 +180,7 @@ export async function retireRuntimeGenerations({directory, currentGeneration, jo
                 snapshot = observed.state.snapshot;
             }
         } catch {}
-        return {snapshot, protectedIds: packages.state === 'observed' ? [...packages.protectedIds, currentGeneration.id] : null};
+        return {snapshot, protectedIds: packages.state === 'observed' ? [...packages.protectedIds, currentGeneration.id] : null, wakeReceiver};
     }
     /** @summary Applies the same retention rules before and after asynchronous process inspection. */
     function classify(generation, census, guarded = true) {

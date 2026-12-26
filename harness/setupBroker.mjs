@@ -128,6 +128,160 @@ async function newestRecord({setupRoot, record, fsModule}) {
 }
 
 /**
+ * @summary Tests whether `value` is a non-empty canonical absolute path without NUL bytes.
+ * @param {*} value
+ * @returns {Boolean}
+ * @private
+ */
+function isCanonicalAbsolutePath(value) {
+    return typeof value === 'string' && value.length > 0 && !value.includes('\0') &&
+        path.isAbsolute(value) && path.resolve(value) === value
+}
+
+/**
+ * @summary Tests whether `target` stays inside `root` without matching sibling path prefixes.
+ * @param {String} root
+ * @param {String} target
+ * @returns {Boolean}
+ * @private
+ */
+function isInsideDir(root, target) {
+    const relative = path.relative(root, target);
+
+    return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
+}
+
+/**
+ * @summary Verifies a runtime generation descriptor or persisted pin carries the 5 canonical pin fields
+ * (`id`, `directory`, `runtimeRoot`, `executable`, `payloadDigest`) contained under `<directory>/host.runtime`.
+ * @param {*} generation
+ * @returns {Boolean}
+ * @private
+ */
+function isValidGenerationPinShape(generation) {
+    if (!generation || typeof generation !== 'object' || Array.isArray(generation)) {
+        return false
+    }
+
+    const {directory, executable, id, payloadDigest, runtimeRoot} = generation;
+
+    if (![id, payloadDigest].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))) {
+        return false
+    }
+
+    if (![directory, executable, runtimeRoot].every(isCanonicalAbsolutePath)) {
+        return false
+    }
+
+    const payload = path.join(directory, 'host.runtime');
+
+    return path.basename(directory) === id &&
+        runtimeRoot !== payload &&
+        executable !== payload &&
+        isInsideDir(payload, runtimeRoot) &&
+        isInsideDir(payload, executable)
+}
+
+/**
+ * @summary Projects a packaged `resolveLauncherRuntime` result into the `runtime` contract accepted
+ * by Brain `firstRun.mjs#hostLayout` and `wakeReceiverSetup.mjs`. Always includes
+ * `ELECTRON_RUN_AS_NODE: '1'` so the LaunchAgent runs the bundled Electron executable in Node mode.
+ * Missing fields stay `null` so {@link validatePackagedSetupRuntime} refuses incomplete inputs loudly.
+ * @param {Object|null|undefined} launcherRuntime Result of `resolveLauncherRuntime` in packaged mode.
+ * @returns {{runtimeRoot: (String|null), executable: (String|null), generation: (Object|null), env: {ELECTRON_RUN_AS_NODE: String}}}
+ */
+export function buildPackagedSetupRuntime(launcherRuntime) {
+    return {
+        runtimeRoot: launcherRuntime?.runtimeRoot ?? null,
+        executable : launcherRuntime?.executable ?? null,
+        generation : launcherRuntime?.generation ?? null,
+        env        : {ELECTRON_RUN_AS_NODE: '1'}
+    }
+}
+
+/**
+ * @summary Validates a packaged `runtime: {runtimeRoot, executable, generation, env}` descriptor
+ * before forwarding it to Brain `cli.hostLayout(...)` or permitting `start-wake-receiver`.
+ * Omitted (`null`/`undefined`) runtime stays `{provided: false}` for checkout/fixture callers;
+ * a provided but incomplete descriptor returns named missing/invalid inputs so no broken plist or
+ * setup receipt is written.
+ * @param {Object|null|undefined} runtime Candidate packaged runtime object.
+ * @returns {{provided: Boolean, ok: Boolean, missing: String[], reason: (String|null), runtime: (Object|null)}}
+ */
+export function validatePackagedSetupRuntime(runtime) {
+    if (runtime === null || runtime === undefined) {
+        return {provided: false, ok: false, missing: [], reason: null, runtime: null}
+    }
+
+    if (typeof runtime !== 'object' || Array.isArray(runtime)) {
+        return {
+            provided: true,
+            ok      : false,
+            missing : ['runtime'],
+            reason  : 'packaged-runtime-incomplete: packaged runtime must be an object with runtimeRoot, executable, generation, and env',
+            runtime : null
+        }
+    }
+
+    const missing = [];
+
+    if (!isCanonicalAbsolutePath(runtime.runtimeRoot)) {
+        missing.push('runtimeRoot')
+    }
+
+    if (!isCanonicalAbsolutePath(runtime.executable)) {
+        missing.push('executable')
+    }
+
+    if (!isValidGenerationPinShape(runtime.generation)) {
+        missing.push('generation')
+    } else {
+        if (isCanonicalAbsolutePath(runtime.runtimeRoot) && runtime.generation.runtimeRoot !== runtime.runtimeRoot) {
+            missing.push('runtimeRoot (disagrees with generation.runtimeRoot)')
+        }
+
+        if (isCanonicalAbsolutePath(runtime.executable) && runtime.generation.executable !== runtime.executable) {
+            missing.push('executable (disagrees with generation.executable)')
+        }
+    }
+
+    if (!runtime.env || typeof runtime.env !== 'object' || Array.isArray(runtime.env)) {
+        missing.push('env', 'env.ELECTRON_RUN_AS_NODE')
+    } else {
+        if (Object.values(runtime.env).some(value => typeof value !== 'string')) {
+            missing.push('env (values must be strings)')
+        }
+
+        if (runtime.env.ELECTRON_RUN_AS_NODE !== '1') {
+            missing.push('env.ELECTRON_RUN_AS_NODE')
+        }
+    }
+
+    if (missing.length > 0) {
+        return {
+            provided: true,
+            ok      : false,
+            missing,
+            reason  : `packaged-runtime-incomplete: missing or invalid packaged runtime input(s) for wake-receiver creation: ${missing.join(', ')}`,
+            runtime : null
+        }
+    }
+
+    return {
+        provided: true,
+        ok      : true,
+        missing : [],
+        reason  : null,
+        runtime : {
+            runtimeRoot: runtime.runtimeRoot,
+            executable : runtime.executable,
+            generation : runtime.generation,
+            env        : {...runtime.env}
+        }
+    }
+}
+
+/**
  * @summary The main-process setup broker.
  * @param {Object} options
  * @param {Function} options.isTrustedSender `(event) => Boolean`, the §2.3.4 check.
@@ -139,15 +293,23 @@ async function newestRecord({setupRoot, record, fsModule}) {
  * @param {String|null} [options.homeDir=null] Optional home directory override passed to `cli.hostLayout`.
  * @param {String|null} [options.configSourcePath=null] The Brain's `ai/configBase.mjs` under the runtime root; `null` without a Brain root.
  * @param {String|null} [options.refusalReason=null] Explicit runtime-verification refusal reason when the packaged generation is rejected.
+ * @param {Object|null} [options.runtime=null] Packaged `{runtimeRoot, executable, generation, env}` forwarded to `cli.hostLayout` only when packaged and provided.
  * @param {Object} [options.fsModule=fs]
  * @param {Function} [options.now=Date.now]
  * @param {Function|null} [options.onPersistence=null] Optional `({record, evaluation, refusalReason, source})` observer called on `evaluate` and `verify` settlement/refusal.
  * @returns {Object} One handler per {@link SETUP_CHANNELS} key: `(event, request) => Promise<Object>`.
  */
-export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, fsModule = fs, now = Date.now, onPersistence = null}) {
+export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, runtime = null, fsModule = fs, now = Date.now, onPersistence = null}) {
     const
-        refuse    = (reason, extra = {}) => ({ok: false, reason, ...extra}),
-        layoutFor = cli => cli.hostLayout({stateRoot, ...(homeDir ? {homeDir} : {})});
+        refuse         = (reason, extra = {}) => ({ok: false, reason, ...extra}),
+        checkedRuntime = packaged
+            ? validatePackagedSetupRuntime(runtime)
+            : {provided: false, ok: false, missing: [], reason: null, runtime: null},
+        layoutFor      = cli => cli.hostLayout({
+            stateRoot,
+            ...(homeDir ? {homeDir} : {}),
+            ...(checkedRuntime.ok ? {runtime: checkedRuntime.runtime} : {})
+        });
 
     // the broker holds the run's BINDING only — the path of its record. The record itself is read
     // from disk by every operation: a write the host rejected may or may not have landed (an
@@ -485,6 +647,10 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
 
             if (!configSourcePath) {
                 return refuse('no-brain-root: the preset\'s env set has no config to be checked against', {effectId})
+            }
+
+            if (effectId === 'start-wake-receiver' && checkedRuntime.provided && !checkedRuntime.ok) {
+                return refuse(checkedRuntime.reason, {effectId})
             }
 
             try {

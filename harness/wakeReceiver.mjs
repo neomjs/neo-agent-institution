@@ -29,13 +29,22 @@ import path from 'node:path';
  */
 export const WAKE_RECEIVER_LAUNCH_AGENT = 'com.neomjs.agent-os-wake.plist';
 
+/**
+ * The receiver's setup custody sidecar under `<stateRoot>/wake-receiver`.
+ * @type {String}
+ */
+export const WAKE_RECEIVER_CUSTODY_FILE = 'setup-custody.json';
+
 const
-    LOCAL_HOSTS  = ['127.0.0.1', 'localhost', '[::1]'],
+    LOCAL_HOSTS              = ['127.0.0.1', 'localhost', '[::1]'],
+    MAX_WAKE_METADATA_BYTES  = 1024 * 1024,
+    GENERATION_ID_RE         = /^[a-f0-9]{64}$/,
+    RUNTIME_GENERATION_FLAG  = '--neo-runtime-generation=',
     // One token per comment, processing instruction, declaration, tag or text run. Anything else (a stray
     // `<`, a CDATA section) matches no token, so the tokens no longer add up to the document.
-    PLIST_TOKEN  = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Za-z][^>]*>|<\/?[A-Za-z][^<>]*>|[^<]+/g,
+    PLIST_TOKEN              = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Za-z][^>]*>|<\/?[A-Za-z][^<>]*>|[^<]+/g,
     // the escapes Apple's property-list writer emits
-    XML_ENTITIES = {amp: '&', apos: '\'', gt: '>', lt: '<', quot: '"'};
+    XML_ENTITIES             = {amp: '&', apos: '\'', gt: '>', lt: '<', quot: '"'};
 
 /**
  * @summary Reads an XML property list into plain values, strictly. The XML declaration and the plist
@@ -152,14 +161,39 @@ function isReceiverOrigin(value) {
 }
 
 /**
- * @summary The receiver's own declaration: the manifest, port and optional native state directory.
+ * @summary Reads and strictly parses a LaunchAgent XML property list using {@link parsePlist}.
+ * Returns `null` only on `ENOENT`; unreadable, binary, symlinked (when `rejectSymlinks` is set),
+ * oversized, or malformed files throw a named error.
  * @param {Object} options
  * @param {String} options.plistPath
  * @param {Object} [options.fsModule=fs]
- * @returns {{manifest: String, port: Number, stateDir: String|null}|null} `null` when no LaunchAgent is installed.
- * @throws {Error} When the LaunchAgent exists but does not readably declare both.
+ * @param {Boolean} [options.rejectSymlinks=false]
+ * @returns {Object|null} Parsed root dictionary, or `null` when absent.
+ * @private
  */
-export function readReceiverLaunchAgent({plistPath, fsModule = fs}) {
+function readLaunchAgentPlist({plistPath, fsModule = fs, rejectSymlinks = false}) {
+    if (rejectSymlinks && typeof fsModule.lstatSync === 'function') {
+        let stat;
+
+        try {
+            stat = fsModule.lstatSync(plistPath)
+        } catch (error) {
+            if (error?.code === 'ENOENT') {
+                return null
+            }
+
+            throw new Error(`${plistPath} cannot be read (${error.message})`)
+        }
+
+        if (stat.isSymbolicLink() || !stat.isFile()) {
+            throw new Error(`${plistPath} is not a regular file`)
+        }
+
+        if (stat.size > MAX_WAKE_METADATA_BYTES) {
+            throw new Error(`${plistPath} exceeds maximum property-list size`)
+        }
+    }
+
     let xml;
 
     try {
@@ -176,12 +210,112 @@ export function readReceiverLaunchAgent({plistPath, fsModule = fs}) {
         throw new Error(`${plistPath} is a binary property list; \`plutil -convert xml1\` restores the XML the runbook installs`)
     }
 
-    let plist;
-
     try {
-        plist = parsePlist(xml)
+        return parsePlist(xml)
     } catch (error) {
         throw new Error(`${plistPath} is not a whole property list: ${error.message}`)
+    }
+}
+
+/**
+ * @summary Canonicalizes an observed path through `realpathSync` (or its deepest existing ancestor)
+ * so macOS `/var` vs `/private/var` aliases compare identically against sealed runtime generation roots.
+ * @param {String} candidate
+ * @param {Object} fsModule
+ * @returns {String}
+ * @private
+ */
+function canonicalizeObservedPath(candidate, fsModule) {
+    const resolved = path.resolve(candidate);
+
+    if (typeof fsModule.realpathSync !== 'function') {
+        return resolved
+    }
+
+    let current = resolved;
+    const tail  = [];
+
+    while (true) {
+        try {
+            const real = fsModule.realpathSync(current);
+
+            return tail.length ? path.join(real, ...tail.reverse()) : real
+        } catch (error) {
+            if (error?.code !== 'ENOENT') {
+                return resolved
+            }
+
+            const parent = path.dirname(current);
+
+            if (parent === current) {
+                return resolved
+            }
+
+            tail.push(path.basename(current));
+            current = parent
+        }
+    }
+}
+
+/**
+ * @summary Validates a canonical absolute path string without NUL bytes.
+ * @param {*} value
+ * @returns {Boolean}
+ * @private
+ */
+function isAbsolutePathString(value) {
+    return typeof value === 'string' && value.length > 0 && !value.includes('\0') && path.isAbsolute(value)
+}
+
+/**
+ * @summary Validates a persisted 5-field runtime generation pin, delegating to `verifier` when supplied.
+ * @param {*} pin
+ * @param {Object|null} verifier
+ * @returns {Boolean}
+ * @private
+ */
+function isValidRuntimePin(pin, verifier) {
+    if (typeof verifier?.isRuntimeGenerationPin === 'function') {
+        return verifier.isRuntimeGenerationPin(pin)
+    }
+
+    if (!pin || typeof pin !== 'object' || Array.isArray(pin) ||
+        Object.keys(pin).sort().join(',') !== 'directory,executable,id,payloadDigest,runtimeRoot') {
+        return false
+    }
+
+    if (!GENERATION_ID_RE.test(pin.id ?? '') || !GENERATION_ID_RE.test(pin.payloadDigest ?? '')) {
+        return false
+    }
+
+    if (![pin.directory, pin.runtimeRoot, pin.executable].every(value => isAbsolutePathString(value) && path.resolve(value) === value)) {
+        return false
+    }
+
+    const
+        payload = path.join(pin.directory, 'host.runtime'),
+        inside  = target => {
+            const rel = path.relative(payload, target);
+
+            return rel !== '' && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`)
+        };
+
+    return path.basename(pin.directory) === pin.id && inside(pin.runtimeRoot) && inside(pin.executable)
+}
+
+/**
+ * @summary The receiver's own declaration: the manifest, port and optional native state directory.
+ * @param {Object} options
+ * @param {String} options.plistPath
+ * @param {Object} [options.fsModule=fs]
+ * @returns {{manifest: String, port: Number, stateDir: String|null}|null} `null` when no LaunchAgent is installed.
+ * @throws {Error} When the LaunchAgent exists but does not readably declare both.
+ */
+export function readReceiverLaunchAgent({plistPath, fsModule = fs}) {
+    const plist = readLaunchAgentPlist({plistPath, fsModule});
+
+    if (!plist) {
+        return null
     }
 
     const
@@ -200,6 +334,245 @@ export function readReceiverLaunchAgent({plistPath, fsModule = fs}) {
     }
 
     return {manifest, port, stateDir}
+}
+
+/**
+ * @summary Extracts runtime-generation execution coordinates (`executable`, `entrypoint`, `workingDirectory`,
+ * `generationDirectory`) from an installed LaunchAgent plist using the shared strict {@link parsePlist}
+ * reader. Returns `null` only when the plist is absent; unreadable, symlinked, binary, malformed, or
+ * ambiguous `--neo-runtime-generation` declarations throw so callers fail safe and retain generations.
+ * @param {Object} options
+ * @param {String} options.plistPath
+ * @param {Object} [options.fsModule=fs]
+ * @returns {{executable: String, entrypoint: (String|null), workingDirectory: (String|null), generationDirectory: (String|null)}|null}
+ * @throws {Error} When the LaunchAgent exists but cannot be parsed or declares invalid runtime arguments.
+ */
+export function readReceiverLaunchAgentRuntime({plistPath, fsModule = fs}) {
+    const plist = readLaunchAgentPlist({plistPath, fsModule, rejectSymlinks: true});
+
+    if (!plist) {
+        return null
+    }
+
+    const declared = plist.ProgramArguments;
+
+    if (!Array.isArray(declared) || declared.length === 0 || declared.some(arg => typeof arg !== 'string' || arg.includes('\0'))) {
+        throw new Error(`${plistPath} declares invalid ProgramArguments`)
+    }
+
+    if (plist.WorkingDirectory !== undefined && !isAbsolutePathString(plist.WorkingDirectory)) {
+        throw new Error(`${plistPath} declares an invalid WorkingDirectory`)
+    }
+
+    const workingDirectory = plist.WorkingDirectory ? path.resolve(plist.WorkingDirectory) : null;
+
+    if (!declared[0]) {
+        throw new Error(`${plistPath} declares an empty executable in ProgramArguments`)
+    }
+
+    let executable = declared[0];
+
+    if (path.isAbsolute(executable)) {
+        executable = path.resolve(executable)
+    } else if (executable.includes('/') || executable.includes('\\')) {
+        if (!workingDirectory) {
+            throw new Error(`${plistPath} declares a relative executable without WorkingDirectory`)
+        }
+
+        executable = path.resolve(workingDirectory, executable)
+    }
+
+    const
+        splitFlags = declared.filter(arg => arg === '--neo-runtime-generation'),
+        genFlags   = declared.filter(arg => arg.startsWith(RUNTIME_GENERATION_FLAG));
+
+    if (splitFlags.length > 0 || genFlags.length > 1) {
+        throw new Error(`${plistPath} declares ambiguous --neo-runtime-generation arguments`)
+    }
+
+    let generationDirectory = null;
+
+    if (genFlags.length === 1) {
+        const rawDir = genFlags[0].slice(RUNTIME_GENERATION_FLAG.length);
+
+        if (!isAbsolutePathString(rawDir) || !GENERATION_ID_RE.test(path.basename(path.resolve(rawDir)))) {
+            throw new Error(`${plistPath} declares an invalid --neo-runtime-generation directory`)
+        }
+
+        generationDirectory = path.resolve(rawDir)
+    }
+
+    let entrypoint = null;
+
+    if (typeof declared[1] === 'string' && declared[1].length > 0) {
+        if (path.isAbsolute(declared[1])) {
+            entrypoint = path.resolve(declared[1])
+        } else if (workingDirectory) {
+            entrypoint = path.resolve(workingDirectory, declared[1])
+        }
+    }
+
+    return {executable, entrypoint, workingDirectory, generationDirectory}
+}
+
+/**
+ * @summary Observes runtime-generation references held by the installed wake-receiver LaunchAgent plist
+ * (`~/Library/LaunchAgents/com.neomjs.agent-os-wake.plist`) and setup custody sidecar
+ * (`<stateRoot>/wake-receiver/setup-custody.json`, including `previousOwned` during in-flight upgrades).
+ * Never duplicates plist parsing: reads the plist via {@link readReceiverLaunchAgentRuntime}. Missing
+ * files contribute no references; any omitted path, symlink, read failure, malformed plist/JSON,
+ * unrecognized custody schema, or invalid generation pin produces `state: 'unknown'` so maintenance
+ * fails safe and never prunes a live referenced generation while still preserving any positive holders
+ * observed from the other readable file.
+ * @param {Object} options
+ * @param {String|null} options.plistPath Absolute LaunchAgent plist path.
+ * @param {String|null} options.custodyPath Absolute setup custody JSON path.
+ * @param {Object|null} [options.verifier=null] Optional runtime-generation verifier for pin validation.
+ * @param {Object} [options.fsModule=fs]
+ * @returns {{state: ('observed'|'unknown'), reason: (String|null), references: Object[]}}
+ */
+export function inspectWakeReceiverRuntimeReferences({plistPath, custodyPath, verifier = null, fsModule = fs} = {}) {
+    if (!isAbsolutePathString(plistPath) || !isAbsolutePathString(custodyPath)) {
+        return {state: 'unknown', reason: 'wake-receiver-paths-missing', references: []}
+    }
+
+    const
+        references = [],
+        reasons    = [];
+
+    try {
+        const runtime = readReceiverLaunchAgentRuntime({plistPath, fsModule});
+
+        if (runtime) {
+            references.push({
+                source             : 'launch-agent',
+                pin                : null,
+                generationDirectory: runtime.generationDirectory ? canonicalizeObservedPath(runtime.generationDirectory, fsModule) : null,
+                runtimeRoot        : runtime.workingDirectory ? canonicalizeObservedPath(runtime.workingDirectory, fsModule) : null,
+                executable         : path.isAbsolute(runtime.executable) ? canonicalizeObservedPath(runtime.executable, fsModule) : null,
+                entrypoint         : runtime.entrypoint && path.isAbsolute(runtime.entrypoint) ? canonicalizeObservedPath(runtime.entrypoint, fsModule) : null
+            })
+        }
+    } catch (error) {
+        reasons.push(`launch-agent: ${error.message}`)
+    }
+
+    const readCustodySpec = spec => {
+        if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+            reasons.push('setup-custody: record entry is not an object');
+            return
+        }
+
+        let pin         = null,
+            runtimeRoot = null,
+            executable  = null;
+
+        if (spec.runtimeGeneration !== undefined && spec.runtimeGeneration !== null) {
+            if (!isValidRuntimePin(spec.runtimeGeneration, verifier)) {
+                reasons.push('setup-custody: runtimeGeneration is not a valid runtime pin')
+            } else {
+                const
+                    canonicalDir  = canonicalizeObservedPath(spec.runtimeGeneration.directory, fsModule),
+                    canonicalRoot = canonicalizeObservedPath(spec.runtimeGeneration.runtimeRoot, fsModule),
+                    canonicalExec = canonicalizeObservedPath(spec.runtimeGeneration.executable, fsModule);
+
+                pin = {
+                    id           : spec.runtimeGeneration.id,
+                    directory    : canonicalDir,
+                    runtimeRoot  : canonicalRoot,
+                    executable   : canonicalExec,
+                    payloadDigest: spec.runtimeGeneration.payloadDigest
+                }
+            }
+        }
+
+        if (spec.runtimeRoot !== undefined && spec.runtimeRoot !== null) {
+            if (!isAbsolutePathString(spec.runtimeRoot)) {
+                reasons.push('setup-custody: runtimeRoot is not a valid absolute path')
+            } else {
+                runtimeRoot = canonicalizeObservedPath(spec.runtimeRoot, fsModule)
+            }
+        }
+
+        if (spec.executable !== undefined && spec.executable !== null) {
+            if (!isAbsolutePathString(spec.executable)) {
+                reasons.push('setup-custody: executable is not a valid absolute path')
+            } else {
+                executable = canonicalizeObservedPath(spec.executable, fsModule)
+            }
+        }
+
+        if (pin || runtimeRoot || executable) {
+            references.push({
+                source             : 'setup-custody',
+                pin,
+                generationDirectory: pin?.directory ?? null,
+                runtimeRoot,
+                executable,
+                entrypoint         : null
+            })
+        }
+    };
+
+    try {
+        let absent = false;
+
+        if (typeof fsModule.lstatSync === 'function') {
+            try {
+                const stat = fsModule.lstatSync(custodyPath);
+
+                if (stat.isSymbolicLink() || !stat.isFile()) {
+                    throw new Error(`${custodyPath} is not a regular file`)
+                }
+
+                if (stat.size > MAX_WAKE_METADATA_BYTES) {
+                    throw new Error(`${custodyPath} exceeds maximum custody record size`)
+                }
+            } catch (error) {
+                if (error?.code === 'ENOENT') {
+                    absent = true
+                } else {
+                    throw error
+                }
+            }
+        }
+
+        if (!absent) {
+            let raw;
+
+            try {
+                raw = fsModule.readFileSync(custodyPath, 'utf8')
+            } catch (error) {
+                if (error?.code === 'ENOENT') {
+                    absent = true
+                } else {
+                    throw error
+                }
+            }
+
+            if (!absent) {
+                const custody = JSON.parse(raw);
+
+                if (!custody || typeof custody !== 'object' || Array.isArray(custody) || custody.schemaVersion !== 1) {
+                    reasons.push(`setup-custody: ${custodyPath} has an unsupported or malformed schema`)
+                } else {
+                    readCustodySpec(custody);
+
+                    if (custody.previousOwned !== undefined && custody.previousOwned !== null) {
+                        readCustodySpec(custody.previousOwned)
+                    }
+                }
+            }
+        }
+    } catch (error) {
+        reasons.push(`setup-custody: ${error.message}`)
+    }
+
+    return {
+        state : reasons.length === 0 ? 'observed' : 'unknown',
+        reason: reasons.length === 0 ? null : reasons.join('; '),
+        references
+    }
 }
 
 /**
