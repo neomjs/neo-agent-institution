@@ -456,7 +456,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     21b3a2175506acd766eecabc433efdbffd7ec71c
 
 apps/agentos/view/fleet/detail/Container.mjs
-    fe547d11ef7cd82e9cdd882e8aa37d48877211ca
+    9950a088d1ce072aac7c67db64d6f2a2a6f96c71
 
 apps/agentos/view/fleet/detail/Controller.mjs
     7a5a0008a691091c76b15b279fa2c797ca54e059
@@ -499,6 +499,9 @@ apps/agentos/view/fleet/detail/SeatSettingsController.mjs
 
 apps/agentos/view/fleet/detail/SeatSleepContainer.mjs
     b2e2de7a94f0e537ff7d36d4414687cbc20a4304
+
+apps/agentos/view/fleet/detail/StatusPanesContainer.mjs
+    eeb85c3d01d22b7445df1d2a9f53ce104183526a
 
 apps/agentos/view/fleet/detail/ThoughtStreamBodyContainer.mjs
     dd4154d69698f389093890b20967879c97ecbcc4
