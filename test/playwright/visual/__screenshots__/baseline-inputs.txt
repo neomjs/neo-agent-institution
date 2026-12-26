@@ -296,6 +296,9 @@ apps/agentos/util/KindRegistry.mjs
 apps/agentos/util/LivenessCadence.mjs
     b2cf45e6ebbded9f7abf0aff26129af6cb185626
 
+apps/agentos/util/MailboxSnapshot.mjs
+    e2cab584cd100590386e88d498028a9efcb3289e
+
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
 
@@ -585,7 +588,7 @@ apps/agentos/view/fleet/mailbox/ComposeForm.mjs
     67b78ee148fde84abe18b4f319bb94d1f0065076
 
 apps/agentos/view/fleet/mailbox/Container.mjs
-    310dee3d48a5173e23d293ea9eeac0cdd1e4a06c
+    dfadb4ab4fa48370447a4d16bdee19083696fd4a
 
 apps/agentos/view/fleet/mailbox/DetailContainer.mjs
     596d998021392537c1e01e670bdd47c733e1431c
