@@ -197,11 +197,6 @@ class ObservatoryContainer extends Container {
      */
     listBudget = 500
     /**
-     * The id of the one node-list row beyond the budget: the selection, while the listed nodes lack it.
-     * @member {String|null} extraId=null
-     */
-    extraId = null
-    /**
      * The nodes of the current scene, one record each, in the layout's order.
      * @member {AgentOS.store.GraphSceneNodes|null} nodeStore=null
      */
@@ -665,17 +660,6 @@ class ObservatoryContainer extends Container {
             this.applyScene(this.layOut(this.envelope), 'view');
             this.updateView()
         }
-    }
-
-    /**
-     * @summary A node of the current scene as a node-list row, with its relations in the read and, under the
-     * lens, what it is to its peer and that peer's hue.
-     * @param {Object} node A layout node
-     * @returns {Object}
-     * @protected
-     */
-    rowOf(node) {
-        return ObservatorySideContainer.rowOf(this, node)
     }
 
     /**

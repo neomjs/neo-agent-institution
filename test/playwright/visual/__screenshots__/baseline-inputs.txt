@@ -516,7 +516,7 @@ apps/agentos/view/fleet/goldenpath/ObservatoryCanvas.mjs
     14f0c9064cc032c4b4d4010c3ed03f9adc3f698c
 
 apps/agentos/view/fleet/goldenpath/ObservatoryContainer.mjs
-    11c596a9aba21196042edb904cbe2f7442417ee2
+    df010090ade14cb1c37b8568d659403bf9176d61
 
 apps/agentos/view/fleet/goldenpath/ObservatoryHeadComponent.mjs
     81b499e811b0aa1024a3e6c7d3864c8d38bc4d99
@@ -537,7 +537,7 @@ apps/agentos/view/fleet/goldenpath/ObservatorySelectionContainer.mjs
     d1be34737d62a8a2fbb9ea61ba375ba094fe0d81
 
 apps/agentos/view/fleet/goldenpath/ObservatorySideContainer.mjs
-    ab24fba1000cf595268a862eb7f325a451eef35c
+    9948436e09c2d47363559968710b458d6368567b
 
 apps/agentos/view/fleet/goldenpath/ObservatoryTeamContainer.mjs
     5c2417eabed2df983fc322a7b3187c53f240d97b

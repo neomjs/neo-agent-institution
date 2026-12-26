@@ -80,6 +80,12 @@ class ObservatorySideContainer extends Container {
     }
 
     /**
+     * The id of the one node-list row beyond the budget: the selection, while the listed nodes lack it.
+     * @member {String|null} extraId=null
+     */
+    extraId = null
+
+    /**
      * @summary Returns the head's geography label via {@link AgentOS.view.fleet.goldenpath.ObservatoryViewContainer#titleOf}.
      * @param {String|null} geography The scene's drawn geography
      * @returns {String|null}
@@ -89,34 +95,36 @@ class ObservatorySideContainer extends Container {
     }
 
     /**
-     * @summary Builds a node-list row for `node` with its relation count and, under the team lens, its peer role
-     * and hue.
-     * @param {AgentOS.view.fleet.goldenpath.ObservatoryContainer} host
-     * @param {Object} node A layout node
-     * @returns {Object}
-     */
-    static rowOf(host, node) {
-        const {hop, id, kind, label, rank} = node, lens = ObservatorySceneLayout.roleOf(node, host.lensPeers);
-
-        return {hop, id, kind, label, rank, relations: host.relationCounts?.[host.scene.index[id]] ?? 0, role: lens?.role ?? null, roleHue: lens ? host.hueOf(lens.peer) : null}
-    }
-
-    /**
      * @summary Projects the host's scene through its active filter and order up to `listBudget` rows and updates
      * the Nodes head's counts, filter and available kinds.
      * @param {AgentOS.view.fleet.goldenpath.ObservatoryContainer} host
      */
     fillNodeList(host) {
         const
+            me                                         = this,
             {listBudget, nodeFilter, nodeStore, scene} = host,
             counts                                     = host.relationCounts ??= ObservatoryNodeList.relationsOf(scene),
             {indices, matched, total}                  = ObservatoryNodeList.projectOf(scene, host.nodeOrder, counts, nodeFilter, listBudget),
             listed                                     = indices.map(index => scene.nodes[index]);
 
-        host.extraId = null;
+        me.extraId = null;
         nodeStore.clear();
-        listed.length && nodeStore.add(listed.map(node => host.rowOf(node)));
-        this.getReference('observatory-nodes-head')?.set({counts: {listed: listed.length, matched, total}, filter: nodeFilter, kinds: ObservatoryNodeList.kindsOf(scene, nodeFilter?.kind)})
+        listed.length && nodeStore.add(listed.map(node => me.rowOf(host, node)));
+        me.getReference('observatory-nodes-head')?.set({counts: {listed: listed.length, matched, total}, filter: nodeFilter, kinds: ObservatoryNodeList.kindsOf(scene, nodeFilter?.kind)})
+    }
+
+    /**
+     * @summary Builds a node-list row for `node` with its relation count and, under the team lens, its peer role
+     * and hue.
+     * @param {AgentOS.view.fleet.goldenpath.ObservatoryContainer} host
+     * @param {Object} node A layout node
+     * @returns {Object}
+     * @protected
+     */
+    rowOf(host, node) {
+        const {hop, id, kind, label, rank} = node, lens = ObservatorySceneLayout.roleOf(node, host.lensPeers);
+
+        return {hop, id, kind, label, rank, relations: host.relationCounts?.[host.scene.index[id]] ?? 0, role: lens?.role ?? null, roleHue: lens ? host.hueOf(lens.peer) : null}
     }
 
     /**
@@ -126,21 +134,22 @@ class ObservatorySideContainer extends Container {
      */
     syncLists(host) {
         const
+            me                             = this,
             {nodeStore, scene, selectedId} = host,
-            nodes                          = this.getReference('observatory-nodes'),
+            nodes                          = me.getReference('observatory-nodes'),
             index                          = selectedId && Object.hasOwn(scene.index, selectedId) ? scene.index[selectedId] : -1,
             matchesSelection               = index >= 0 && ObservatoryNodeList.matchesNode(scene.nodes[index], host.nodeFilter),
             rows                           = ObservatoryRelationList.rowsOf(host);
 
         // one row beyond the budget at most: the selection, while it matches the filter and the listed nodes lack it
-        if (host.extraId && (host.extraId !== selectedId || !matchesSelection)) {
-            nodeStore.remove(host.extraId);
-            host.extraId = null
+        if (me.extraId && (me.extraId !== selectedId || !matchesSelection)) {
+            nodeStore.remove(me.extraId);
+            me.extraId = null
         }
 
         if (matchesSelection && !nodeStore.get(selectedId)) {
-            nodeStore.add(host.rowOf(scene.nodes[index]));
-            host.extraId = selectedId
+            nodeStore.add(me.rowOf(host, scene.nodes[index]));
+            me.extraId = selectedId
         }
 
         host.relationStore.clear();
