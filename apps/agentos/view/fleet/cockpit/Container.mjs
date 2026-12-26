@@ -73,6 +73,19 @@ const livenessReadTimeoutDefault = 10000;
  * @extends AgentOS.view.fleet.cockpit.VesselContainer
  */
 class FleetCockpit extends VesselContainer {
+    /**
+     * Optional provider-hosted stores wired imperatively per pane (`{itemId: {paneConfig: storeName}}`).
+     * Shared by {@link #seedPane} and {@link #connectHost} so start and reload never drift.
+     * @member {Object<String, Object<String, String>>} paneStores
+     * @protected
+     * @static
+     */
+    static paneStores = Object.freeze({
+        defineAgent: Object.freeze({instanceStore: 'fleetInstances'}),
+        detail     : Object.freeze({agentDefinitions: 'agentDefinitions', fleetTenants: 'fleetTenants', instanceStore: 'fleetInstances'}),
+        fleet      : Object.freeze({mergeQueueStore: 'fleetAwaitingMerge', peerStore: 'externalPeers'})
+    })
+
     static config = {
         /**
          * @member {String} className='AgentOS.view.fleet.cockpit.Container'
@@ -700,31 +713,12 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary On construct, bind the fleet surfaces to their live feeds, and guard the roster
-     * store's async seed load against clobbering a faster live source.
+     * @summary Connects the cockpit to its host page once constructed.
      * @param {...*} args
      */
     onConstructed(...args) {
         super.onConstructed(...args);
-
-        let me = this;
-
-        // the listener authority is the provider-owned Store, same as every roster read/write —
-        // it exists (and keeps reconciling) whether or not the grid projection currently does
-        const controller0 = me.getController();
-
-        controller0.resolveFleetRosterStore()?.on({load: controller0.onRosterStoreLoad, recordChange: controller0.onDetailRecordChange, scope: controller0});
-
-        const controller = me.getController();
-
-        controller.loadActivity();
-        controller.loadRoster();
-        controller.loadTasks();
-        controller.loadOpenWork();
-        controller.loadExternalPeers();
-        controller.loadOperatorIdentity();
-        controller.startLiveness();
-        controller.ensureViewerWakeStream()
+        this.connectHost()
     }
 
     /**
@@ -790,16 +784,6 @@ class FleetCockpit extends VesselContainer {
             me.publishedPerspectives = identity;
             provider.setData({perspectives: next})
         }
-    }
-
-    /**
-     * @summary Resolves one optional provider-hosted Store by name without invoking `getStore()`
-     * on absent keys, degrading silently to `null` in bare unit mounts.
-     * @param {String} name
-     * @returns {Neo.data.Store|null}
-     */
-    resolveProviderStore(name) {
-        return CockpitStateProvider.resolveOptionalStore(this.getStateProvider(), name)
     }
 
     /**
@@ -882,29 +866,24 @@ class FleetCockpit extends VesselContainer {
 
         let me         = this,
             controller = me.getController(),
+            paneStores = me.resolvePaneStores
+                ? me.resolvePaneStores(itemId)
+                : FleetCockpit.prototype.resolvePaneStores.call(me, itemId, FleetCockpit.paneStores),
             seeds      = null;
 
         switch (itemId) {
             case 'fleet':
-                // the merge queue and the external peers resolved imperatively, like the inspector's
-                // stores: a provider without one seats none, and its surface stays hidden
-                seeds = {mergeQueueStore: me.resolveProviderStore('fleetAwaitingMerge'),
-                    peerStore: me.resolveProviderStore('externalPeers'),
-                    stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[me.windowId] || Neo.config)};
+                seeds = {stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[me.windowId] || Neo.config)};
                 break;
             case 'stream':
                 seeds = {actorDirectory: controller.buildActivityActorDirectory()};
                 break;
             case 'detail':
-                // Store references are seeded for bare/vessel mounts; destination scalars stay live
-                // through the pane binding. The selected resident is OWNER-held so a pane created from
-                // true absence never drops the selection; the return verb (away phases only) is
-                // SHELL-owned config through the `shellTools` slot — docked, the dock header owns pop-out
+                // Destination scalars stay live through the pane binding; the selected resident is
+                // OWNER-held so a pane created from true absence never drops the selection; the return
+                // verb (away phases only) is SHELL-owned config through the `shellTools` slot
                 seeds = {
-                    agentDefinitions: me.resolveProviderStore('agentDefinitions'),
-                    fleetTenants    : me.resolveProviderStore('fleetTenants'),
                     record          : me.detailRecord,
-                    instanceStore   : me.resolveProviderStore('fleetInstances'),
                     // the roster admission instant the owner holds: a pane projected after the
                     // roster landed ages its roster-read panes from the real observation
                     rosterObservedAt: controller.rosterObservedAt,
@@ -913,12 +892,6 @@ class FleetCockpit extends VesselContainer {
                     // the seat's stream at once instead of waiting for the next cadence pass
                     recentTurns     : controller.recentTurnsReader?.snapshot ?? null,
                     shellTools      : [me.buildDetailWindowToggle()]
-                };
-                break;
-            case 'defineAgent':
-                // Store references are instance-bound; destination scalars follow the live pane binding.
-                seeds = {
-                    instanceStore: me.resolveProviderStore('fleetInstances')
                 };
                 break;
             case 'operator':
@@ -956,7 +929,7 @@ class FleetCockpit extends VesselContainer {
                 break;
         }
 
-        seeds && Object.assign(candidate, seeds);
+        (paneStores || seeds) && Object.assign(candidate, paneStores, seeds);
 
         if (candidate.listeners && itemId !== 'fleet' && itemId !== 'defineAgent') {
             candidate.listeners = {...candidate.listeners, scope: controller}
@@ -966,17 +939,13 @@ class FleetCockpit extends VesselContainer {
     }
 
     /**
-     * @summary Detach Fleet-owned feeds and layout services; the inherited vessel layer retires
-     * detached/torn panes and their windows, and the engine workspace retires its worker
-     * listeners, gesture vessels, captured panes and drop producer exactly once.
+     * @summary Detach Fleet-owned layout services; controller teardown releases host listeners and
+     * timers, the inherited vessel layer retires detached/torn panes and their windows, and the engine
+     * workspace retires its worker listeners, gesture vessels, captured panes and drop producer once.
      * @param {...*} args
      */
     destroy(...args) {
         let me = this;
-
-        const controller = me.getController();
-
-        controller.resolveFleetRosterStore()?.un({load: controller.onRosterStoreLoad, recordChange: controller.onDetailRecordChange, scope: controller});
 
         me.dockService?.destroy();
         me.dockService = null;

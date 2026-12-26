@@ -352,12 +352,11 @@ class FleetGrid extends Container {
         value   ?.on(listeners);
 
         if (me.isConstructed) {
-            me.getReference('fleet-health').store = value;
-            me.getReference('roster-list').store  = value;
-
-            const controller = me.getController();
+            let controller = me.getController();
 
             controller.seatViewOrdering(value);
+            me.getReference('fleet-health').store = value;
+            me.getReference('roster-list').store  = value;
             controller.syncRosterDerived()
         }
 

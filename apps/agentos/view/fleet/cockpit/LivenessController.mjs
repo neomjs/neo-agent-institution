@@ -32,10 +32,11 @@ const
 /**
  * @summary The cockpit's liveness layer — the fenced wire reads that make `live` mean live, and
  * everything derived from them: the roster/activity/Brain-health loads with their loss edges,
- * the cadence owner, the one-click reconnect and roster-derived option builders. Viewer-wake
- * custody belongs to the inherited ViewerWakeController layer. The intent layer
- * ({@link AgentOS.view.fleet.cockpit.Controller}) extends this class; splitting the read layer
- * from the command layer keeps each below the app-file bound with one honest seam.
+ * the cadence owner, and host-scoped listener binding. Viewer-wake custody belongs to the inherited
+ * ViewerWakeController layer; host connection, one-click reconnect and roster-derived reading-surface
+ * option builders live on {@link AgentOS.view.fleet.cockpit.ReadingSurfacesController}. The intent
+ * layer ({@link AgentOS.view.fleet.cockpit.Controller}) extends it; splitting the read layer from
+ * the command layer keeps each below the app-file bound with one honest seam.
  *
  * Every read follows one discipline: fence bump FIRST (absence is newer knowledge — an older
  * in-flight read must not outlive it), verb-presence check, typed unavailable fallback (never a
@@ -122,11 +123,25 @@ class LivenessController extends ViewerWakeController {
      */
     reconcilingRoster = false
     /**
+     * The Application host currently carrying {@link #onLivenessVisibility}, detached before rebinding
+     * onto a reloaded page's app.
+     * @member {Neo.controller.Application|null} livenessApp=null
+     * @protected
+     */
+    livenessApp = null
+    /**
      * Whether the cockpit's window is hidden: a hidden cockpit issues no liveness read.
      * @member {Boolean} livenessHidden=false
      * @protected
      */
     livenessHidden = false
+    /**
+     * The provider-owned roster Store currently carrying {@link #onRosterStoreLoad} and
+     * {@link #onDetailRecordChange}, detached before rebinding onto a reloaded page's store.
+     * @member {Neo.data.Store|null} rosterStore=null
+     * @protected
+     */
+    rosterStore = null
     /**
      * When each liveness read comes due (epoch ms per read) — {@link AgentOS.util.LivenessCadence}.
      * @member {Object|null} livenessSchedule=null
@@ -743,20 +758,91 @@ class LivenessController extends ViewerWakeController {
     }
 
     /**
+     * @summary Binds roster reconciliation and detail-mutation listeners to the current provider's
+     * `fleetRoster` store, detaching any prior store first and reconciling held live rows onto a new
+     * page's empty store immediately.
+     * @protected
+     */
+    bindRosterStore() {
+        let me    = this,
+            store = me.resolveFleetRosterStore();
+
+        if ((me.rosterStore ?? null) !== store) {
+            me.unbindRosterStore();
+
+            if (store) {
+                me.rosterStore = store;
+                store.on({load: me.onRosterStoreLoad, recordChange: me.onDetailRecordChange, scope: me});
+
+                if (me.rosterWired && me.lastLiveRows) {
+                    me.reconcileRoster(store, me.lastLiveRows)
+                }
+            }
+        }
+    }
+
+    /**
+     * @summary Detaches roster listeners from the last bound roster store.
+     * @protected
+     */
+    unbindRosterStore() {
+        let me = this;
+
+        me.rosterStore?.un({load: me.onRosterStoreLoad, recordChange: me.onDetailRecordChange, scope: me});
+        me.rosterStore = null
+    }
+
+    /**
+     * @summary Binds {@link #onLivenessVisibility} to the cockpit's current Application host,
+     * detaching any departed host first and syncing `livenessHidden` to the new window's state.
+     * @protected
+     */
+    bindLivenessVisibility() {
+        let me  = this,
+            app = me.component?.app ?? null;
+
+        if ((me.livenessApp ?? null) !== app) {
+            me.livenessApp?.un('visibilitychange', me.onLivenessVisibility, me);
+            me.livenessApp = app;
+            app?.on('visibilitychange', me.onLivenessVisibility, me);
+
+            let hidden = Boolean(Neo.currentWorker?.hiddenTick?.isHidden?.(me.component?.windowId));
+
+            if (me.livenessHidden !== undefined && hidden !== me.livenessHidden) {
+                me.livenessHidden = hidden;
+                me.onPushVisibilityChange(hidden)
+            }
+        }
+    }
+
+    /**
+     * @summary Detaches {@link #onLivenessVisibility} from the last bound Application host.
+     * @protected
+     */
+    unbindLivenessVisibility() {
+        let me = this;
+
+        (me.livenessApp ?? me.component?.app)?.un('visibilitychange', me.onLivenessVisibility, me);
+        me.livenessApp = null
+    }
+
+    /**
      * @summary Start the ongoing liveness owner — the mechanism that makes `live` mean live: an
      * interval re-drive of the EXISTING read verbs (never a separate ping — a second writer could
      * disagree with the first), each on its own cadence ({@link AgentOS.util.LivenessCadence}) and
      * capped per surface: the fence makes a late read harmless, not absent, and a transport slower
      * than the cadence must not pile unbounded reads onto a bridge already failing to answer.
-     * Idempotent.
+     * Idempotent: re-calling while running refreshes the visibility listener without stacking timers.
      * @protected
      */
     startLiveness() {
-        const
-            me      = this,
+        let me      = this,
             cockpit = me.component;
 
-        if (me.livenessTimerId !== null) return;
+        if (me.livenessTimerId !== null) {
+            me.bindLivenessVisibility();
+            return
+        }
 
         // every start is a new generation: a callback attached by an earlier start — the custody
         // heal's, pending across a stop/restart — must not act on behalf of this one
@@ -764,7 +850,7 @@ class LivenessController extends ViewerWakeController {
         me.livenessSchedule = LivenessCadence.create(Date.now(), cockpit.livenessCadence);
         me.livenessTimerId  = setInterval(() => me.onLivenessTick(), cockpit.livenessPollInterval);
 
-        me.component.app?.on('visibilitychange', me.onLivenessVisibility, me);
+        me.bindLivenessVisibility();
 
         // the daemon surface has no other first read; waiting a full cadence would leave a
         // boot-time fault invisible — the plane picture has no other first read either
@@ -880,113 +966,28 @@ class LivenessController extends ViewerWakeController {
      * @protected
      */
     stopLiveness() {
-        const me = this;
+        let me = this;
 
         BrainHealthRead.stop(me);
 
         if (me.livenessTimerId !== null) {
             clearInterval(me.livenessTimerId);
             me.livenessTimerId = null;
-            me.component.app?.un('visibilitychange', me.onLivenessVisibility, me)
+            me.unbindLivenessVisibility()
         }
     }
 
     /**
-     * @summary The Reconnect affordance's one-click re-drive: every liveness seam immediately —
-     * deliberately NOT capped (a direct call is operator-meant, never suppressed), but the Golden Path joins
-     * its read on the wire. Pane histories ride it through each pane's own guarded refresh handler: they
-     * have no cadence, so a failed first read would otherwise pin its unavailable envelope forever. A
-     * standing credential cause is asked about again too: the shell's answer is the one that clears it.
-     */
-    reconnectFleet() {
-        const
-            me      = this,
-            cockpit = me.component;
-
-        me.loadActivity();
-        me.loadRoster();
-        me.loadPlaneAdmission();
-        me.loadBrainHealth();
-        PlaneCredentialCheck.reconnect(me);
-        me.loadDeploymentState();
-        me.loadGoldenPath();
-        me.loadGraphScene();
-        me.loadExternalPeers();
-        me.ensureViewerWakeStream();
-
-        cockpit.getMemoriesPane()?.onRefreshClick();
-        cockpit.getCatchUpPane()?.onRefreshClick();
-        cockpit.getWakeRoutesPane()?.onRefreshClick();
-
-        me.loadTasks();
-        me.loadOpenWork();
-        me.loadRecentTurns()
-    }
-
-    /**
-     * @summary Stop liveness before the inherited wake owner releases its consumer.
+     * @summary Release roster listeners and stop liveness before the inherited wake owner retires.
      * @param {...*} args
      */
     destroy(...args) {
-        const me = this;
+        let me = this;
 
+        me.unbindRosterStore();
         me.stopLiveness();
 
         super.destroy(...args)
-    }
-
-    /**
-     * @summary Roster-joined actor facts for the activity stream's chips — `agentId →
-     * {avatarUrl, displayName}` from the SAME provider-owned roster every other surface reads
-     * (no second resident list). Rows without the facts contribute nothing: the stream renders a
-     * missing entry handle-only, per its honest-absence contract.
-     * @returns {Object}
-     */
-    buildActivityActorDirectory() {
-        const rows = this.resolveFleetRosterStore()?.items ?? [];
-
-        return Object.fromEntries(rows
-            .filter(row => row.agentId)
-            .map(row => [row.agentId, {
-                ...(row.avatarUrl   ? {avatarUrl: row.avatarUrl}     : {}),
-                ...(row.displayName ? {displayName: row.displayName} : {})
-            }])
-        )
-    }
-
-    /**
-     * @summary Build the operator-compose recipient options from the LIVE roster — `{id, name}` records
-     * the picker's ChipField store renders. The `id` is the mailbox IDENTITY (`@githubUsername`), NOT the
-     * roster `agentId` (a Fleet key like `vega`), plus the `AGENT:*` broadcast sentinel. Empty until the
-     * roster resolves — the pane picks recipients from a real current fleet, never a hand-mapped list.
-     * @returns {Object[]}
-     */
-    buildOperatorRecipientOptions() {
-        const rows = this.resolveFleetRosterStore()?.items ?? [];
-
-        return [
-            {id: 'AGENT:*', name: 'All agents (broadcast)'},
-            ...rows
-                .filter(row => row.githubUsername)
-                .map(row => ({id: `@${row.githubUsername}`, name: row.githubUsername}))
-        ]
-    }
-
-    /**
-     * @summary Build canonical Fleet/agent Memory partitions from the live roster Store. PR history
-     * remains Fleet-wide; these choices alter only the Memory operation in the Brain adapter.
-     * @returns {Object[]}
-     */
-    buildCatchUpPartitionOptions() {
-        const rows = this.resolveFleetRosterStore()?.items ?? [];
-
-        return rows
-            .filter(row => row.githubUsername)
-            .map(row => ({
-                id       : `catch-up-${row.agentId}`,
-                label    : row.displayName || row.githubUsername,
-                partition: `@${row.githubUsername}`
-            }))
     }
 }
 

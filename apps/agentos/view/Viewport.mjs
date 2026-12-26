@@ -397,8 +397,8 @@ class Viewport extends BaseViewport {
     }
 
     /**
-     * @summary Completes retained FleetCockpit adoption once the shell has mounted it under this
-     * Viewport's state provider and window hierarchy.
+     * @summary Hands a reclaimed FleetCockpit over to connect itself once the shell has mounted it
+     * under this Viewport's state provider and window hierarchy.
      * @protected
      */
     onConstructed() {
@@ -409,76 +409,13 @@ class Viewport extends BaseViewport {
 
         if (cockpit) {
             me.retainedCockpit = null;
-            me.rebindRetainedCockpit(cockpit)
+            cockpit.connectHost()
         }
     }
 
     /** @summary Reconcile checkout effects through the existing roster-read owner. @returns {Promise<*>|undefined} */
     onRepositoryOperationSettled() {
         return this.getReference('fleet-cockpit')?.loadRoster()
-    }
-
-    /**
-     * @summary Rebinds a reclaimed FleetCockpit onto this Viewport's state provider, shared stores,
-     * theme, and Application host after the departed Viewport was destroyed during reload.
-     * @param {AgentOS.view.fleet.cockpit.Container} cockpit Reclaimed FleetCockpit instance
-     * @protected
-     */
-    rebindRetainedCockpit(cockpit) {
-        let me         = this,
-            provider   = me.getStateProvider?.(),
-            controller = cockpit.getController?.(),
-            panes      = Object.values(cockpit.paneDeclarations || {})
-                .map(({id}) => Neo.get(id))
-                .filter(pane => pane && !pane.isDestroyed),
-            fleetPane  = Neo.get(cockpit.getPaneDeclaration?.('fleet')?.id),
-            detailPane = cockpit.getAgentDetailPane?.(),
-            definePane = Neo.get(cockpit.getPaneDeclaration?.('defineAgent')?.id),
-            theme      = me.getTheme(),
-            rosterStore;
-
-        cockpit.stateProvider?.rebindHierarchy?.([cockpit, ...panes]);
-
-        if (provider) {
-            fleetPane && !fleetPane.isDestroyed && fleetPane.set({
-                mergeQueueStore: provider.getStore('fleetAwaitingMerge'),
-                peerStore      : provider.getStore('externalPeers')
-            });
-
-            detailPane && !detailPane.isDestroyed && detailPane.set({
-                agentDefinitions: provider.getStore('agentDefinitions'),
-                fleetTenants    : provider.getStore('fleetTenants'),
-                instanceStore   : provider.getStore('fleetInstances')
-            });
-
-            definePane && !definePane.isDestroyed && definePane.set({
-                instanceStore: provider.getStore('fleetInstances')
-            });
-
-            rosterStore = provider.getStore('fleetRoster');
-
-            if (rosterStore && controller) {
-                let listeners = {
-                    load        : controller.onRosterStoreLoad,
-                    recordChange: controller.onDetailRecordChange,
-                    scope       : controller
-                };
-
-                rosterStore.un(listeners);
-                rosterStore.on(listeners);
-
-                if (controller.rosterWired && controller.lastLiveRows) {
-                    controller.reconcileRoster(rosterStore, controller.lastLiveRows)
-                }
-            }
-        }
-
-        if (controller && controller.livenessTimerId !== null && controller.onLivenessVisibility) {
-            me.app?.un('visibilitychange', controller.onLivenessVisibility, controller);
-            me.app?.on('visibilitychange', controller.onLivenessVisibility, controller)
-        }
-
-        theme && cockpit.syncVesselTheme?.(theme)
     }
 }
 
