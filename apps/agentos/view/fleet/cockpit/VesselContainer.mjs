@@ -527,9 +527,8 @@ class VesselContainer extends Workspace {
 
     /**
      * @summary Connects this cockpit to its current host page — shared by initial construction and
-     * main-window reload reclaim. On return to a reloaded page, rebinds materialized panes' provider
-     * stores from {@link #paneStores} first (before provider bindings re-run so no binding callback
-     * touches a departed store), rebinds the provider hierarchy, syncs open vessel themes, and
+     * main-window reload reclaim. On return to a reloaded page, rebinds materialized panes'
+     * imperatively wired provider stores from {@link #paneStores}, syncs open vessel themes, and
      * delegates host listener binding and an immediate refresh pass to the controller.
      */
     connectHost() {
@@ -542,8 +541,6 @@ class VesselContainer extends Workspace {
 
                 pane && !pane.isDestroyed && pane.set(me.resolvePaneStores(itemId))
             }
-
-            me.stateProvider?.rebindHierarchy?.([me, ...me.getLivePanes()]);
 
             let theme = me.getTheme();
 
@@ -562,20 +559,6 @@ class VesselContainer extends Workspace {
      */
     getLivePane(itemId) {
         return this.vesselPane(itemId) || Neo.get(this.getPaneDeclaration(itemId)?.id) || null
-    }
-
-    /**
-     * @summary Collects all live materialized panes (declared and vessel-held) for host rebinding.
-     * @returns {Neo.component.Base[]}
-     * @protected
-     */
-    getLivePanes() {
-        let panes = new Set([
-            ...Object.values(this.paneDeclarations || {}).map(({id}) => Neo.get(id)),
-            ...(this.tearOutHandlers?.heldPanes?.() || [])
-        ]);
-
-        return [...panes].filter(pane => pane && !pane.isDestroyed)
     }
 
     /**

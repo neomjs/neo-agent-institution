@@ -447,10 +447,10 @@ apps/agentos/view/fleet/cockpit/SpineBannerComponent.mjs
     b3cc52bb3cf1a3a1935762dfee82ade6af47d501
 
 apps/agentos/view/fleet/cockpit/StateProvider.mjs
-    416f34c541b8abedd0837eb952d6b0af52a7525a
+    7282724da4af48fdfdb99a7e1cc4cac4ed74b612
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    54b636cb8acc0166437a3e523f7bdcc5ce56b8c1
+    7cfa874fdedd6cfa362150663c97b954321f3c4d
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
