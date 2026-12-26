@@ -266,6 +266,9 @@ apps/agentos/util/FamilyTokens.mjs
 apps/agentos/util/FleetAdmission.mjs
     9aeebab26313556fc92d8492eb62fabffc43a591
 
+apps/agentos/util/FleetInstanceRoster.mjs
+    5126fbc83ba9cf6129d6c5a8f6b46db0f37fa120
+
 apps/agentos/util/FleetLifecycleIntentAdapter.mjs
     2d46c7436a1ea4128c95429ac1da55dedc6bcb98
 
@@ -399,7 +402,7 @@ apps/agentos/view/Viewport.mjs
     24bcc4296208444654f82b5a9e9ebe82af4a9c9c
 
 apps/agentos/view/ViewportController.mjs
-    9c9777575febde3f2b156695009693d10217d684
+    b1486a74c83209bfe66b6babb0c8bb59e47ff3b2
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
