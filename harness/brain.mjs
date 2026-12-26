@@ -897,6 +897,7 @@ function buildPlaneMemberPaths(dataRoot) {
         NEO_AI_ORCHESTRATOR_DIR                            : path.join(dataRoot, 'orchestrator'),
         NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH                  : path.join(dataRoot, 'seat-tokens', 'registry.json'),
         NEO_CHROMA_DATA_DIR                                : path.join(dataRoot, 'chroma', 'unified'),
+        NEO_CONCEPTS_DIR                                   : path.join(dataRoot, 'concepts'),
         NEO_DEPLOYMENT_STATE_BRIDGE_SNAPSHOT_PATH          : path.join(dataRoot, 'deployment-state', 'snapshot.json'),
         NEO_FLEET_DATA_DIR                                 : path.join(dataRoot, 'fleet'),
         NEO_FLEET_INSTANCE_ROOT                            : path.join(dataRoot, 'fleet', 'instances'),
