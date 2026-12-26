@@ -309,7 +309,7 @@ apps/agentos/util/OpenWorkSeat.mjs
     10531713d3b3fbd7d18202a36d0391b7748a6b14
 
 apps/agentos/util/OperatorInbox.mjs
-    0c6e714f638623405a3c80ee73b014e1d16059a9
+    98fb79a11851a324af3a14550acd0e412f760e52
 
 apps/agentos/util/Participation.mjs
     797b9190ad13733d77313600d936b586d1c3ced7
@@ -426,7 +426,7 @@ apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
 
 apps/agentos/view/fleet/cockpit/Controller.mjs
-    8d8665b5ca90cfb74a250f695ddbd4089052952e
+    bd51adaeb0c6c60605cea6bc523816ca7c05a1ff
 
 apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e

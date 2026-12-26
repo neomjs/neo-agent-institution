@@ -5,10 +5,8 @@ import OpenWorkRead                from '../../../util/OpenWorkRead.mjs';
 import OperatorInbox               from '../../../util/OperatorInbox.mjs';
 import RecentTurnsRead             from '../../../util/RecentTurnsRead.mjs';
 import SessionRotation             from '../../../util/SessionRotation.mjs';
-import SourceHealth                from '../../../util/SourceHealth.mjs';
 import SpineAction                 from '../../../util/SpineAction.mjs';
 import StageWindow                 from '../../../util/StageWindow.mjs';
-import TargetBinding               from '../../../util/TargetBinding.mjs';
 
 /**
  * @summary The cockpit's intent + command layer — the surface-fired intent relays, the per-pane
@@ -179,20 +177,8 @@ class Controller extends FleetBatchController {
      * @protected
      */
     recentTurnsReader = null
-
     /** @member {AgentOS.util.StageWindow|null} stageWindow=null Optional sibling launch owner. */
     stageWindow = null
-
-    /**
-     * @summary Resolves the clicked queue key against this controller's held source snapshot.
-     * @param {Object} data
-     * @param {String} data.recordId
-     * @returns {Promise<Object>}
-     */
-    onStageRequest({recordId}) {
-        this.stageWindow ||= Neo.create(StageWindow, {owner: this});
-        return this.stageWindow.open(recordId)
-    }
     /**
      * Read-fence + owner-held snapshot for the wake-routes surface.
      * @member {Number} wakeRoutesReadGeneration=0
@@ -299,12 +285,9 @@ class Controller extends FleetBatchController {
         return outcome
     }
 
-    /**
-     * @summary Relay the operator-mailbox paged re-read.
-     * @param {Object} data `{offset, source}`
-     */
-    onOperatorInboxPageRequest(data) {
-        return this.loadOperatorInbox({offset: data.offset})
+    /** @summary Relay the operator-mailbox paged re-read (`{offset, source}`). */
+    onOperatorInboxPageRequest({offset}) {
+        return this.loadOperatorInbox({offset})
     }
 
     /** @summary Relay: read the open message in full ({@link AgentOS.util.OperatorInbox#open}). */
@@ -342,53 +325,39 @@ class Controller extends FleetBatchController {
         return OperatorInbox.openPublishSwitch(this, data)
     }
 
-    /**
-     * @summary Relay a MemoriesPane read intent.
-     * @param {Object} data `{agentIdentity, offset?}`
-     * @returns {Promise<Object>}
-     */
-    onMemoriesRequest(data) {
-        const {source, ...params} = data;
-
+    /** @summary Relay a MemoriesPane read intent ({@link #loadMemories}). */
+    onMemoriesRequest({source, ...params} = {}) {
         return this.loadMemories(params)
     }
 
-    /**
-     * @summary Relay a MemoriesPane drill-in read intent.
-     * @param {Object} data `{sessionId, title?, offset?}`
-     * @returns {Promise<Object>}
-     */
-    onSessionDetailRequest(data) {
-        const {source, ...params} = data;
-
+    /** @summary Relay a MemoriesPane drill-in read intent ({@link #loadSessionMemories}). */
+    onSessionDetailRequest({source, ...params} = {}) {
         return this.loadSessionMemories(params)
     }
 
-    /**
-     * @summary Clear the owner-held drill when the pane closes it — a drill the operator left
-     * must not reopen on rematerialization.
-     * @param {Object} data
-     */
-    onSessionDetailClosed(data) {
+    /** @summary Clear the owner-held drill when the pane closes it — a left drill must not reopen on rematerialization. */
+    onSessionDetailClosed() {
         this.clearSessionMemoriesDrill()
     }
 
-    /**
-     * @summary The spine banner's one action ({@link AgentOS.util.SpineAction}).
-     * @returns {Promise<void>}
-     */
+    /** @summary The spine banner's one action ({@link AgentOS.util.SpineAction}). */
     onSpineAction() {
         return SpineAction.run(this)
     }
 
     /**
-     * @summary Relay a WakeRoutePane read intent.
+     * @summary Resolves the clicked queue key against this controller's held source snapshot.
      * @param {Object} data
+     * @param {String} data.recordId
      * @returns {Promise<Object>}
      */
-    onWakeRoutesRequest(data) {
-        const {source, ...params} = data;
+    onStageRequest({recordId}) {
+        this.stageWindow ||= Neo.create(StageWindow, {owner: this});
+        return this.stageWindow.open(recordId)
+    }
 
+    /** @summary Relay a WakeRoutePane read intent ({@link #loadWakeRoutes}). */
+    onWakeRoutesRequest({source, ...params} = {}) {
         return this.loadWakeRoutes(params)
     }
 
@@ -456,29 +425,17 @@ class Controller extends FleetBatchController {
         return verdict
     }
 
-    /**
-     * @summary Relay a TasksPane read intent.
-     * @param {Object} data
-     * @returns {Promise<Object>}
-     */
-    onTasksRequest(data) {
-        const {source, ...params} = data;
-
+    /** @summary Relay a TasksPane read intent ({@link #loadTasks}). */
+    onTasksRequest({source, ...params} = {}) {
         return this.loadTasks(params)
     }
 
-    /**
-     * @summary The memories pop-out/return toggle — routed to the view's vessel state machine.
-     * @param {Object} data
-     */
+    /** @summary Relay the memories pop-out/return toggle to the view's vessel state machine. */
     onMemoriesWindowToggle(data) {
         this.component.onMemoriesWindowToggle(data)
     }
 
-    /**
-     * @summary The detail pop-out/reattach toggle — routed to the view's vessel state machine.
-     * @param {Object} data
-     */
+    /** @summary Relay the detail pop-out/reattach toggle to the view's vessel state machine. */
     onDetailWindowToggle(data) {
         this.component.onDetailWindowToggle(data)
     }
@@ -559,9 +516,65 @@ class Controller extends FleetBatchController {
         return (this.getReference('fleet-cards')?.items ?? []).filter(card => card.ntype === 'fm-agent-card')
     }
 
-    /* ── provider store resolution (tolerant: an overridden provider chain degrades honestly) ── */
-
     /* ── the fenced pane-snapshot reads ── */
+
+    /**
+     * @summary Shared generation-fenced bridge reader for per-pane snapshots: bumps `genKey` first,
+     * optionally holds `inFlightKey` across the wire settle, degrades to a typed unavailable
+     * envelope when the verb is unwired or throws, and lands onto `snapshotKey`, `onLand`, and
+     * `component[paneGetter]()[paneConfig]` only while this read is the newest generation on a
+     * live controller.
+     * @param {Object}          options
+     * @param {String}          options.verb                    Bridge verb name on `this.bridge`.
+     * @param {Object}          [options.params={}]             Wire payload passed to the verb.
+     * @param {String}          options.label                   Verb label prefix for unavailable reasons.
+     * @param {String}          options.genKey                  Controller generation-counter field name.
+     * @param {Function|Object} options.fallback                Unavailable-envelope builder or extra fields.
+     * @param {String}          [options.inFlightKey]           Optional controller in-flight counter field name.
+     * @param {String}          [options.snapshotKey]           Optional controller field to hold the landed snapshot.
+     * @param {String}          [options.paneGetter]            Optional view accessor name resolved at write time.
+     * @param {String}          [options.paneConfig='snapshot'] Pane property written when `paneGetter` is set.
+     * @param {Function}        [options.onLand]                Optional `(snapshot, bridge) => void` on current settle.
+     * @returns {Promise<Object>}
+     * @protected
+     */
+    async readFencedPaneSnapshot({
+        verb, params = {}, label, genKey, fallback, inFlightKey, snapshotKey, paneGetter, paneConfig = 'snapshot', onLand
+    }) {
+        const
+            me          = this,
+            {bridge}    = me,
+            generation  = ++me[genKey],
+            unavailable = reason => typeof fallback === 'function'
+                ? fallback(reason)
+                : {capability: {state: 'unavailable', reason}, viewer: null, ...fallback};
+
+        let snapshot;
+
+        inFlightKey && me[inFlightKey]++;
+
+        try {
+            snapshot = typeof bridge?.[verb] !== 'function'
+                ? unavailable(`${label} verb not wired`)
+                : await bridge[verb](params)
+        } catch (error) {
+            snapshot = unavailable(`${label} read failed`)
+        } finally {
+            inFlightKey && me[inFlightKey]--
+        }
+
+        if (generation === me[genKey] && !me.isDestroyed) {
+            snapshotKey && (me[snapshotKey] = snapshot);
+            onLand?.(snapshot, bridge);
+
+            if (paneGetter) {
+                const livePane = me.component[paneGetter]();
+                livePane && (livePane[paneConfig] = snapshot)
+            }
+        }
+
+        return snapshot
+    }
 
     /**
      * @summary READ-OBSERVE: one pane memories intent. The requested selection is owner-held
@@ -570,98 +583,41 @@ class Controller extends FleetBatchController {
      * @param {Object} [params] `{agentIdentity, offset?, limit?}`
      * @returns {Promise<Object>}
      */
-    async loadMemories(params = {}) {
-        const
-            me         = this,
-            {bridge}   = me,
-            generation = ++me.memoriesReadGeneration;
+    loadMemories(params = {}) {
+        params.agentIdentity && (this.memoriesTarget = params.agentIdentity);
 
-        if (params.agentIdentity) {
-            me.memoriesTarget = params.agentIdentity
-        }
-
-        const fallback = reason => ({
-            capability: {state: 'unavailable', reason},
-            viewer    : null,
-            target    : params.agentIdentity || null,
-            page      : {offset: params.offset ?? 0, limit: null},
-            sessions  : [],
-            count     : 0,
-            total     : null
-        });
-
-        let snapshot;
-
-        if (typeof bridge?.fleetMemories !== 'function') {
-            snapshot = fallback('fleet memories verb not wired')
-        } else {
-            try {
-                snapshot = await bridge.fleetMemories(params)
-            } catch (error) {
-                snapshot = fallback('fleet memories read failed')
-            }
-        }
-
-        if (generation === me.memoriesReadGeneration && !me.isDestroyed) {
-            me.memoriesSnapshot = snapshot;
-
-            const livePane = me.component.getMemoriesPane();
-
-            livePane && (livePane.snapshot = snapshot)
-        }
-
-        return snapshot
+        return this.readFencedPaneSnapshot({
+            verb       : 'fleetMemories',
+            params,
+            label      : 'fleet memories',
+            genKey     : 'memoriesReadGeneration',
+            snapshotKey: 'memoriesSnapshot',
+            paneGetter : 'getMemoriesPane',
+            fallback   : {target: params.agentIdentity || null, page: {offset: params.offset ?? 0, limit: null}, sessions: [], count: 0, total: null}
+        })
     }
 
     /**
      * @summary The memories drill-in — the summary read's discipline one level down: the open
      * drill is owner-held before the await, and display-only `title` never rides the wire.
-     * @param {Object} params `{sessionId, title?, offset?, limit?}`
+     * @param {Object} [params] `{sessionId, title?, offset?, limit?}`
      * @returns {Promise<Object>}
      */
-    async loadSessionMemories(params = {}) {
-        const
-            me         = this,
-            {bridge}   = me,
-            generation = ++me.memoriesDrillReadGeneration;
+    loadSessionMemories(params = {}) {
+        const {title, ...wireParams} = params;
 
-        if (params.sessionId) {
-            me.memoriesDrillSession = {sessionId: params.sessionId, title: params.title ?? null}
-        }
+        params.sessionId && (this.memoriesDrillSession = {sessionId: params.sessionId, title: title ?? null});
 
-        const
-            {title, ...wireParams} = params,
-            fallback               = reason => ({
-                capability: {state: 'unavailable', reason},
-                viewer    : null,
-                sessionId : params.sessionId || null,
-                page      : {offset: params.offset ?? 0, limit: null},
-                turns     : [],
-                count     : 0,
-                total     : null
-            });
-
-        let snapshot;
-
-        if (typeof bridge?.fleetSessionMemories !== 'function') {
-            snapshot = fallback('fleet session-memories verb not wired')
-        } else {
-            try {
-                snapshot = await bridge.fleetSessionMemories(wireParams)
-            } catch (error) {
-                snapshot = fallback('fleet session-memories read failed')
-            }
-        }
-
-        if (generation === me.memoriesDrillReadGeneration && !me.isDestroyed) {
-            me.memoriesDrillSnapshot = snapshot;
-
-            const livePane = me.component.getMemoriesPane();
-
-            livePane && (livePane.drillSnapshot = snapshot)
-        }
-
-        return snapshot
+        return this.readFencedPaneSnapshot({
+            verb       : 'fleetSessionMemories',
+            params     : wireParams,
+            label      : 'fleet session-memories',
+            genKey     : 'memoriesDrillReadGeneration',
+            snapshotKey: 'memoriesDrillSnapshot',
+            paneGetter : 'getMemoriesPane',
+            paneConfig : 'drillSnapshot',
+            fallback   : {sessionId: params.sessionId || null, page: {offset: params.offset ?? 0, limit: null}, turns: [], count: 0, total: null}
+        })
     }
 
     /**
@@ -680,40 +636,17 @@ class Controller extends FleetBatchController {
      * @param {Object} [params]
      * @returns {Promise<Object>}
      */
-    async loadWakeRoutes(params = {}) {
-        const
-            me         = this,
-            {bridge}   = me,
-            generation = ++me.wakeRoutesReadGeneration,
-            fallback   = reason => ({
-                capability: {state: 'unavailable', reason},
-                viewer    : null,
-                count     : 0,
-                seats     : []
-            });
-
-        let snapshot;
-
-        if (typeof bridge?.fleetWakeRoutes !== 'function') {
-            snapshot = fallback('fleet wake-routes verb not wired')
-        } else {
-            try {
-                snapshot = await bridge.fleetWakeRoutes(params)
-            } catch (error) {
-                snapshot = fallback('fleet wake-routes read failed')
-            }
-        }
-
-        if (generation === me.wakeRoutesReadGeneration && !me.isDestroyed) {
-            me.wakeRoutesSnapshot = snapshot;
-            SessionRotation.admit(me, snapshot, bridge?.profileId ?? null);
-
-            const livePane = me.component.getWakeRoutesPane();
-
-            livePane && (livePane.snapshot = snapshot)
-        }
-
-        return snapshot
+    loadWakeRoutes(params = {}) {
+        return this.readFencedPaneSnapshot({
+            verb       : 'fleetWakeRoutes',
+            params,
+            label      : 'fleet wake-routes',
+            genKey     : 'wakeRoutesReadGeneration',
+            snapshotKey: 'wakeRoutesSnapshot',
+            paneGetter : 'getWakeRoutesPane',
+            fallback   : {count: 0, seats: []},
+            onLand     : (snapshot, bridge) => SessionRotation.admit(this, snapshot, bridge?.profileId ?? null)
+        })
     }
 
     /**
@@ -723,44 +656,16 @@ class Controller extends FleetBatchController {
      * @param {Object} [params] Reserved; the verb takes no caller input today.
      * @returns {Promise<Object>}
      */
-    async loadTasks(params = {}) {
-        const
-            me         = this,
-            {bridge}   = me,
-            generation = ++me.tasksReadGeneration,
-            fallback   = reason => ({
-                capability: {state: 'unavailable', reason},
-                viewer    : null,
-                sources   : {},
-                running   : [],
-                queued    : [],
-                recent    : [],
-                counts    : {running: 0, queued: 0, recent: 0}
-            });
-
-        let snapshot;
-
-        me.tasksReadInFlight++;
-
-        try {
-            if (typeof bridge?.fleetTasks !== 'function') {
-                snapshot = fallback('fleet tasks verb not wired')
-            } else {
-                try {
-                    snapshot = await bridge.fleetTasks(params)
-                } catch (error) {
-                    snapshot = fallback('fleet tasks read failed')
-                }
-            }
-        } finally {
-            me.tasksReadInFlight--
-        }
-
-        if (generation === me.tasksReadGeneration && !me.isDestroyed) {
-            me.admitTasks(snapshot)
-        }
-
-        return snapshot
+    loadTasks(params = {}) {
+        return this.readFencedPaneSnapshot({
+            verb       : 'fleetTasks',
+            params,
+            label      : 'fleet tasks',
+            genKey     : 'tasksReadGeneration',
+            inFlightKey: 'tasksReadInFlight',
+            fallback   : {sources: {}, running: [], queued: [], recent: [], counts: {running: 0, queued: 0, recent: 0}},
+            onLand     : snapshot => this.admitTasks(snapshot)
+        })
     }
 
     /**
@@ -774,9 +679,7 @@ class Controller extends FleetBatchController {
 
         me.tasksReadGeneration++;
         me.tasksSnapshot = snapshot;
-
         const livePane = me.component.getTasksPane();
-
         livePane && (livePane.snapshot = snapshot)
     }
 
@@ -852,81 +755,21 @@ class Controller extends FleetBatchController {
     }
 
     /**
-     * @summary BOOT: resolve the operator's OWN identity (whoami) and hold it owner-side — the
-     * mirror read requires an EXPLICIT subject (a self-default at a trust boundary is
-     * spoof-adjacent). Fail-closed: an unwired source / unbound context leaves the record null
-     * and the pane honestly unobserved. A bridge throw (no bearer injected) ends HERE the same way:
-     * the boot call is fire-and-forget, so a rejection would be an unhandled App Worker error.
-     * A bridge bound to another profile first retires what the previous one answered, and an answer
-     * lands only while the profile that asked is still the bridge in hand.
-     * @returns {Promise<String|null>} `'bound'` when the answer bound another identity than the one held
-     * (the pane then reads its own first window, {@link AgentOS.view.fleet.mailbox.OperatorContainer#afterSetRecord}),
-     * `'held'` when it confirmed the identity held, `null` when nothing landed: no verb, a throw, a
-     * refusal, or an answer whose asking profile is gone
+     * @summary BOOT: resolve the operator's own identity ({@link AgentOS.util.OperatorInbox#loadIdentity}).
+     * @returns {Promise<String|null>}
      * @protected
      */
-    async loadOperatorIdentity() {
-        const
-            me        = this,
-            {bridge}  = me,
-            profileId = me.bridgeProfileId;
-
-        TargetBinding.retireOperatorMailbox(me, {profileId});
-
-        if (typeof bridge?.resolveViewerIdentity !== 'function') {
-            return null
-        }
-
-        let outcome;
-
-        try {
-            outcome = await bridge.resolveViewerIdentity()
-        } catch (error) {
-            return null
-        }
-
-        if (outcome?.ok && outcome.agentIdentityNodeId && !me.isDestroyed && me.bridgeProfileId === profileId) {
-            const
-                nodeId = outcome.agentIdentityNodeId,
-                held   = me.operatorRecord;
-
-            // the reused MailboxPane proves possession from `record.githubUsername` (canonicalized
-            // against the mirror admission's subject); the node id IS that @-form authority — carry
-            // both: the username for the possession match, the node id as the explicit read subject
-            me.operatorRecord    = {agentIdentityNodeId: nodeId, githubUsername: nodeId.replace(/^@/, '')};
-            me.operatorProfileId = profileId;
-
-            me.operatorIdentityPosture = me.deriveOperatorIdentityPosture(nodeId);
-
-            // both orderings (identity-first or pane-first) land exactly one first read
-            me.component.getOperatorMailboxPane()?.set({record: me.operatorRecord, identityPosture: me.operatorIdentityPosture});
-
-            return Neo.isEqual(held, me.operatorRecord) ? 'held' : 'bound'
-        }
-
-        return null
+    loadOperatorIdentity() {
+        return OperatorInbox.loadIdentity(this)
     }
 
     /**
-     * @summary The seat-conflation honesty check: a viewer claim matching a registered agent
-     * identity means sends attribute to that seat — a truth the pane renders, never swallows. An
-     * empty roster answers `null` (cannot judge), not a clean bill.
+     * @summary Seat-conflation honesty check ({@link AgentOS.util.OperatorInbox#deriveIdentityPosture}).
      * @param {String} viewerIdentity The resolved `@`-form viewer identity.
      * @returns {{conflated: Boolean, seatIdentity: String}|null}
      */
     deriveOperatorIdentityPosture(viewerIdentity) {
-        const rows = this.resolveFleetRosterStore()?.items ?? [];
-
-        if (typeof viewerIdentity !== 'string' || !viewerIdentity.trim() || rows.length < 1) {
-            return null
-        }
-
-        const
-            bare      = id => String(id).trim().replace(/^@/, ''),
-            viewer    = bare(viewerIdentity),
-            conflated = rows.some(row => bare(row.agentId ?? '') === viewer);
-
-        return {conflated, seatIdentity: `@${viewer}`}
+        return OperatorInbox.deriveIdentityPosture(this, viewerIdentity)
     }
 
     /**
@@ -962,16 +805,15 @@ class Controller extends FleetBatchController {
     }
 
     /**
-     * @summary Destroy the owned inbox and recent-turns readers before retiring the cockpit's liveness owner.
+     * @summary Destroy the owned stage window, inbox, and recent-turns readers before retiring the cockpit's liveness owner.
      * @param {...*} args
      */
     destroy(...args) {
-        this.stageWindow?.destroy();
-        this.stageWindow = null;
-        this.operatorInbox?.destroy();
-        this.operatorInbox = null;
-        this.recentTurnsReader?.destroy();
-        this.recentTurnsReader = null;
+        for (const key of ['stageWindow', 'operatorInbox', 'recentTurnsReader']) {
+            this[key]?.destroy();
+            this[key] = null
+        }
+
         super.destroy(...args)
     }
 
