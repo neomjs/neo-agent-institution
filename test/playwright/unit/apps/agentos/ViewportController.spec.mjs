@@ -1211,7 +1211,7 @@ test.describe('AgentOS.view.ViewportController — cross-window theme reveal and
         expect(appConfig.themeStorageKey).toBe('agentosTheme');
         expect(appConfig.themes).toEqual(['neo-theme-neo-dark', 'neo-theme-neo-light']);
 
-        // Fresh profile boots dark-first regardless of OS preference (#298)
+        // Fresh profile boots dark-first regardless of OS preference
         expect(resolveStartTheme({prefersDarkTheme: false, storedTheme: null, themes: appConfig.themes})).toBe('neo-theme-neo-dark');
         expect(resolveStartTheme({prefersDarkTheme: true,  storedTheme: null, themes: appConfig.themes})).toBe('neo-theme-neo-dark');
 
