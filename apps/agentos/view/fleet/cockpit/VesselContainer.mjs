@@ -564,12 +564,11 @@ class VesselContainer extends Workspace {
     /**
      * @summary Resolves the optional provider-hosted stores declared for `itemId` in {@link #paneStores}.
      * @param {String} itemId
-     * @param {Object} [paneStores=this.constructor?.paneStores]
      * @returns {Object|null}
      * @protected
      */
-    resolvePaneStores(itemId, paneStores=this.constructor?.paneStores) {
-        let map = paneStores?.[itemId];
+    resolvePaneStores(itemId) {
+        let map = this.constructor.paneStores?.[itemId];
 
         return map
             ? Object.fromEntries(Object.entries(map).map(([prop, name]) => [prop, this.resolveProviderStore(name)]))

@@ -866,9 +866,7 @@ class FleetCockpit extends VesselContainer {
 
         let me         = this,
             controller = me.getController(),
-            paneStores = me.resolvePaneStores
-                ? me.resolvePaneStores(itemId)
-                : FleetCockpit.prototype.resolvePaneStores.call(me, itemId, FleetCockpit.paneStores),
+            paneStores = me.resolvePaneStores(itemId),
             seeds      = null;
 
         switch (itemId) {

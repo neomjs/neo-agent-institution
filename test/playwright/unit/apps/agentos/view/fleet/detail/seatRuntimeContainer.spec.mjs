@@ -34,7 +34,7 @@ test('native setup uses the shown running seat and stays busy until its answer',
     const bridge = {startAgent: params => { calls.push(params); return new Promise(r => { resolve = r }) }};
     const controller = {id: 'native-owner', rosterObservedAt: null,
         onAgentLifecycleIntent(data) { request = Adapter.handleFleetLifecycleIntent(data, record, {bridge, timeoutMs: -1}) }};
-    const host = {getController: () => controller, resolveProviderStore: () => null, detailRecord: record, buildDetailWindowToggle: () => ({})};
+    const host = {getController: () => controller, resolvePaneStores: () => null, detailRecord: record, buildDetailWindowToggle: () => ({})};
     const config = Cockpit.prototype.seedPane.call(host, 'detail', {...Cockpit.prototype.panes.detail, appName});
     delete config.reference;
     detail = Neo.create(Detail, config);
@@ -221,7 +221,7 @@ test('Detail relays the exact target through its retained cockpit owner without 
     const record     = createRecord(), intents = [];
     const controller = {id: 'runtime-owner', rosterObservedAt: null,
         onAgentLifecycleIntent(data) { intents.push({action: data.action, agentId: data.agentId, expectedRuntimeGeneration: data.expectedRuntimeGeneration}) }};
-    const host        = {getController: () => controller, resolveProviderStore: () => null, detailRecord: record, buildDetailWindowToggle: () => ({})};
+    const host        = {getController: () => controller, resolvePaneStores: () => null, detailRecord: record, buildDetailWindowToggle: () => ({})};
     const declaration = Cockpit.prototype.panes.detail;
     const config      = Cockpit.prototype.seedPane.call(host, 'detail', {...declaration, appName});
     expect(config.listeners.scope).toBe(controller);
