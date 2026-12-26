@@ -128,20 +128,47 @@ and [`neomjs/neo-agent-skills`](https://github.com/neomjs/neo-agent-skills). Ref
 how the cockpit and Electron vessel are structured.
 
 1. **Looking for somewhere to start?** Take an issue labelled <a href="../../issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">good first issue</a>
-   or <a href="../../issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">help wanted</a>: comment on one to claim it (see 3).
+   or <a href="../../issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">help wanted</a>: comment `/claim` on one to claim it (see 3).
    No approval round needed; they are already approved. Most carry both labels, and both are open to you whether this
    is your first pull request or your tenth. Good first issue means the ticket holds everything you need to finish it;
-   it is no promise that the work is small. An unassigned issue on the board works the same way.
+   it is no promise that the work is small. For an unassigned uncurated issue, ask on the ticket and wait for maintainer
+   scope confirmation and assignment (see 3).
 2. For anything else, please ***always*** create a new issue inside our <a href="../../issues">Issues Tracker</a> first and wait for approval.
    This ensures that your idea fits the scope of the project and makes it less likely to get a rejected PR.
    We will do our best to reply to new tickets within 7d max. In case we don't, feel free to bump the ticket.
-3. **Claim before you start.** To work on an existing ticket, comment there; we assign the first person who asks.
-   An automatic reply tells you whether you are first in line. If you are, the ticket is yours: start right away,
-   and a maintainer confirms the assignment. You can open a PR without being assigned, but we merge the first
-   approve-worthy PR for a ticket, so if someone else holds it or gets there first, your work may not land. An
-   assignment is what protects your time.
-   To keep the project moving, a claim lasts 3 days, and any comment you leave on the ticket starts the 3 days again.
-   After 3 days without a word from you, the ticket may go to another contributor.
+3. **Claim before you start.** To work on an existing ticket, comment `/claim` there. On curated issues (`good first issue`
+   and `help wanted`), priority belongs to the **first valid eligible claim comment** within the issue's current reopen
+   epoch (if a non-claim comment is edited into a claim later, the edit timestamp governs — never the earlier creation
+   time). Assignment records custody without extending or resetting the clock, so delayed bot or maintainer assignment
+   never strips claimant priority. On uncurated issues (without `good first issue` or `help wanted`), a maintainer
+   decides scope and assignment first: commenting `/claim` on an open, unassigned uncurated issue receives one
+   automatic note explaining this and pointing to immediately claimable curated issues, with zero assignment.
+   You can hold one open curated claim in this repository, or two once you have five merged pull requests across the
+   public `neomjs` repositories. A denied claim starts no reservation (and freeing a slot never retroactively activates
+   it); comment `/claim` again once the issue or a slot becomes free. A maintainer can unassign and release a claim
+   from an account that sprays them.
+   **24-hour claim window and protected delivery.** A claim reserves the issue for **24 hours** from your claim
+   comment's effective timestamp to open a **substantive, ready-for-review, same-scope pull request** linked to the
+   issue (a draft must contain substantive work and be marked ready for review and linked by the 24-hour deadline).
+   Once opened on time, your priority is **protected through CI, reviewer, and merge waits** — time waiting on
+   maintainers or runners never counts against your clock. When a reviewer requests changes (`CHANGES_REQUESTED`), a
+   new **24-hour response window** starts from the review submission and renews on each **substantive file-changing
+   commit**; plain comments, comment edits, and empty or no-op pushes never renew a claim or response window. Finite
+   explicit maintainer extensions (`/extend-claim @user until <ISO-8601>`) are exceptional and honored when explicitly
+   recorded. Pre-activation claims accepted under the prior 3-day policy before `2026-12-26T10:00:00Z` UTC (the
+   canonical activation boundary in `neomjs/neo`) keep their originally promised 3-day terms.
+   If your plans change sooner, comment `/unclaim` (or "please unassign me") on the ticket to release the claim cleanly
+   — an automatic reply confirms the release. After an unprotected claim expires without timely qualifying delivery or
+   is explicitly withdrawn, lapsed custody is released (when the claimant unclaims, when the next eligible claimant or
+   qualifying PR arrives, or by maintainer release); if eligible, substantive, ready-for-review, same-scope competing
+   pull requests already exist, review custody and assignment pass to the oldest eligible PR (`created_at` / ID first)
+   with transparent, non-coercive notices to both authors — never automatic merge or automatic closure, and normal
+   standing, independent review, and CI still apply. Please avoid opening speculative unclaimed PRs on reserved issues:
+   speculative PRs do not win by review speed.
+   The claim responder also assigns the author of a qualifying pull request on an unclaimed curated issue when they are
+   eligible under the standing rules above, and posts neutral overlap, residual-scope, or release notices where
+   applicable. See the canonical claim policy in [`neomjs/neo` `CONTRIBUTING.md`](https://github.com/neomjs/neo/blob/dev/CONTRIBUTING.md)
+   and [ADR 0043](https://github.com/neomjs/neo-agent-brain/blob/dev/learn/agentos/decisions/0043-capacity-aware-runway-reviewer-routing-and-fair-claims.md).
 4. Please make sure that pull requests are always related to an issue inside our <a href="../../issues">Issues Tracker</a>.
    Every pull request resolves **one** issue and must include **`Resolves #<issue-id>` on its own line** in the PR
    description (`Fixes #N` and `Closes #N` are rejected by our `Shared PR Baseline` CI check). Opening a PR in the
