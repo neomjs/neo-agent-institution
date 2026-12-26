@@ -313,25 +313,26 @@ class VesselContainer extends Workspace {
     }
 
     /**
+     * @summary Returns live detached `AgentOSWidget` window IDs owned by or connecting to this cockpit.
+     * @param {String|null} [windowId=null] Optional single vessel window ID to validate instead of scanning all vessels.
+     * @returns {String[]}
+     */
+    getDetachedWindowIds(windowId=null) {
+        let {id, nativeWindows: reg} = this,
+            ids                      = windowId === null
+                ? [...new Set([...(reg?.ownerEntries(id) ?? []), ...(reg?.connectionEntries(id) ?? [])].map(([, entry]) => entry.windowId))]
+                : [windowId];
+
+        return ids.filter(winId => Neo.apps?.[winId]?.name === 'AgentOSWidget' && Neo.apps[winId].mainView && !Neo.apps[winId].mainView.isDestroyed)
+    }
+
+    /**
      * @summary Carries the cockpit theme into its detached render targets.
      * @param {String} theme
      * @param {String|null} [windowId=null] Selects a newly connected vessel.
      */
     syncVesselTheme(theme, windowId=null) {
-        const registry = this.nativeWindows;
-        const owners   = registry?.ownerEntries(this.id) ?? [];
-        const links    = registry?.connectionEntries(this.id) ?? [];
-        const targets  = windowId === null
-            ? new Set([...owners, ...links].map(([, entry]) => entry.windowId))
-            : [windowId];
-
-        for (const id of targets) {
-            const app = Neo.apps[id];
-
-            if (app?.name === 'AgentOSWidget' && app.mainView && !app.mainView.isDestroyed) {
-                app.mainView.theme = theme
-            }
-        }
+        this.getDetachedWindowIds(windowId).forEach(id => { Neo.apps[id].mainView.theme = theme })
     }
 
     /**

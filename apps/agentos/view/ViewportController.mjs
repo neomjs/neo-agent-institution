@@ -3,6 +3,7 @@ import FleetAdmission                                  from '../util/FleetAdmiss
 import InstanceManager                                 from './fleet/instances/ManagerContainer.mjs';
 import {nightshiftRefusal}                             from './NightshiftButton.mjs';
 import SetupPanel                                      from './setup/Panel.mjs';
+import WindowManager                                   from '../../../node_modules/neo.mjs/src/manager/Window.mjs';
 import {createFleetProfile, deriveFleetProfileId}      from '../fleet/connectionProfiles.mjs';
 import {
     establishFleetSessionCustody,
@@ -46,18 +47,33 @@ class ViewportController extends Controller {
      * asks the shell whether it still needs a plane.
      */
     onComponentConstructed() {
-        let me = this;
+        let me           = this,
+            windowConfig = Neo.windowConfigs?.[me.windowId] || Neo.config;
 
-        Neo.main.addon.LocalStorage.readLocalStorageItem({
-            key     : 'agentosTheme',
-            windowId: me.windowId
-        }).then(({value}) => {
-            if (value) {
-                me.setTheme(value, false)
-            } else if (Neo.config.prefersDarkTheme) {
-                me.setTheme('neo-theme-neo-dark', false)
+        // With `themeStorageKey` configured, Main already forwarded `storedTheme` synchronously before
+        // first paint; fall back to LocalStorage only for non-booted or unit-test windows.
+        if (windowConfig.themeStorageKey) {
+            let stored = windowConfig.storedTheme;
+
+            if (stored && (!windowConfig.themes || windowConfig.themes.includes(stored))) {
+                me.setTheme(me.component?.getTheme() || stored, false)
+            } else if (windowConfig.prefersDarkTheme ?? Neo.config.prefersDarkTheme) {
+                me.setTheme(me.component?.getTheme() || 'neo-theme-neo-dark', false)
             }
-        });
+        } else {
+            Neo.main.addon.LocalStorage.readLocalStorageItem({
+                key     : 'agentosTheme',
+                windowId: me.windowId
+            }).then(({value}) => {
+                if (me.isDestroyed) return;
+
+                if (value) {
+                    me.setTheme(value, false)
+                } else if (Neo.config.prefersDarkTheme) {
+                    me.setTheme('neo-theme-neo-dark', false)
+                }
+            })
+        }
 
         // the configured-instances roster is browser custody; the shell dials only what main holds
         if (holdsShellCustody(globalThis.AgentOS?.fleet?.registryBridge)) {
@@ -815,23 +831,30 @@ class ViewportController extends Controller {
      * @summary Toggles the harness between the Neo dark and light themes, from the one on screen: with no
      * theme stored and no dark preference the boot sets none, and the viewport shows the app's first
      * configured theme, which `getTheme()` answers where the `theme` config is still unset.
-     * @param {Object} data
+     * @param {Object} [data] Click event; absent coordinates cross-fade cleanly on keyboard activation.
      */
     async onSwitchTheme(data) {
-        let me       = this,
-            oldTheme = me.component.getTheme(),
-            newTheme = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light';
+        let me        = this,
+            oldTheme  = me.component.getTheme(),
+            newTheme  = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light',
+            windowIds = me.getReference('fleet-cockpit')?.getDetachedWindowIds?.() ?? [];
 
         // A keyboard activation carries no coordinates. It used to reveal from 0,0 — a corner wipe
-        // for an interaction that happened nowhere in particular; it now cross-fades, which is what
-        // the portal already did and what the absence of a pointer actually means.
-        await Neo.main.DomAccess.startViewTransition({
-            delay   : 100,
-            reveal  : {x: data.clientX, y: data.clientY},
-            windowId: me.windowId
-        });
+        // for an interaction that happened nowhere in particular; it now cross-fades, while
+        // `WindowManager.startReveal` honors `prefersReducedMotion` and sweeps detached vessels in one wave.
+        try {
+            await WindowManager.startReveal({
+                delay   : 100,
+                windowId: me.windowId,
+                windowIds,
+                x       : data?.clientX,
+                y       : data?.clientY
+            })
+        } catch {
+            // The reveal is decorative; a rejected transport call never blocks the theme switch.
+        }
 
-        me.setTheme(newTheme)
+        me.isDestroyed || me.setTheme(newTheme)
     }
 
     /**

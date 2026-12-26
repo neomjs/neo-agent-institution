@@ -144,7 +144,7 @@ apps/agentos/model/WakeSignal.mjs
     e716b76e3aac030bd0b3cd549d0a6d4049eb6b65
 
 apps/agentos/neo-config.json
-    d3390ef71b06f9855b045ee4f25f5c88dd8d0862
+    f52d3993594c4b044eabd1c118a09fefa50eb6a2
 
 apps/agentos/resources/data/interventions.json
     ceb0e8bb7374eb06441532d163b0ddb4e96e000a
@@ -390,7 +390,7 @@ apps/agentos/view/Viewport.mjs
     ecbc01ddb91ea5dc90686b201d50ce5e8ce82631
 
 apps/agentos/view/ViewportController.mjs
-    efc242f2a30f11bdd90820597aa3136636db7494
+    a402dca829eb771d639702f435a721a9eebd670c
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -444,7 +444,7 @@ apps/agentos/view/fleet/cockpit/StateProvider.mjs
     7282724da4af48fdfdb99a7e1cc4cac4ed74b612
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    b65b1a7de77a5029b295ecfabfb1f35eb747325f
+    bf304de1955a2a186c9223de05c4e7a905378b57
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
