@@ -21,7 +21,7 @@ apps/agentos/app.mjs
     8d5b4dbb1c2419c15292bafd325e624231db1a35
 
 apps/agentos/canvas/Home.mjs
-    0d5604a8ba0d5e838a26ea8fdc982bbbc31c9a3c
+    66a523c916ae1de2bcc77cf66b62d91301400e93
 
 apps/agentos/canvas/Observatory.mjs
     0231624d0cfe0b7d0d5d61f0056055a20f2b9375
@@ -292,6 +292,9 @@ apps/agentos/util/HarnessChoice.mjs
 
 apps/agentos/util/HarnessGenerations.mjs
     40350950b940387c53e97e500cd7a65f2a89c437
+
+apps/agentos/util/HomeFieldRenderer.mjs
+    391ba29d33fb3896096eb184bd2ee56e03ca15d2
 
 apps/agentos/util/KindRegistry.mjs
     3dbea1568b0061dd900a2b354270e2509a730d1b
