@@ -311,6 +311,7 @@ test.describe('harness brain lifecycle', () => {
             'NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH',
             'NEO_BACKUP_PATH',
             'NEO_CHROMA_DATA_DIR_TEST',
+            'NEO_CONCEPTS_DIR',
             'NEO_FLEET_AGENTS_ROOT',
             'NEO_FLEET_DATA_DIR',
             'NEO_KB_EMBEDDING_RESUME_STATE_DIR',
