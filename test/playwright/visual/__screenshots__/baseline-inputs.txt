@@ -299,8 +299,11 @@ apps/agentos/util/NameSlot.mjs
 apps/agentos/util/ObservatoryBrief.mjs
     3b152993d9973611ab078f07b62957bfca7e4abb
 
+apps/agentos/util/ObservatoryGraphPartition.mjs
+    d4162ae2c0d61d1d66c514df87988cd1ff300498
+
 apps/agentos/util/ObservatorySceneLayout.mjs
-    34a5f76d23060c5b41f6cde706a77932e6d0b87a
+    f788663ff456cd9d587e42aaf2efa0b730843c0e
 
 apps/agentos/util/OpenWorkRead.mjs
     f5d1bd281a5b6d384fd0797d06e45f774d595205
