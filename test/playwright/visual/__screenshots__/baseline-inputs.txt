@@ -21,10 +21,10 @@ apps/agentos/app.mjs
     8d5b4dbb1c2419c15292bafd325e624231db1a35
 
 apps/agentos/canvas/Home.mjs
-    392fe0571a68fbf6ae269cf6eb648ad607f768f2
+    0d5604a8ba0d5e838a26ea8fdc982bbbc31c9a3c
 
 apps/agentos/canvas/Observatory.mjs
-    eda3e7c5ef8114c1424a6c169c7dd663b6c3b12e
+    0231624d0cfe0b7d0d5d61f0056055a20f2b9375
 
 apps/agentos/canvas/fmPalette.mjs
     3aae1abd90d029c2335349ffbf509e5da3723023
