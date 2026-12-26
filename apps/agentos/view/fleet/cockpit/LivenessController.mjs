@@ -1,42 +1,24 @@
-import ViewerWakeController        from './ViewerWakeController.mjs';
-import ActivityObserver            from '../../../util/ActivityObserver.mjs';
 import BrainHealthRead             from '../../../util/BrainHealthRead.mjs';
 import DeploymentStateRead         from '../../../util/DeploymentStateRead.mjs';
 import FleetAdmission              from '../../../util/FleetAdmission.mjs';
 import FleetLifecycleIntentAdapter from '../../../util/FleetLifecycleIntentAdapter.mjs';
 import LivenessCadence             from '../../../util/LivenessCadence.mjs';
+import LivenessFeedRead            from '../../../util/LivenessFeedRead.mjs';
 import PlaneAdmission              from '../../../util/PlaneAdmission.mjs';
 import PlaneCredentialCheck        from '../../../util/PlaneCredentialCheck.mjs';
 import RosterRow                   from '../../../util/RosterRow.mjs';
-import SourceHealth                from '../../../util/SourceHealth.mjs';
-import TargetBinding               from '../../../util/TargetBinding.mjs';
-
-const
-    /**
-     * Longest safe reason rendered on the spine banner — a transport error can carry an entire
-     * response body, and that line is one row of shell chrome, not a log viewer.
-     * @type {Number}
-     */
-    maxDegradedReasonLength = 120,
-    /**
-     * Credential-redaction patterns for wire-borne failure text, scheme rule FIRST — or
-     * `Authorization: Bearer x` matches the pair rule, stops at the space, and republishes the
-     * secret intact.
-     * @type {RegExp}
-     */
-    bearerSchemeRegex   = /\b(?:authorization\s*[:=]\s*)?bearer\s+[^\s,;)]+/gi,
-    credentialPairRegex = /\b(authorization|token|secret|password|pat|credential)\s*[:=]\s*[^\s,;)]+/gi,
-    githubTokenRegex    = /\bgh[pousr]_[A-Za-z0-9_]+/g,
-    gitlabTokenRegex    = /\bglpat-[A-Za-z0-9_-]+/g;
+import ViewerWakeController        from './ViewerWakeController.mjs';
 
 /**
  * @summary The cockpit's liveness layer — the fenced wire reads that make `live` mean live, and
- * everything derived from them: the roster/activity/Brain-health loads with their loss edges,
- * the cadence owner, and host-scoped listener binding. Viewer-wake custody belongs to the inherited
- * ViewerWakeController layer; host connection, one-click reconnect and roster-derived reading-surface
- * option builders live on {@link AgentOS.view.fleet.cockpit.ReadingSurfacesController}. The intent
- * layer ({@link AgentOS.view.fleet.cockpit.Controller}) extends it; splitting the read layer from
- * the command layer keeps each below the app-file bound with one honest seam.
+ * everything derived from them: the roster/activity/Brain-health loads with their loss edges
+ * (delegated to {@link AgentOS.util.LivenessFeedRead}, {@link AgentOS.util.BrainHealthRead}, and
+ * {@link AgentOS.util.DeploymentStateRead}), the cadence owner, and host-scoped listener binding.
+ * Viewer-wake custody belongs to the inherited ViewerWakeController layer; host connection,
+ * one-click reconnect and roster-derived reading-surface option builders live on
+ * {@link AgentOS.view.fleet.cockpit.ReadingSurfacesController}. The intent layer
+ * ({@link AgentOS.view.fleet.cockpit.Controller}) extends it; splitting the read layer from the
+ * command layer keeps each below the app-file bound with one honest seam.
  *
  * Every read follows one discipline: fence bump FIRST (absence is newer knowledge — an older
  * in-flight read must not outlive it), verb-presence check, typed unavailable fallback (never a
@@ -269,182 +251,32 @@ class LivenessController extends ViewerWakeController {
     }
 
     /**
-     * @summary Bind the activity stream to the live feed and route its honest capability state:
-     * `wired` → live (a wired-but-quiet feed stays live, never cold), `degraded` → partial when usable
-     * events survive, otherwise stale, preserving the adapter's own reason. An answered `not-wired`
-     * retains its cause (a reachable
-     * server with an unconfigured source is not an unreachable server), a torn answer keeps the
-     * cold surface silent. All state writes land on the provider; the banner renders itself. An
-     * observer mode sends its selector ({@link AgentOS.util.ActivityObserver}), and its degraded answer
-     * always admits, so an A2A half that admitted nothing empties the expansion instead of staling it.
+     * @summary Bind the activity stream to the live feed via {@link AgentOS.util.LivenessFeedRead#loadActivity}.
+     * @returns {Promise<void>}
      * @protected
      */
-    async loadActivity() {
-        const
-            me         = this,
-            store      = me.resolveFleetActivityEventsStore(),
-            stream     = me.getReference('activity-stream'),
-            {bridge}   = me,
-            provider   = me.component.getStateProvider(),
-            generation = ++me.streamReadGeneration,
-            profileId  = bridge?.profileId ?? null,
-            selector   = ActivityObserver.selectorOf(me);
-
-        if (!store || typeof bridge?.fleetActivity !== 'function') {
-            // no bridge/verb IS the cold truth; a never-wired surface's retained answered cause
-            // must not outlive the bridge that answered it
-            me.publishConnection('stream', {data: provider?.getData('streamAdapterState') === 'cold'
-                ? {activityGuidance: FleetAdmission.blankActivityGuidance(), streamDegradedReason: null} : {}});
-            return
-        }
-
-        TargetBinding.retireActivity(me, {store, stream, profileId});
-
-        try {
-            me.publishConnection('stream', {pending: true});
-            me.streamReadInFlight++;
-
-            // invoked INSIDE the chain: a synchronous throw becomes a rejection of the tracked
-            // promise, so the reject path owns the slot release (two sync throws would otherwise
-            // consume the cap and suppress this surface forever)
-            const {a2a, capability, counts, events} = await me.boundedRead(
-                Promise.resolve().then(() => selector ? bridge.fleetActivity({observer: selector}) : bridge.fleetActivity()),
-                () => { me.streamReadInFlight-- }
-            ) ?? {};
-
-            // the fence: older news never overwrites newer — a slow failed poll landing after a
-            // fast success would regress live → stale on strictly older information
-            if (generation !== me.streamReadGeneration || me.isDestroyed) {
-                return
-            }
-
-            if (capability?.state === 'wired') {
-                me.admitActivity({a2a, capability, counts, events, profileId, selector})
-            } else if (capability?.state === 'degraded') {
-                const partialEvents = FleetAdmission.partialActivityEvents(events);
-                if (partialEvents.length || selector) {
-                    me.admitActivity({a2a, capability, counts, events: partialEvents, profileId, partial: true, selector,
-                        reason: me.toSafeDegradedReason(capability.reason)});
-                    return
-                }
-                const guidance = FleetAdmission.blankActivityGuidance();
-                me.publishConnection('stream', {data: {
-                    activityGuidance    : guidance,
-                    streamAdapterState  : 'stale',
-                    streamDegradedReason: me.toSafeDegradedReason(capability.reason)
-                }});
-                stream && (stream.adapterState = 'stale', stream.guidance = guidance)
-            } else if (capability) {
-                if (me.activityWired) {
-                    me.degradeWiredSurface('stream', capability.reason ?? 'Activity source unavailable', stream);
-                    return
-                }
-                // the producer ANSWERED not-wired: no events land (the feed stays cold) but an
-                // answer is not silence — retain the cause
-                me.publishConnection('stream', {data: {
-                    activityGuidance    : FleetAdmission.blankActivityGuidance(),
-                    streamDegradedReason: me.toSafeDegradedReason(capability.reason)
-                }})
-            } else {
-                me.publishConnection('stream', {data: me.activityWired ? {} : {activityGuidance: FleetAdmission.blankActivityGuidance()}})
-            }
-            // NO capability (torn/absent answer): the feed stays cold AND no reason — we learned
-            // nothing, the banner falls back to generic copy rather than inventing a cause
-        } catch (error) {
-            // fenced too — the sad path is not exempt from ordering
-            if (generation === me.streamReadGeneration && !me.isDestroyed) {
-                me.degradeWiredSurface('stream', error, stream)
-            }
-        }
+    loadActivity() {
+        return LivenessFeedRead.loadActivity(this)
     }
 
     /**
-     * @summary Bind the fleet roster to the running fleet: map the assembler DTO onto the record
-     * contract and route honestly into the provider-owned store — every answered snapshot is
-     * authoritative (the first replaces what the store holds, later ones reconcile; an EMPTY
-     * answer renders the roster's own empty state, since nothing is seeded that it could erase),
-     * and absence/throw/malformed keeps the last-known roster (fail closed, never a blanked fleet);
-     * a throw or a malformed answer after a live one marks it stale, with the reason.
+     * @summary Bind the fleet roster to the running fleet via {@link AgentOS.util.LivenessFeedRead#loadRoster}.
+     * @returns {Promise<void>}
      * @protected
      */
-    async loadRoster() {
-        const
-            me         = this,
-            store      = me.resolveFleetRosterStore(),
-            grid       = me.getReference('fleet-grid'),
-            {bridge}   = me,
-            cockpit    = me.component,
-            provider   = cockpit.getStateProvider(),
-            generation = ++me.gridReadGeneration,
-            profileId  = bridge?.profileId ?? null;
-
-        if (!store || typeof bridge?.fleetRoster !== 'function') {
-            me.publishConnection('grid', {data: provider?.getData('gridAdapterState') === 'cold'
-                ? {gridDegradedReason: null} : {}});
-            return
-        }
-
-        TargetBinding.retireRoster(me, {store, grid, profileId}) && me.onRosterRetired();
-
-        const initialShellRead = generation === 1 && !me.rosterWired && bridge.credentialIngress === 'shell',
-              livenessGeneration = me.livenessGeneration + (me.livenessTimerId === null ? 1 : 0);
-        let read;
-
-        try {
-            me.publishConnection('grid', {pending: true});
-            me.gridReadInFlight++;
-            read = Promise.resolve().then(() => bridge.fleetRoster());
-
-            const {asleep, capabilities, harnessGenerations, operatorPresence, rows, startGate} = await me.boundedRead(
-                read,
-                () => { me.gridReadInFlight-- }
-            ) ?? {};
-
-            if (generation !== me.gridReadGeneration || me.isDestroyed) {
-                return
-            }
-
-            if (!Array.isArray(rows)) {
-                // the read failed: the last-known roster stays, but never under a live badge
-                me.degradeWiredSurface('grid', 'Roster answer was malformed', grid);
-                return
-            }
-
-            const mapped = rows.filter(row => row?.id).map(row => me.mapRosterRow(row, asleep));
-
-            // an EMPTY answer is authoritative: nothing is seeded that it could erase, the registry
-            // has no agents, and the roster's own empty state says so
-            me.admitRoster({capabilities, harnessGenerations, operatorPresence, profileId, rows: mapped, startGate})
-        } catch (error) {
-            if (generation === me.gridReadGeneration && !me.isDestroyed) {
-                me.degradeWiredSurface('grid', error, grid);
-                if (initialShellRead && error?.fleetConnectionState === 'timeout') {
-                    me.recoverInitialRoster(read, {bridge, generation, livenessGeneration, profileId})
-                }
-                PlaneCredentialCheck.ask(me, error?.fleetConnectionState)
-            }
-        }
+    loadRoster() {
+        return LivenessFeedRead.loadRoster(this)
     }
 
     /**
-     * @summary A valid late initial shell answer wakes one fresh read; its expired rows stay discarded.
-     * The next read consumes the initial generation, so a second timeout cannot loop. The captured
-     * lifetime includes the first start, which follows the construction-time roster request.
-     * @param {Promise} read The original wire read, still owning its in-flight slot until settlement.
-     * @param {Object} authority Captured bridge, read generation, expected lifetime and profile.
+     * @summary Wake one fresh roster read on a late valid initial shell answer via {@link AgentOS.util.LivenessFeedRead#recoverInitialRoster}.
+     * @param {Promise} read      The original wire read owning its in-flight slot until settlement.
+     * @param {Object}  authority Captured bridge, read generation, expected lifetime, and profile.
+     * @returns {void}
      * @protected
      */
-    recoverInitialRoster(read, {bridge, generation, livenessGeneration, profileId}) {
-        read.then(answer => {
-            const me = this;
-
-            if (!Array.isArray(answer?.rows) || me.isDestroyed || me.rosterWired || me.livenessHidden ||
-                generation !== me.gridReadGeneration || me.bridge !== bridge ||
-                (bridge.profileId ?? null) !== profileId || me.livenessTimerId === null ||
-                me.livenessGeneration !== livenessGeneration || me.gridReadInFlight >= me.component.maxReadsInFlight) return;
-
-            return me.loadRoster()
-        }, () => {})
+    recoverInitialRoster(read, {bridge, generation, livenessGeneration, profileId}={}) {
+        LivenessFeedRead.recoverInitialRoster(this, {bridge, generation, livenessGeneration, profileId, read})
     }
 
     /**
@@ -520,129 +352,67 @@ class LivenessController extends ViewerWakeController {
     }
 
     /**
-     * @summary Advance ONE wired surface to the degraded truth and retain the safe reason. A
-     * surface that never reached `live` stays honestly `cold` — advancing it to
-     * `stale` would claim last-known data that never existed — and a transport failure RETRACTS
-     * any answered-state cause it retained (the claim must not outlive the connection). The
-     * current read's typed connection observation keeps its own sanitized reason on either path.
-     * @param {String} surface `'grid'|'stream'`
-     * @param {*} error The transport failure (untrusted — never rendered raw).
-     * @param {Neo.component.Base|null} [consumer] The held child whose badge mirrors the state.
+     * @summary Advance one wired surface to its degraded truth via {@link AgentOS.util.LivenessFeedRead#degradeWiredSurface}.
+     * @param {String}                  surface         Surface key (`'grid'` or `'stream'`).
+     * @param {*}                       error           The untrusted transport failure.
+     * @param {Neo.component.Base|null} [consumer=null] The held child whose badge mirrors the state.
+     * @returns {void}
      * @protected
      */
-    degradeWiredSurface(surface, error, consumer = null) {
-        const
-            provider = this.component.getStateProvider(),
-            stateKey = surface === 'grid' ? 'gridAdapterState' : 'streamAdapterState',
-            causeKey = surface === 'grid' ? 'gridDegradedReason' : 'streamDegradedReason';
-
-        if (!provider) return;
-
-        const
-            state    = provider.getData(stateKey) === 'cold' ? 'cold' : 'stale',
-            guidance = surface === 'stream' ? FleetAdmission.blankActivityGuidance() : null,
-            reason   = state === 'cold' ? null : this.toSafeDegradedReason(error);
-
-        FleetAdmission.recordSurfaceDegradation(this, surface, state, reason);
-        this.publishConnection(surface, {error, data: {
-            ...(guidance ? {activityGuidance: guidance} : {}),
-            [stateKey]: state,
-            // this surface's cause on this surface's field — never a shared slot a sibling clears
-            [causeKey]: reason
-        }});
-
-        consumer && guidance && (consumer.guidance = guidance);
-        consumer && state === 'stale' && (consumer.adapterState = 'stale')
+    degradeWiredSurface(surface, error, consumer=null) {
+        LivenessFeedRead.degradeWiredSurface(this, {consumer, error, surface})
     }
 
     /**
-     * @summary Retain only a finite producer classification and its safe reason for this read.
-     * Message text never determines the class; unknown errors preserve ordinary fallback copy.
+     * @summary Retain a finite producer classification and safe reason via {@link AgentOS.util.LivenessFeedRead#connectionObservation}.
      * @param {*} error The bridge failure or locally produced read-bound error.
-     * @returns {{state: String|null, reason: String|null}}
+     * @returns {{reason: String|null, state: String|null}} Typed connection observation.
      * @protected
      */
     connectionObservation(error) {
-        const state = ['refused', 'unreachable', 'timeout', 'failed-upstream'].includes(error?.fleetConnectionState)
-            ? error.fleetConnectionState : null;
-
-        return {state, reason: state ? this.toSafeDegradedReason(error) : null}
+        return LivenessFeedRead.connectionObservation(this, error)
     }
 
     /**
-     * @summary Publish one read owner's observation with its other state in one Provider batch.
-     * The caller must pass its generation fence first; a new surface declares its own Provider
-     * leaves and reuses this path without sharing another surface's connection or reason.
-     * @param {String} surface The owner key, e.g. grid or stream.
-     * @param {Object} [options={}]
-     * @param {Boolean} [options.pending=false] The admitted read is still in flight.
-     * @param {*} [options.error=null] Its terminal failure, or null to clear the observation.
-     * @param {Object} [options.data={}] Additional validated state from this same read owner.
+     * @summary Publish one read owner's observation with its state via {@link AgentOS.util.LivenessFeedRead#publishConnection}.
+     * @param {String}  surface                 The owner key (e.g. `'grid'`, `'stream'`, `'system'`).
+     * @param {Object}  [options={}]            Publication options.
+     * @param {Object}  [options.data={}]       Additional validated state from this read owner.
+     * @param {*}       [options.error=null]    Terminal failure, or `null` to clear the observation.
+     * @param {Boolean} [options.pending=false] True while the admitted read is still in flight.
+     * @returns {void}
      * @protected
      */
     publishConnection(surface, {pending=false, error=null, data={}}={}) {
-        this.component.getStateProvider()?.setData({
-            ...data,
-            [`${surface}Connection`]: pending ? {state: 'connecting', reason: null} : this.connectionObservation(error)
-        })
+        LivenessFeedRead.publishConnection(this, {data, error, pending, surface})
     }
 
     /**
-     * @summary Reduce an untrusted transport failure to one safe, operator-readable clause —
-     * redacted (credential-bearing forms are the realistic payload of a failing authenticated
-     * request) and bounded before it can ever render.
-     * @param {*} error An Error, a string reason, or anything else.
-     * @returns {String|null} `null` when the cause is unknowable (generic copy renders instead).
+     * @summary Redact and bound an untrusted transport failure via {@link AgentOS.util.LivenessFeedRead#toSafeDegradedReason}.
+     * @param {*} error An Error, a string reason, or any other thrown value.
+     * @returns {String|null} Sanitized reason string, or `null` when unknowable.
      * @protected
      */
     toSafeDegradedReason(error) {
-        const raw = typeof error === 'string' ? error : error?.message;
-
-        if (typeof raw !== 'string' || !raw.trim()) return null;
-
-        const safe = raw
-            .replace(bearerSchemeRegex, 'authorization=[redacted]')
-            .replace(credentialPairRegex, '$1=[redacted]')
-            .replace(githubTokenRegex, '[redacted-token]')
-            .replace(gitlabTokenRegex, '[redacted-token]')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-        return safe ? safe.slice(0, maxDegradedReasonLength) : null
+        return LivenessFeedRead.toSafeDegradedReason(error)
     }
 
     /**
-     * @summary Bound one liveness read: it may fail, it may never hang — an unbounded read holds
-     * its in-flight slot forever and the liveness owner silently stops being live. The wire's OWN
-     * settle releases the slot (a timed-out wrapper does not free the socket the read still
-     * holds); the race's loser is not aborted — the generation fence already makes a late arrival
-     * unable to write.
-     * @param {Promise} read
+     * @summary Bound one liveness read via {@link AgentOS.util.LivenessFeedRead#boundedRead}.
+     * @param {Promise}  read          The underlying wire read promise.
      * @param {Function} onWireSettled Releases the surface's in-flight slot.
      * @returns {Promise} Settles with the read, or rejects with a timeout error.
      * @protected
      */
     boundedRead(read, onWireSettled) {
-        const timeout = this.component.livenessReadTimeout;
-
-        let timerId;
-
-        read.then(onWireSettled, onWireSettled);
-
-        return Promise.race([
-            read.finally(() => clearTimeout(timerId)),
-            new Promise((resolve, reject) => {
-                timerId = setTimeout(() => reject(Object.assign(new Error(`fleet read exceeded ${timeout}ms`), {
-                    fleetConnectionState: 'timeout'
-                })), timeout)
-            })
-        ])
+        return LivenessFeedRead.boundedRead(this, {onWireSettled, read})
     }
 
     /**
      * @summary Map one assembler DTO row onto the FleetAgent record contract — the mapping lives in
      * {@link AgentOS.util.RosterRow}; this seam stays for the reconcile path and its witnesses.
-     * @param {Object} row One cockpit DTO row.
+     * @param {Object}      row            One cockpit DTO row.
+     * @param {Object|null} [asleepMap=null] Optional map of sleeping seat metadata.
      * @returns {Object} FleetAgent record field values.
      */
     mapRosterRow(row, asleepMap = null) {
@@ -650,56 +420,14 @@ class LivenessController extends ViewerWakeController {
     }
 
     /**
-     * @summary Reconcile an authoritative roster snapshot onto the store: known ids update in
-     * place (`record.set` — one card re-render, producer-foreign fields and any in-flight or
-     * round-trip `controlReason` survive a row-mapped reason), joiners batch in, and
-     * residents absent from the snapshot are removed (no ghost cards). Membership may have
-     * removed the inspected resident, so the owner-held selection reconciles here too.
-     *
-     * The roster's view filters (the density fold, hide offline) leave a filtered-out resident only
-     * in the store's unfiltered twin, so membership is read there. A known resident is found in the
-     * view first, where hydrating it also writes the twin, and in the twin only when the view hides it.
-     *
-     * Every store mutation fires `load`, so joiners and departures each land as ONE batch, under the
-     * {@link #reconcilingRoster} latch: a snapshot is one reconcile, whichever writer admits it.
-     * @param {Neo.data.Store} store
-     * @param {Object[]} rows Mapped snapshot rows keyed by `agentId`.
+     * @summary Reconcile an authoritative roster snapshot onto the store via {@link AgentOS.util.LivenessFeedRead#reconcileRoster}.
+     * @param {Neo.data.Store} store Provider-owned roster store.
+     * @param {Object[]}       rows  Mapped snapshot rows keyed by `agentId`.
+     * @returns {void}
      * @protected
      */
     reconcileRoster(store, rows) {
-        const
-            snapshotIds = new Set(rows.map(row => row.agentId)),
-            departed    = (store.allItems ?? store).items.map(record => record.agentId).filter(agentId => !snapshotIds.has(agentId)),
-            joiners     = [];
-
-        this.reconcilingRoster = true;
-
-        try {
-            rows.forEach(row => {
-                const record = store.get(row.agentId) ?? store.allItems?.get(row.agentId);
-
-                if (record) {
-                    const next = {...row};
-
-                    if (!next.controlReason && SourceHealth.isRowControlReasonKind(record.controlReason?.kind)) {
-                        next.controlReason = null
-                    } else if (SourceHealth.isRowControlReasonKind(next.controlReason?.kind) && (record.pendingAction || (record.controlReason && !SourceHealth.isRowControlReasonKind(record.controlReason.kind)))) {
-                        delete next.controlReason
-                    }
-
-                    record.set(next)
-                } else {
-                    joiners.push(row)
-                }
-            });
-
-            joiners.length  > 0 && store.add(joiners);
-            departed.length > 0 && store.remove(departed)
-        } finally {
-            this.reconcilingRoster = false
-        }
-
-        this.reconcileSelection()
+        LivenessFeedRead.reconcileRoster(this, {rows, store})
     }
 
     /**

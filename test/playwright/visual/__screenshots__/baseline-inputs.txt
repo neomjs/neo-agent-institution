@@ -299,6 +299,9 @@ apps/agentos/util/KindRegistry.mjs
 apps/agentos/util/LivenessCadence.mjs
     b2cf45e6ebbded9f7abf0aff26129af6cb185626
 
+apps/agentos/util/LivenessFeedRead.mjs
+    06781ce5aaac47992cb9a630e04340bf4e00f015
+
 apps/agentos/util/MailboxSnapshot.mjs
     e2cab584cd100590386e88d498028a9efcb3289e
 
@@ -444,7 +447,7 @@ apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    1450bc916d16538cab5a23d0ddeeb58d6313c604
+    e4fa027a52f60cd50a718ddab0e8f899ecdf5de2
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
     4ab8ab5dda1a54d1a53609ec4f39e56fcf323c0b
