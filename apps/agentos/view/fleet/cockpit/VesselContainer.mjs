@@ -1,4 +1,5 @@
 import Button                from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import CockpitStateProvider  from './StateProvider.mjs';
 import DragAffordances       from '../../../../../node_modules/neo.mjs/src/dashboard/dock/interaction/DragAffordances.mjs';
 import Placement             from '../../../../../node_modules/neo.mjs/src/dashboard/dock/window/Placement.mjs';
 import WorkspaceDocument     from '../../../../../node_modules/neo.mjs/src/dashboard/dock/model/WorkspaceDocument.mjs';
@@ -44,6 +45,15 @@ import VesselProxyEmbodiment from '../../../../../node_modules/neo.mjs/src/dashb
 class VesselContainer extends Workspace {
     /** @member {String} CROSS_WINDOW_SORT_GROUP='fleet-cockpit-cross-window' @static */
     static CROSS_WINDOW_SORT_GROUP = 'fleet-cockpit-cross-window'
+    /**
+     * Optional provider-hosted stores wired imperatively per pane (`{itemId: {paneConfig: storeName}}`).
+     * Subclasses declare their entries here; {@link #resolvePaneStores} and {@link #connectHost}
+     * consume this table as one source of truth across initial start and main-window reload.
+     * @member {Object<String, Object<String, String>>} paneStores
+     * @protected
+     * @static
+     */
+    static paneStores = Object.freeze({})
 
     static config = {
         /**
@@ -513,6 +523,66 @@ class VesselContainer extends Workspace {
             || !!handlers.heldPane(itemId)
             || !!this.nativeWindows?.getAdmission(this.id, workspaceKey)
             || !!this.nativeWindows?.getConnection(this.id, workspaceKey)
+    }
+
+    /**
+     * @summary Connects this cockpit to its current host page — shared by initial construction and
+     * main-window reload reclaim. On return to a reloaded page, rebinds materialized panes'
+     * imperatively wired provider stores from {@link #paneStores}, syncs open vessel themes, and
+     * delegates host listener binding and an immediate refresh pass to the controller.
+     */
+    connectHost() {
+        let me        = this,
+            returning = me.isConstructed;
+
+        if (returning) {
+            for (const itemId of Object.keys(me.constructor?.paneStores ?? {})) {
+                let pane = me.getLivePane(itemId);
+
+                pane && !pane.isDestroyed && pane.set(me.resolvePaneStores(itemId))
+            }
+
+            let theme = me.getTheme();
+
+            theme && me.syncVesselTheme(theme)
+        }
+
+        me.getController()?.connectHost?.({returning})
+    }
+
+    /**
+     * @summary Resolves one declared pane's live instance across vessel, parked, and docked phases
+     * without materializing it.
+     * @param {String} itemId
+     * @returns {Neo.component.Base|null}
+     * @protected
+     */
+    getLivePane(itemId) {
+        return this.vesselPane(itemId) || Neo.get(this.getPaneDeclaration(itemId)?.id) || null
+    }
+
+    /**
+     * @summary Resolves the optional provider-hosted stores declared for `itemId` in {@link #paneStores}.
+     * @param {String} itemId
+     * @returns {Object|null}
+     * @protected
+     */
+    resolvePaneStores(itemId) {
+        let map = this.constructor.paneStores?.[itemId];
+
+        return map
+            ? Object.fromEntries(Object.entries(map).map(([prop, name]) => [prop, this.resolveProviderStore(name)]))
+            : null
+    }
+
+    /**
+     * @summary Resolves one optional provider-hosted Store by name without invoking `getStore()`
+     * on absent keys, degrading silently to `null` in bare unit mounts.
+     * @param {String} name
+     * @returns {Neo.data.Store|null}
+     */
+    resolveProviderStore(name) {
+        return CockpitStateProvider.resolveOptionalStore(this.getStateProvider(), name)
     }
 
     /**

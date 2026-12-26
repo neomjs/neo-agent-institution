@@ -309,6 +309,58 @@ class Viewport extends BaseViewport {
     }
 
     /**
+     * Reclaimed FleetCockpit instance held across construct() → onConstructed() so host rebinding
+     * runs once the shell TabContainer has mounted it under this Viewport's window and provider.
+     * @member {AgentOS.view.fleet.cockpit.Container|null} retainedCockpit=null
+     * @protected
+     */
+    retainedCockpit = null
+
+    /**
+     * @summary Reclaims a retained FleetCockpit when reloading a window whose torn-out vessel stays open.
+     * @param {Object} config Initial configuration object
+     */
+    construct(config) {
+        super.construct(config);
+
+        let me       = this,
+            retained = me.windowId != null ? FleetCockpit.takeRetained(me.windowId) : null;
+
+        retained && me.adoptRetainedCockpit(retained)
+    }
+
+    /**
+     * @summary Replaces the shell's declarative FleetCockpit slot with a retained live instance
+     * before TabContainer constructs its children, preserving the Fleet rail header and reference.
+     * @param {AgentOS.view.fleet.cockpit.Container} retained Reclaimed FleetCockpit instance
+     * @protected
+     */
+    adoptRetainedCockpit(retained) {
+        let me    = this,
+            shell = me._items?.find(item => item.reference === 'shell'),
+            index = shell?.items?.findIndex(item => item.reference === 'fleet-cockpit') ?? -1;
+
+        if (index > -1) {
+            let descriptor = shell.items[index],
+                root       = retained.getVdomRoot?.();
+
+            retained.header = descriptor.header;
+            retained.isTab  = true;
+            retained.setSilent({
+                flex     : 1,
+                reference: descriptor.reference
+            });
+
+            if (root && 'aria-labelledby' in root) {
+                delete root['aria-labelledby']
+            }
+
+            shell.items[index] = retained;
+            me.retainedCockpit = retained
+        }
+    }
+
+    /**
      * @summary Route an accepted Accounts definition across the keeper-view composition boundary:
      * FleetCockpit re-polls the Brain's authoritative roster assembler into its own FleetRoster
      * store. Invalid events or an absent cockpit fail closed without a sibling-store mutation.
@@ -342,6 +394,23 @@ class Viewport extends BaseViewport {
         await cockpit.loadRoster();
 
         return true
+    }
+
+    /**
+     * @summary Hands a reclaimed FleetCockpit over to connect itself once the shell has mounted it
+     * under this Viewport's state provider and window hierarchy.
+     * @protected
+     */
+    onConstructed() {
+        super.onConstructed();
+
+        let me      = this,
+            cockpit = me.retainedCockpit;
+
+        if (cockpit) {
+            me.retainedCockpit = null;
+            cockpit.connectHost()
+        }
     }
 
     /** @summary Reconcile checkout effects through the existing roster-read owner. @returns {Promise<*>|undefined} */

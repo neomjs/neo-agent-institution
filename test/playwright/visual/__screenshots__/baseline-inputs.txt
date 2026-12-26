@@ -258,7 +258,7 @@ apps/agentos/util/DeploymentStateRead.mjs
     94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
 
 apps/agentos/util/ExternalPeerRead.mjs
-    5cfddbc6733374da89368e86fa6e42be0fbb5369
+    d30be12f937ea0a06c94f18b0e403c21025d4638
 
 apps/agentos/util/FamilyTokens.mjs
     9e5a1527095f73872311066053db21cf3fc6bcbd
@@ -393,7 +393,7 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    ecbc01ddb91ea5dc90686b201d50ce5e8ce82631
+    24bcc4296208444654f82b5a9e9ebe82af4a9c9c
 
 apps/agentos/view/ViewportController.mjs
     9c9777575febde3f2b156695009693d10217d684
@@ -426,7 +426,7 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    a99b5bbf7445bac2c7fa96c6aa79d597c9d9420f
+    802cacb4bc796a47e2b7505f069c76acb449af3c
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
@@ -438,10 +438,10 @@ apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     7b4f54fb640975167ec3dc729882d1130d18c08e
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    b7642e2bbe15490dd481ce4552f597da708d891d
+    1450bc916d16538cab5a23d0ddeeb58d6313c604
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
-    3a9e68edffe16698c6c93ff9bde20c525e5be4dc
+    4ab8ab5dda1a54d1a53609ec4f39e56fcf323c0b
 
 apps/agentos/view/fleet/cockpit/SpineBannerComponent.mjs
     b3cc52bb3cf1a3a1935762dfee82ade6af47d501
@@ -450,7 +450,7 @@ apps/agentos/view/fleet/cockpit/StateProvider.mjs
     7282724da4af48fdfdb99a7e1cc4cac4ed74b612
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    bf304de1955a2a186c9223de05c4e7a905378b57
+    678986ec7f96104c410a4d78014b895c707e4b7a
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
@@ -645,7 +645,7 @@ apps/agentos/view/fleet/roster/AwaitingMergeMenuList.mjs
     5c3499cd781df301ddc8350970af30cd749dc7b3
 
 apps/agentos/view/fleet/roster/Container.mjs
-    9d137b077cc14b81b5b3c18f398f7c5ae9bd805e
+    fc77975b4fcb0963409ac1734832788f15003f39
 
 apps/agentos/view/fleet/roster/Controller.mjs
     2e6c627c5ac60b5ee9b3a7852f47d746e7e323c6
