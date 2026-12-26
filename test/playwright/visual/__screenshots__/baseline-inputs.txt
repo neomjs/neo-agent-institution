@@ -426,7 +426,7 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    8b95eb8d49382e5f84ba2bef7e08c8d65431a4ad
+    802cacb4bc796a47e2b7505f069c76acb449af3c
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
     10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
@@ -450,7 +450,7 @@ apps/agentos/view/fleet/cockpit/StateProvider.mjs
     7282724da4af48fdfdb99a7e1cc4cac4ed74b612
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    7cfa874fdedd6cfa362150663c97b954321f3c4d
+    678986ec7f96104c410a4d78014b895c707e4b7a
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
