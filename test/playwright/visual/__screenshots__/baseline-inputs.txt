@@ -393,7 +393,7 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    ecbc01ddb91ea5dc90686b201d50ce5e8ce82631
+    59ddaef7e00b42fd72bb531efebc95d663979ffa
 
 apps/agentos/view/ViewportController.mjs
     9c9777575febde3f2b156695009693d10217d684
@@ -447,7 +447,7 @@ apps/agentos/view/fleet/cockpit/SpineBannerComponent.mjs
     b3cc52bb3cf1a3a1935762dfee82ade6af47d501
 
 apps/agentos/view/fleet/cockpit/StateProvider.mjs
-    7282724da4af48fdfdb99a7e1cc4cac4ed74b612
+    416f34c541b8abedd0837eb952d6b0af52a7525a
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
     bf304de1955a2a186c9223de05c4e7a905378b57

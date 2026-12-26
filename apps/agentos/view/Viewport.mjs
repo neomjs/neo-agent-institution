@@ -309,6 +309,58 @@ class Viewport extends BaseViewport {
     }
 
     /**
+     * Reclaimed FleetCockpit instance held across construct() → onConstructed() so host rebinding
+     * runs once the shell TabContainer has mounted it under this Viewport's window and provider.
+     * @member {AgentOS.view.fleet.cockpit.Container|null} retainedCockpit=null
+     * @protected
+     */
+    retainedCockpit = null
+
+    /**
+     * @summary Reclaims a retained FleetCockpit when reloading a window whose torn-out vessel stays open.
+     * @param {Object} config Initial configuration object
+     */
+    construct(config) {
+        super.construct(config);
+
+        let me       = this,
+            retained = me.windowId != null ? FleetCockpit.takeRetained(me.windowId) : null;
+
+        retained && me.adoptRetainedCockpit(retained)
+    }
+
+    /**
+     * @summary Replaces the shell's declarative FleetCockpit slot with a retained live instance
+     * before TabContainer constructs its children, preserving the Fleet rail header and reference.
+     * @param {AgentOS.view.fleet.cockpit.Container} retained Reclaimed FleetCockpit instance
+     * @protected
+     */
+    adoptRetainedCockpit(retained) {
+        let me    = this,
+            shell = me._items?.find(item => item.reference === 'shell'),
+            index = shell?.items?.findIndex(item => item.reference === 'fleet-cockpit') ?? -1;
+
+        if (index > -1) {
+            let descriptor = shell.items[index],
+                root       = retained.getVdomRoot?.();
+
+            retained.header = descriptor.header;
+            retained.isTab  = true;
+            retained.setSilent({
+                flex     : 1,
+                reference: descriptor.reference
+            });
+
+            if (root && 'aria-labelledby' in root) {
+                delete root['aria-labelledby']
+            }
+
+            shell.items[index] = retained;
+            me.retainedCockpit = retained
+        }
+    }
+
+    /**
      * @summary Route an accepted Accounts definition across the keeper-view composition boundary:
      * FleetCockpit re-polls the Brain's authoritative roster assembler into its own FleetRoster
      * store. Invalid events or an absent cockpit fail closed without a sibling-store mutation.
@@ -344,9 +396,89 @@ class Viewport extends BaseViewport {
         return true
     }
 
+    /**
+     * @summary Completes retained FleetCockpit adoption once the shell has mounted it under this
+     * Viewport's state provider and window hierarchy.
+     * @protected
+     */
+    onConstructed() {
+        super.onConstructed();
+
+        let me      = this,
+            cockpit = me.retainedCockpit;
+
+        if (cockpit) {
+            me.retainedCockpit = null;
+            me.rebindRetainedCockpit(cockpit)
+        }
+    }
+
     /** @summary Reconcile checkout effects through the existing roster-read owner. @returns {Promise<*>|undefined} */
     onRepositoryOperationSettled() {
         return this.getReference('fleet-cockpit')?.loadRoster()
+    }
+
+    /**
+     * @summary Rebinds a reclaimed FleetCockpit onto this Viewport's state provider, shared stores,
+     * theme, and Application host after the departed Viewport was destroyed during reload.
+     * @param {AgentOS.view.fleet.cockpit.Container} cockpit Reclaimed FleetCockpit instance
+     * @protected
+     */
+    rebindRetainedCockpit(cockpit) {
+        let me         = this,
+            provider   = me.getStateProvider?.(),
+            controller = cockpit.getController?.(),
+            panes      = Object.values(cockpit.paneDeclarations || {})
+                .map(({id}) => Neo.get(id))
+                .filter(pane => pane && !pane.isDestroyed),
+            fleetPane  = Neo.get(cockpit.getPaneDeclaration?.('fleet')?.id),
+            detailPane = cockpit.getAgentDetailPane?.(),
+            definePane = Neo.get(cockpit.getPaneDeclaration?.('defineAgent')?.id),
+            theme      = me.getTheme(),
+            rosterStore;
+
+        cockpit.stateProvider?.rebindHierarchy?.([cockpit, ...panes]);
+
+        if (provider) {
+            fleetPane && !fleetPane.isDestroyed && fleetPane.set({
+                mergeQueueStore: provider.getStore('fleetAwaitingMerge'),
+                peerStore      : provider.getStore('externalPeers')
+            });
+
+            detailPane && !detailPane.isDestroyed && detailPane.set({
+                agentDefinitions: provider.getStore('agentDefinitions'),
+                fleetTenants    : provider.getStore('fleetTenants'),
+                instanceStore   : provider.getStore('fleetInstances')
+            });
+
+            definePane && !definePane.isDestroyed && definePane.set({
+                instanceStore: provider.getStore('fleetInstances')
+            });
+
+            rosterStore = provider.getStore('fleetRoster');
+
+            if (rosterStore && controller) {
+                let listeners = {
+                    load        : controller.onRosterStoreLoad,
+                    recordChange: controller.onDetailRecordChange,
+                    scope       : controller
+                };
+
+                rosterStore.un(listeners);
+                rosterStore.on(listeners);
+
+                if (controller.rosterWired && controller.lastLiveRows) {
+                    controller.reconcileRoster(rosterStore, controller.lastLiveRows)
+                }
+            }
+        }
+
+        if (controller && controller.livenessTimerId !== null && controller.onLivenessVisibility) {
+            me.app?.un('visibilitychange', controller.onLivenessVisibility, controller);
+            me.app?.on('visibilitychange', controller.onLivenessVisibility, controller)
+        }
+
+        theme && cockpit.syncVesselTheme?.(theme)
     }
 }
 

@@ -274,6 +274,104 @@ class StateProvider extends Provider {
     }
 
     /**
+     * Buffers leaf writes aimed at Viewport-owned keys while the cockpit is detached across a
+     * main-window reload (`component.retention` set), preventing permanent local shadow keys.
+     * @member {Map<String, *>} #pendingParentData=new Map()
+     * @private
+     */
+    #pendingParentData = new Map()
+
+    /**
+     * @summary Prevents writes to Viewport-owned keys from creating permanent local shadows while
+     * the owning cockpit is detached across a main-window reload (`component.retention` set).
+     * Non-formula writes flush onto the new Viewport provider in {@link #rebindHierarchy}.
+     * @param {Object|String}      key                   Property path or key-value map to write
+     * @param {*}                  value                 Value to assign when `key` is a string path
+     * @param {Neo.state.Provider} [originStateProvider] Originating provider for hierarchical lookup
+     * @protected
+     */
+    internalSetData(key, value, originStateProvider) {
+        let me = this;
+
+        if (Neo.isString(key) && me.isDetachedParentKey(key)) {
+            if (Neo.typeOf(value) === 'Object' && Object.keys(value).length > 0) {
+                Object.entries(value).forEach(([nestedKey, nestedValue]) => {
+                    me.internalSetData(`${key}.${nestedKey}`, nestedValue, originStateProvider)
+                })
+            } else if (!me.formulas || !Object.hasOwn(me.formulas, key)) {
+                me.#pendingParentData.set(key, value)
+            }
+
+            return
+        }
+
+        super.internalSetData(key, value, originStateProvider)
+    }
+
+    /**
+     * @summary Returns true when `key` targets a parent-owned data path while the cockpit is
+     * detached during a main-window reload (no parent provider yet, retention active).
+     * @param {String} key Data path being written
+     * @returns {Boolean}
+     * @protected
+     */
+    isDetachedParentKey(key) {
+        let me = this;
+
+        if (!me.component?.retention || me.getParent()) {
+            return false
+        }
+
+        let root = key.split('.')[0];
+
+        return !me.getDataConfig(key) && !me.getDataConfig(root) && root !== 'dock'
+    }
+
+    /**
+     * @summary Re-evaluates formulas and component bindings after the owning cockpit moves under a
+     * new parent provider on main-window reload, flushing any buffered parent-key writes and
+     * dropping subscriptions to the departed Viewport's destroyed provider and stores.
+     * @param {Neo.component.Base[]} [roots=[]] Live root components (cockpit and materialized panes) to walk.
+     */
+    rebindHierarchy(roots=[]) {
+        let me      = this,
+            queue   = [...roots],
+            visited = new Set(),
+            component;
+
+        if (me.#pendingParentData.size > 0 && me.getParent()) {
+            let pending = Object.fromEntries(me.#pendingParentData);
+
+            me.#pendingParentData.clear();
+            me.setData(pending)
+        } else {
+            me.#pendingParentData.clear()
+        }
+
+        me.formulas && me.afterSetFormulas(me.formulas);
+
+        while (queue.length > 0) {
+            component = queue.shift();
+
+            if (!component || component.isDestroyed || visited.has(component)) {
+                continue
+            }
+
+            visited.add(component);
+
+            if (component.bind && component.getStateProvider?.() === me) {
+                me.createBindings(component)
+            }
+
+            if (Array.isArray(component.items)) {
+                component.items.forEach(item => {
+                    item instanceof Neo.core.Base && queue.push(item)
+                })
+            }
+        }
+    }
+
+    /**
      * @summary Resolves an optional store across a state-provider chain without calling
      * `Provider#getStore` on absent keys (which logs `console.error` for missing required stores).
      * Prefers `Provider#hasStore` when available, walks parent `stores` maps on older Engine builds,
