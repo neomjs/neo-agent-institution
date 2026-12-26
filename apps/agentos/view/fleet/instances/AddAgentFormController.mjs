@@ -79,6 +79,18 @@ class AddAgentFormController extends ComponentController {
     }
 
     /**
+     * @summary Whether this controller and its owning form are still live (neither destroying nor destroyed).
+     * @returns {Boolean}
+     * @protected
+     */
+    isAlive() {
+        let me   = this,
+            form = me.component;
+
+        return !me.isDestroyed && !me.isDestroying && Boolean(form && !form.isDestroyed && !form.isDestroying)
+    }
+
+    /**
      * @summary Seat the first product's harness, drop the token field for shell ingress, bind
      * child/store listeners, and probe the bridge seam so an absent bridge renders `gated` up-front.
      */
@@ -122,7 +134,12 @@ class AddAgentFormController extends ComponentController {
      * @returns {Promise<void>}
      */
     onDeclareGitIdentity(data={}) {
-        let form = this.component;
+        let me   = this,
+            form = me.component;
+
+        if (!me.isAlive()) {
+            return Promise.resolve()
+        }
 
         return SeatGitIdentity.declareForForm(form, AddAgentFlow.resolveRegistryBridge(form.bridgeResolver), data)
     }
@@ -140,7 +157,7 @@ class AddAgentFormController extends ComponentController {
      * @protected
      */
     onInstanceStoreChange() {
-        this.component.updateDestinationLine()
+        this.isAlive() && this.component.updateDestinationLine()
     }
 
     /**
@@ -167,9 +184,15 @@ class AddAgentFormController extends ComponentController {
      * @param {Boolean} oldValue Previous mounted state
      */
     onMountedChange(value, oldValue) {
-        let me     = this,
-            form   = me.component,
-            bridge = AddAgentFlow.resolveRegistryBridge(form.bridgeResolver);
+        let me   = this,
+            form = me.component,
+            bridge;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        bridge = AddAgentFlow.resolveRegistryBridge(form.bridgeResolver);
 
         if (value) {
             bridge?.defineAgent && me.readMemory();
@@ -206,9 +229,11 @@ class AddAgentFormController extends ComponentController {
 
     /**
      * @summary Drive one full flow round-trip: validate → probe → submit → render the terminal
-     * outcome, clearing the token field on EVERY settle path so credentials outlive no attempt.
+     * outcome, clearing the token field on EVERY live settle path so credentials outlive no attempt.
      * An accepted readback resets the memory choice, fires `agentDefinitionAccepted`, and reads
-     * the added seat's commit identity without holding or failing the define.
+     * the added seat's commit identity without holding or failing the define. Retires cleanly
+     * without touching destroyed references or running follow-on identity work if the form or
+     * controller dies while awaiting any step or during acceptance.
      * @returns {Promise<void>}
      */
     async onSubmitClick() {
@@ -216,15 +241,28 @@ class AddAgentFormController extends ComponentController {
             form = me.component,
             admission, bridge, memory, outcome, payload, shellOwned, validation, values;
 
+        if (!me.isAlive()) {
+            return
+        }
+
         // the memory choice rests on the current answer: a fleet that could not be reached is asked
         // again, and a read in flight is awaited, even one a newer read replaces meanwhile
         form.memoryDiscovery.state === 'offline' && !me.memoryRead && me.readMemory();
 
         while (me.memoryRead) {
-            await me.memoryRead
+            await me.memoryRead;
+
+            if (!me.isAlive()) {
+                return
+            }
         }
 
-        values     = await form.getSubmitValues();
+        values = await form.getSubmitValues();
+
+        if (!me.isAlive()) {
+            return
+        }
+
         bridge     = AddAgentFlow.resolveRegistryBridge(form.bridgeResolver);
         shellOwned = AddAgentFlow.isShellCredentialIngress(bridge);
         memory     = AddAgentFlow.memoryImportFor({discovery: form.memoryDiscovery, choice: form.memoryChoice});
@@ -240,10 +278,14 @@ class AddAgentFormController extends ComponentController {
         form.flowStatus   = {state: 'validating', reason: ''};
         form.addedAgentId = null;
         form.identityRequest++;
-        me.getReference('git-identity').set({hidden: true, identity: null});
+        me.getReference('git-identity')?.set({hidden: true, identity: null});
 
         try {
             admission = await me.readPlaneAdmission();
+
+            if (!me.isAlive()) {
+                return
+            }
 
             if (admission?.state === 'unresolved') {
                 form.flowStatus = {state: 'rejected', reason: admission.status, commands: admission.commands};
@@ -266,6 +308,10 @@ class AddAgentFormController extends ComponentController {
                 payload       : {...payload, repoSlug: values.repoSlug}
             });
 
+            if (!me.isAlive()) {
+                return
+            }
+
             form.flowStatus = {
                 state : outcome.state,
                 reason: outcome.reason,
@@ -273,26 +319,38 @@ class AddAgentFormController extends ComponentController {
             };
 
             if (outcome.state === 'readback-confirmed') {
+                if (!me.isAlive()) {
+                    return
+                }
+
                 // one agent's memory choice never carries over to the next agent
                 me.syncMemoryFrame();
                 form.fire('agentDefinitionAccepted', {agent: outcome.definition});
+
+                if (!me.isAlive()) {
+                    return
+                }
+
                 form.addedAgentId = outcome.definition.id
             }
         } finally {
-            me.getReference('field-credential')?.reset('')
+            me.isAlive() && me.getReference('field-credential')?.reset('')
         }
 
         // the define stands before the identity is read, so the read never holds or fails it
-        form.addedAgentId && await me.readGitIdentity()
+        if (me.isAlive() && form.addedAgentId) {
+            await me.readGitIdentity()
+        }
     }
 
     /**
      * @summary Refresh destination and cached plane admission when the bound target plane changes.
      */
     onTargetChange() {
-        let form = this.component;
+        let me   = this,
+            form = me.component;
 
-        PlaneAdmission.onFormTargetChange(form, AddAgentFlow.resolveRegistryBridge(form.bridgeResolver))
+        me.isAlive() && PlaneAdmission.onFormTargetChange(form, AddAgentFlow.resolveRegistryBridge(form.bridgeResolver))
     }
 
     /**
@@ -304,7 +362,7 @@ class AddAgentFormController extends ComponentController {
         let me   = this,
             form = me.component;
 
-        if (!me.memoryChoicePicked && form.memoryDiscovery.state === 'candidates') {
+        if (me.isAlive() && !me.memoryChoicePicked && form.memoryDiscovery.state === 'candidates') {
             form.memoryChoice = AddAgentFlow.preselectedMemory(form.memoryDiscovery, value)
         }
     }
@@ -315,7 +373,12 @@ class AddAgentFormController extends ComponentController {
      * @returns {Promise<Object|null>} The Fleet's answer, or `null` when a newer request owns the row.
      */
     readGitIdentity() {
-        let form = this.component;
+        let me   = this,
+            form = me.component;
+
+        if (!me.isAlive()) {
+            return Promise.resolve(null)
+        }
 
         return SeatGitIdentity.readForForm(form, AddAgentFlow.resolveRegistryBridge(form.bridgeResolver))
     }
@@ -327,19 +390,28 @@ class AddAgentFormController extends ComponentController {
      * @returns {Promise<void>} Settles once this request's answer has landed or been superseded.
      */
     readMemory() {
-        let me      = this,
-            form    = me.component,
-            request = ++me.memoryRequest,
-            retry   = me.getReference('memory-retry');
+        let me   = this,
+            form = me.component,
+            request, retry;
 
+        if (!me.isAlive()) {
+            return Promise.resolve()
+        }
+
+        request        = ++me.memoryRequest;
+        retry          = me.getReference('memory-retry');
         retry.disabled = true;
 
         // an answer that lands as the form is destroyed resumes after trap() could reject it
         return me.memoryRead = me.trap(AddAgentFlow.readMemoryCandidates({bridgeResolver: form.bridgeResolver})).then(discovery => {
-            if (request === me.memoryRequest && !me.isDestroyed && !form.isDestroyed) {
+            if (request === me.memoryRequest && me.isAlive()) {
                 me.memoryRead        = null;
                 form.memoryDiscovery = discovery;
                 retry.disabled       = false
+            }
+        }).catch(error => {
+            if (error !== Neo.isDestroyed) {
+                throw error
             }
         })
     }
@@ -349,7 +421,12 @@ class AddAgentFormController extends ComponentController {
      * @returns {Promise<Object|null>}
      */
     readPlaneAdmission() {
-        let form = this.component;
+        let me   = this,
+            form = me.component;
+
+        if (!me.isAlive()) {
+            return Promise.resolve(null)
+        }
 
         return PlaneAdmission.readForForm(form, AddAgentFlow.resolveRegistryBridge(form.bridgeResolver))
     }
@@ -373,17 +450,23 @@ class AddAgentFormController extends ComponentController {
             me.boundInstanceStore = store || null
         }
 
-        me.component && !me.component.isDestroyed && me.component.updateDestinationLine()
+        me.isAlive() && me.component.updateDestinationLine()
     }
 
     /**
      * @summary Mark the operator's memory choice: the chosen row is selected, and Details follows it.
      */
     syncMemoryChoice() {
-        let me     = this,
-            form   = me.component,
-            list   = me.getReference('memory-list'),
-            record = form.memoryChoice ? list?.store.get(form.memoryChoice) : null;
+        let me   = this,
+            form = me.component,
+            list, record;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        list   = me.getReference('memory-list');
+        record = form.memoryChoice ? list?.store.get(form.memoryChoice) : null;
 
         record ? list.selectItem(record) : list?.selectionModel.deselectAll();
         me.syncMemoryDetails()
@@ -394,10 +477,16 @@ class AddAgentFormController extends ComponentController {
      * ({@link AgentOS.util.AddAgentFlow#memoryDetail}). With none, it hides.
      */
     syncMemoryDetails() {
-        let me      = this,
-            form    = me.component,
-            details = me.getReference('memory-details'),
-            text    = AddAgentFlow.memoryDetail({discovery: form.memoryDiscovery, choice: form.memoryChoice});
+        let me   = this,
+            form = me.component,
+            details, text;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        details = me.getReference('memory-details');
+        text    = AddAgentFlow.memoryDetail({discovery: form.memoryDiscovery, choice: form.memoryChoice});
 
         me.getReference('memory-note').hidden = !(form.memoryDiscovery.state === 'candidates' && form.memoryChoice && form.memoryChoice !== AddAgentFlow.MEMORY_IMPORT_NONE);
         details.vdom.cn[1].text               = text ?? '';
@@ -412,19 +501,25 @@ class AddAgentFormController extends ComponentController {
      * and *Retry*. A new answer starts a new choice (`AddAgentFlow.preselectedMemory`).
      */
     syncMemoryFrame() {
-        let me          = this,
-            form        = me.component,
-            discovery   = form.memoryDiscovery,
-            rows        = AddAgentFlow.memoryChoices(discovery),
-            frame       = me.getReference('memory-frame'),
-            unavailable = discovery.state === 'unavailable',
-            // built for the first answer with rows, so a form with no memory to offer carries no list
-            list        = me.getReference('memory-list') ?? (rows.length > 0 ? frame.insert(2, {
-                module   : MemoryCandidateList,
-                flex     : 'none',
-                listeners: {itemClick: 'onMemoryCandidateClick'},
-                reference: 'memory-list'
-            }) : null);
+        let me   = this,
+            form = me.component,
+            discovery, frame, list, rows, unavailable;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        discovery   = form.memoryDiscovery;
+        rows        = AddAgentFlow.memoryChoices(discovery);
+        frame       = me.getReference('memory-frame');
+        unavailable = discovery.state === 'unavailable';
+        // built for the first answer with rows, so a form with no memory to offer carries no list
+        list        = me.getReference('memory-list') ?? (rows.length > 0 ? frame.insert(2, {
+            module   : MemoryCandidateList,
+            flex     : 'none',
+            listeners: {itemClick: 'onMemoryCandidateClick'},
+            reference: 'memory-list'
+        }) : null);
 
         me.memoryChoicePicked = false;
         form.memoryChoice     = null;

@@ -1683,4 +1683,232 @@ test.describe('AgentOS.view.fleet.instances.AddAgentFormController — MVC wirin
 
         store.destroy()
     });
+
+    test('a deferred rejection after form or controller destroy retires cleanly without touching cleared references (#1330)', async () => {
+        const destroyForm = form => {
+            if (!form.isDestroyed) {
+                const cacheKey = Symbol.for('closestController');
+
+                // component.Base caches closestController without invalidating on `form.controller = null`
+                form.items?.forEach(item => { delete item[cacheKey] });
+                form.destroy()
+            }
+        };
+
+        for (const mode of ['inline', 'shell']) {
+            for (const target of ['form', 'controller']) {
+                let releaseDefine,
+                    defineCalled = false;
+
+                const
+                    accepted      = [],
+                    identityReads = [],
+                    definePromise = new Promise(resolve => { releaseDefine = resolve }),
+                    form          = Neo.create(AddAgentForm, {
+                        appName       : 'AgentOSAddAgentFlowTest',
+                        bridgeResolver: () => ({
+                            ...(mode === 'shell' ? {credentialIngress: 'shell'} : {}),
+                            defineAgent          : async () => { defineCalled = true; return definePromise },
+                            fleetMemoryCandidates: NO_MEMORY,
+                            fleetSeatGitIdentity : async ({id}) => { identityReads.push(id); return {state: 'derived', name: 'Phoebe', email: 'phoebe@example.com'} }
+                        })
+                    }),
+                    controller    = form.controller;
+
+                form.on('agentDefinitionAccepted', data => accepted.push(data.agent));
+                await form.readMemory();
+
+                (await form.getField('githubUsername')).value = 'neo-kimi-phoebe';
+                if (mode === 'inline') {
+                    (await form.getField('credential')).value = CREDENTIAL
+                } else {
+                    expect(form.items.some(item => item.name === 'credential')).toBe(false)
+                }
+                form.harnessType = 'opencode';
+
+                const submitted = form.onSubmitClick();
+
+                await expect.poll(() => defineCalled).toBe(true);
+                expect(form.flowStatus.state).toBe('submitting');
+
+                target === 'form' ? form.destroy() : (form.controller = null);
+                releaseDefine({status: 'rejected', reason: 'duplicate handle'});
+
+                await expect(submitted).resolves.toBeUndefined();
+                expect(controller.isDestroyed).toBe(true);
+                expect(form.flowStatus.state).toBe('submitting');
+                expect(accepted).toEqual([]);
+                expect(identityReads).toEqual([]);
+
+                destroyForm(form)
+            }
+        }
+    });
+
+    test('a deferred confirmation after form or controller destroy retires cleanly without firing accepted or reading git identity (#1330)', async () => {
+        const destroyForm = form => {
+            if (!form.isDestroyed) {
+                const cacheKey = Symbol.for('closestController');
+
+                form.items?.forEach(item => { delete item[cacheKey] });
+                form.destroy()
+            }
+        };
+
+        for (const mode of ['inline', 'shell']) {
+            for (const target of ['form', 'controller']) {
+                let releaseDefine,
+                    defineCalled = false;
+
+                const
+                    accepted      = [],
+                    identityReads = [],
+                    definePromise = new Promise(resolve => { releaseDefine = resolve }),
+                    form          = Neo.create(AddAgentForm, {
+                        appName       : 'AgentOSAddAgentFlowTest',
+                        bridgeResolver: () => ({
+                            ...(mode === 'shell' ? {credentialIngress: 'shell'} : {}),
+                            defineAgent          : async () => { defineCalled = true; return definePromise },
+                            fleetMemoryCandidates: NO_MEMORY,
+                            fleetSeatGitIdentity : async ({id}) => { identityReads.push(id); return {state: 'derived', name: 'Phoebe', email: 'phoebe@example.com'} }
+                        })
+                    }),
+                    controller    = form.controller;
+
+                form.on('agentDefinitionAccepted', data => accepted.push(data.agent));
+                await form.readMemory();
+
+                (await form.getField('githubUsername')).value = 'neo-kimi-phoebe';
+                if (mode === 'inline') {
+                    (await form.getField('credential')).value = CREDENTIAL
+                }
+                form.harnessType = 'opencode';
+
+                const submitted = form.onSubmitClick();
+
+                await expect.poll(() => defineCalled).toBe(true);
+                expect(form.flowStatus.state).toBe('submitting');
+
+                target === 'form' ? form.destroy() : (form.controller = null);
+                releaseDefine(cleanReadback());
+
+                await expect(submitted).resolves.toBeUndefined();
+                expect(controller.isDestroyed).toBe(true);
+                expect(form.flowStatus.state).toBe('submitting');
+                expect(form.addedAgentId).toBe(target === 'form' ? undefined : null);
+                expect(accepted).toEqual([]);
+                expect(identityReads).toEqual([]);
+
+                destroyForm(form)
+            }
+        }
+    });
+
+    test('destroying the form or controller inside an agentDefinitionAccepted listener retires finally cleanup and follow-on identity reads (#1330)', async () => {
+        const destroyForm = form => {
+            if (!form.isDestroyed) {
+                const cacheKey = Symbol.for('closestController');
+
+                form.items?.forEach(item => { delete item[cacheKey] });
+                form.destroy()
+            }
+        };
+
+        for (const mode of ['inline', 'shell']) {
+            for (const target of ['form', 'controller']) {
+                const
+                    accepted      = [],
+                    identityReads = [],
+                    form          = Neo.create(AddAgentForm, {
+                        appName       : 'AgentOSAddAgentFlowTest',
+                        bridgeResolver: () => ({
+                            ...(mode === 'shell' ? {credentialIngress: 'shell'} : {}),
+                            defineAgent          : async () => cleanReadback(),
+                            fleetMemoryCandidates: NO_MEMORY,
+                            fleetSeatGitIdentity : async ({id}) => { identityReads.push(id); return {state: 'derived', name: 'Phoebe', email: 'phoebe@example.com'} }
+                        })
+                    }),
+                    controller    = form.controller;
+
+                form.on('agentDefinitionAccepted', data => {
+                    accepted.push(data.agent);
+                    target === 'form' ? form.destroy() : (form.controller = null)
+                });
+
+                await form.readMemory();
+                (await form.getField('githubUsername')).value = 'neo-kimi-phoebe';
+                if (mode === 'inline') {
+                    (await form.getField('credential')).value = CREDENTIAL
+                }
+                form.harnessType = 'opencode';
+
+                await expect(form.onSubmitClick()).resolves.toBeUndefined();
+                expect(accepted).toEqual([cleanReadback()]);
+                expect(controller.isDestroyed).toBe(true);
+                expect(form.addedAgentId).toBe(target === 'form' ? undefined : null);
+                expect(identityReads).toEqual([]);
+
+                destroyForm(form)
+            }
+        }
+    });
+
+    test('destroying the form while awaiting plane admission or memory discovery retires submission before bridge contact (#1330)', async () => {
+        // 1. Destroy while awaiting readPlaneAdmission()
+        let releaseProbe,
+            probeCalled  = false,
+            defineCalled = false;
+
+        const
+            probePromise = new Promise(resolve => { releaseProbe = resolve }),
+            probeForm    = Neo.create(AddAgentForm, {
+                appName       : 'AgentOSAddAgentFlowTest',
+                bridgeResolver: () => ({
+                    defineAgent          : async () => { defineCalled = true; return cleanReadback() },
+                    fleetMemoryCandidates: NO_MEMORY,
+                    probePlane           : async () => { probeCalled = true; return probePromise }
+                })
+            });
+
+        await probeForm.readMemory();
+        (await probeForm.getField('githubUsername')).value = 'neo-kimi-phoebe';
+        (await probeForm.getField('credential')).value     = CREDENTIAL;
+        probeForm.harnessType                              = 'opencode';
+
+        const probeSubmitted = probeForm.onSubmitClick();
+
+        await expect.poll(() => probeCalled).toBe(true);
+        probeForm.destroy();
+        releaseProbe({identity: {authProvider: 'github', ownerPrincipal: 'owner:conn-1:4242', ownerResolution: null}});
+
+        await expect(probeSubmitted).resolves.toBeUndefined();
+        expect(defineCalled).toBe(false);
+
+        // 2. Destroy while awaiting in-flight memoryRead inside onSubmitClick()
+        let releaseMemory,
+            memoryDefineCalled = false;
+
+        const
+            memoryPromise = new Promise(resolve => { releaseMemory = resolve }),
+            memoryForm    = Neo.create(AddAgentForm, {
+                appName       : 'AgentOSAddAgentFlowTest',
+                bridgeResolver: () => ({
+                    defineAgent          : async () => { memoryDefineCalled = true; return cleanReadback() },
+                    fleetMemoryCandidates: () => memoryPromise
+                })
+            });
+
+        memoryForm.readMemory();
+        (await memoryForm.getField('githubUsername')).value = 'neo-kimi-phoebe';
+        (await memoryForm.getField('credential')).value     = CREDENTIAL;
+        memoryForm.harnessType                              = 'opencode';
+
+        const memorySubmitted = memoryForm.onSubmitClick();
+
+        memoryForm.destroy();
+        releaseMemory(await NO_MEMORY());
+
+        await expect(memorySubmitted).resolves.toBeUndefined();
+        expect(memoryDefineCalled).toBe(false)
+    });
 });

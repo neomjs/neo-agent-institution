@@ -561,10 +561,10 @@ apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56
 
 apps/agentos/view/fleet/instances/AddAgentForm.mjs
-    095eb2bed445d638bfa2d94b6b0409bc061ff991
+    78e54a8da01d62bdded1fda21ea43124789fd4bd
 
 apps/agentos/view/fleet/instances/AddAgentFormController.mjs
-    5e8c61f66181d4825805c7d86f55a3c1a40ca917
+    c9b29ea1288836894aedc8ca34f015ac1590dd46
 
 apps/agentos/view/fleet/instances/ManagerContainer.mjs
     9745356c4b780d28274e2eebc124e58c96a3776f

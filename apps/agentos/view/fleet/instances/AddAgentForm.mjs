@@ -1,13 +1,13 @@
-import AddAgentFlow          from '../../../util/AddAgentFlow.mjs';
+import AddAgentFlow           from '../../../util/AddAgentFlow.mjs';
 import AddAgentFormController from './AddAgentFormController.mjs';
-import Button                from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import FormContainer         from '../../../../../node_modules/neo.mjs/src/form/Container.mjs';
-import GitIdentityContainer  from '../shared/GitIdentityContainer.mjs';
-import HarnessChoice         from '../../../util/HarnessChoice.mjs';
-import PasswordField         from '../../../../../node_modules/neo.mjs/src/form/field/Password.mjs';
-import PlaneAdmission        from '../../../util/PlaneAdmission.mjs';
-import TextField             from '../../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
-import {displayBoundAgentOs} from './MenuList.mjs';
+import Button                 from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import FormContainer          from '../../../../../node_modules/neo.mjs/src/form/Container.mjs';
+import GitIdentityContainer   from '../shared/GitIdentityContainer.mjs';
+import HarnessChoice          from '../../../util/HarnessChoice.mjs';
+import PasswordField          from '../../../../../node_modules/neo.mjs/src/form/field/Password.mjs';
+import PlaneAdmission         from '../../../util/PlaneAdmission.mjs';
+import TextField              from '../../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
+import {displayBoundAgentOs}  from './MenuList.mjs';
 
 /**
  * The forges a seat's account can live on, in chip order.
@@ -515,7 +515,7 @@ class AddAgentForm extends FormContainer {
      * @returns {Promise<void>}
      */
     onDeclareGitIdentity(data={}) {
-        return this.controller.onDeclareGitIdentity(data)
+        return this.controller?.onDeclareGitIdentity(data) ?? Promise.resolve()
     }
 
     /**
@@ -523,7 +523,7 @@ class AddAgentForm extends FormContainer {
      * @param {Object} data Button click event payload
      */
     onForgeChipClick(data) {
-        this.controller.onForgeChipClick(data)
+        this.controller?.onForgeChipClick(data)
     }
 
     /**
@@ -531,14 +531,14 @@ class AddAgentForm extends FormContainer {
      * @param {Object} data List item click payload
      */
     onMemoryCandidateClick(data) {
-        this.controller.onMemoryCandidateClick(data)
+        this.controller?.onMemoryCandidateClick(data)
     }
 
     /**
      * @summary Delegate memory discovery retry to the form controller.
      */
     onMemoryRetryClick() {
-        this.controller.onMemoryRetryClick()
+        this.controller?.onMemoryRetryClick()
     }
 
     /**
@@ -546,7 +546,7 @@ class AddAgentForm extends FormContainer {
      * @param {Object} data Button click event payload
      */
     onProductChipClick(data) {
-        this.controller.onProductChipClick(data)
+        this.controller?.onProductChipClick(data)
     }
 
     /**
@@ -554,7 +554,7 @@ class AddAgentForm extends FormContainer {
      * @param {Object} data Button click event payload
      */
     onRunsAsChipClick(data) {
-        this.controller.onRunsAsChipClick(data)
+        this.controller?.onRunsAsChipClick(data)
     }
 
     /**
@@ -562,7 +562,7 @@ class AddAgentForm extends FormContainer {
      * @returns {Promise<void>}
      */
     onSubmitClick() {
-        return this.controller.onSubmitClick()
+        return this.controller?.onSubmitClick() ?? Promise.resolve()
     }
 
     /**
@@ -570,7 +570,7 @@ class AddAgentForm extends FormContainer {
      * @param {Object} data Field change event payload
      */
     onUsernameChange(data) {
-        this.controller.onUsernameChange(data)
+        this.controller?.onUsernameChange(data)
     }
 
     /**
@@ -578,7 +578,7 @@ class AddAgentForm extends FormContainer {
      * @returns {Promise<Object|null>}
      */
     readGitIdentity() {
-        return this.controller.readGitIdentity()
+        return this.controller?.readGitIdentity() ?? Promise.resolve(null)
     }
 
     /**
@@ -586,7 +586,7 @@ class AddAgentForm extends FormContainer {
      * @returns {Promise<void>}
      */
     readMemory() {
-        return this.controller.readMemory()
+        return this.controller?.readMemory() ?? Promise.resolve()
     }
 
     /**
@@ -594,7 +594,7 @@ class AddAgentForm extends FormContainer {
      * @returns {Promise<Object|null>}
      */
     readPlaneAdmission() {
-        return this.controller.readPlaneAdmission()
+        return this.controller?.readPlaneAdmission() ?? Promise.resolve(null)
     }
 
     /**
