@@ -251,6 +251,9 @@ apps/agentos/util/ClosedShape.mjs
 apps/agentos/util/CockpitPerspectives.mjs
     3ed04a7ad2f738a1c382921a51a807516d906e7a
 
+apps/agentos/util/CockpitVesselBridge.mjs
+    a0d0824f7ff961e1b5289ea590c9aa5ebb2d9adc
+
 apps/agentos/util/ConfigIntentRoundTrip.mjs
     bb126d8d2699b975233af379a48c0c67c403665d
 
@@ -456,7 +459,7 @@ apps/agentos/view/fleet/cockpit/StateProvider.mjs
     7282724da4af48fdfdb99a7e1cc4cac4ed74b612
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    678986ec7f96104c410a4d78014b895c707e4b7a
+    4f89cd6cd95469d871274f3342906b796d8eefa2
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
