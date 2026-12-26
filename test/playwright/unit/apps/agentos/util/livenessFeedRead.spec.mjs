@@ -10,7 +10,8 @@ import {test, expect} from '@playwright/test';
 import Neo            from '../../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core      from '../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 
-import LivenessFeedRead from '../../../../../../apps/agentos/util/LivenessFeedRead.mjs';
+import LivenessController from '../../../../../../apps/agentos/view/fleet/cockpit/LivenessController.mjs';
+import LivenessFeedRead   from '../../../../../../apps/agentos/util/LivenessFeedRead.mjs';
 
 /**
  * @summary Unit contract for {@link AgentOS.util.LivenessFeedRead}: credential redaction, bounded
@@ -38,10 +39,21 @@ test.describe('AgentOS.util.LivenessFeedRead', () => {
         }
     };
 
+    const ownerMethods = [
+        'boundedRead',
+        'connectionObservation',
+        'degradeWiredSurface',
+        'loadRoster',
+        'publishConnection',
+        'recoverInitialRoster',
+        'toSafeDegradedReason'
+    ];
+
     const makeOwner = (overrides = {}) => {
         const provider = overrides.provider ?? makeProvider();
 
         return {
+            ...Object.fromEntries(ownerMethods.map(name => [name, LivenessController.prototype[name]])),
             activityProfileId    : null,
             activityWired        : false,
             bridge               : null,
@@ -63,6 +75,8 @@ test.describe('AgentOS.util.LivenessFeedRead', () => {
             streamReadGeneration : 0,
             streamReadInFlight   : 0,
             getReference         : () => null,
+            onRosterRetired()    {},
+            reconcileSelection() {},
             ...overrides
         }
     };
@@ -131,29 +145,31 @@ test.describe('AgentOS.util.LivenessFeedRead', () => {
 
     test.describe('connectionObservation & publishConnection', () => {
         test('accepts only finite producer connection states and sanitizes their reasons', () => {
+            const owner = makeOwner();
+
             for (const state of ['refused', 'unreachable', 'timeout', 'failed-upstream']) {
                 const error = Object.assign(new Error(`${state} token=secret99`), {fleetConnectionState: state});
 
-                expect(LivenessFeedRead.connectionObservation(null, error)).toEqual({
+                expect(LivenessFeedRead.connectionObservation(owner, error)).toEqual({
                     state,
                     reason: `${state} token=[redacted]`
                 })
             }
 
-            expect(LivenessFeedRead.connectionObservation(null, new Error('connection refused timeout')))
+            expect(LivenessFeedRead.connectionObservation(owner, new Error('connection refused timeout')))
                 .toEqual({state: null, reason: null});
-            expect(LivenessFeedRead.connectionObservation(null, Object.assign(new Error('bad'), {fleetConnectionState: 'unknown'})))
+            expect(LivenessFeedRead.connectionObservation(owner, Object.assign(new Error('bad'), {fleetConnectionState: 'unknown'})))
                 .toEqual({state: null, reason: null})
         });
 
-        test('routes redaction through owner.toSafeDegradedReason when present', () => {
+        test('routes redaction through owner.toSafeDegradedReason', () => {
             const seen  = [];
-            const owner = {
+            const owner = makeOwner({
                 toSafeDegradedReason(error) {
                     seen.push(error);
                     return 'owner-sanitized'
                 }
-            };
+            });
             const error = Object.assign(new Error('raw'), {fleetConnectionState: 'refused'});
 
             expect(LivenessFeedRead.connectionObservation(owner, error)).toEqual({
@@ -186,7 +202,7 @@ test.describe('AgentOS.util.LivenessFeedRead', () => {
             })
         });
 
-        test('publishConnection routes classification through owner.connectionObservation when present', () => {
+        test('publishConnection routes classification through owner.connectionObservation', () => {
             const owner = makeOwner({
                 connectionObservation: () => ({state: 'timeout', reason: 'custom-hook'})
             });
@@ -241,7 +257,7 @@ test.describe('AgentOS.util.LivenessFeedRead', () => {
             })
         });
 
-        test('is a no-op when state provider is absent and respects owner hooks when present', () => {
+        test('is a no-op when state provider is absent and respects owner hooks', () => {
             const emptyOwner = makeOwner({component: {getStateProvider: () => null}});
 
             expect(() => LivenessFeedRead.degradeWiredSurface(emptyOwner, {error: 'boom', surface: 'grid'})).not.toThrow();

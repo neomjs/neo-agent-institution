@@ -300,7 +300,7 @@ apps/agentos/util/LivenessCadence.mjs
     b2cf45e6ebbded9f7abf0aff26129af6cb185626
 
 apps/agentos/util/LivenessFeedRead.mjs
-    220397e83a5fa6ab422371cde85b3817a4b4e954
+    06781ce5aaac47992cb9a630e04340bf4e00f015
 
 apps/agentos/util/MailboxSnapshot.mjs
     e2cab584cd100590386e88d498028a9efcb3289e

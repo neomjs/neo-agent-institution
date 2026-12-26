@@ -29,8 +29,8 @@ const
  *
  * Lifted beside {@link AgentOS.view.fleet.cockpit.LivenessController} so the controller stays below
  * the app-file size ceiling with zero additional inheritance hops. Every internal seam routes back
- * through `owner` when present so `Neo.overwrites`, subclasses, and controller unit stubs continue
- * to intercept every step.
+ * through `owner` so `Neo.overwrites`, subclasses, and controller unit stubs continue to intercept
+ * every step.
  *
  * @class AgentOS.util.LivenessFeedRead
  * @extends Neo.core.Base
@@ -83,8 +83,8 @@ class LivenessFeedRead extends Base {
      * @summary Retain only a finite producer classification and its safe reason for this read.
      *
      * Message text never determines the class; unknown errors preserve ordinary fallback copy.
-     * @param {AgentOS.view.fleet.cockpit.LivenessController|null} owner The liveness owner providing redaction hooks.
-     * @param {*}                                                  error The bridge failure or locally produced read-bound error.
+     * @param {AgentOS.view.fleet.cockpit.LivenessController} owner The liveness owner providing redaction hooks.
+     * @param {*}                                             error The bridge failure or locally produced read-bound error.
      * @returns {{reason: String|null, state: String|null}} Typed connection observation.
      * @protected
      */
@@ -94,7 +94,7 @@ class LivenessFeedRead extends Base {
 
         return {
             state,
-            reason: state ? (owner?.toSafeDegradedReason ? owner.toSafeDegradedReason(error) : this.toSafeDegradedReason(error)) : null
+            reason: state ? owner.toSafeDegradedReason(error) : null
         }
     }
 
@@ -125,7 +125,7 @@ class LivenessFeedRead extends Base {
 
         state    = provider.getData(stateKey) === 'cold' ? 'cold' : 'stale';
         guidance = surface === 'stream' ? FleetAdmission.blankActivityGuidance() : null;
-        reason   = state === 'cold' ? null : (owner.toSafeDegradedReason ? owner.toSafeDegradedReason(error) : this.toSafeDegradedReason(error));
+        reason   = state === 'cold' ? null : owner.toSafeDegradedReason(error);
         payload  = {
             ...(guidance ? {activityGuidance: guidance} : {}),
             [stateKey]: state,
@@ -133,10 +133,7 @@ class LivenessFeedRead extends Base {
         };
 
         FleetAdmission.recordSurfaceDegradation(owner, surface, state, reason);
-
-        owner.publishConnection
-            ? owner.publishConnection(surface, {data: payload, error})
-            : this.publishConnection(owner, {data: payload, error, surface});
+        owner.publishConnection(surface, {data: payload, error});
 
         consumer && guidance && (consumer.guidance = guidance);
         consumer && state === 'stale' && (consumer.adapterState = 'stale')
@@ -155,8 +152,7 @@ class LivenessFeedRead extends Base {
      * @protected
      */
     async loadActivity(owner) {
-        let me         = this,
-            store      = owner.resolveFleetActivityEventsStore(),
+        let store      = owner.resolveFleetActivityEventsStore(),
             stream     = owner.getReference('activity-stream'),
             {bridge}   = owner,
             provider   = owner.component.getStateProvider(),
@@ -169,25 +165,22 @@ class LivenessFeedRead extends Base {
             data = provider?.getData('streamAdapterState') === 'cold'
                 ? {activityGuidance: FleetAdmission.blankActivityGuidance(), streamDegradedReason: null}
                 : {};
-            owner.publishConnection
-                ? owner.publishConnection('stream', {data})
-                : me.publishConnection(owner, {data, surface: 'stream'});
+            owner.publishConnection('stream', {data});
             return
         }
 
         TargetBinding.retireActivity(owner, {profileId, store, stream});
 
         try {
-            owner.publishConnection
-                ? owner.publishConnection('stream', {pending: true})
-                : me.publishConnection(owner, {pending: true, surface: 'stream'});
-
+            owner.publishConnection('stream', {pending: true});
             owner.streamReadInFlight++;
+
+            // invoked INSIDE the chain: a synchronous throw becomes a rejection of the tracked
+            // promise, so the reject path owns the slot release (two sync throws would otherwise
+            // consume the cap and suppress this surface forever)
             read          = Promise.resolve().then(() => selector ? bridge.fleetActivity({observer: selector}) : bridge.fleetActivity());
             onWireSettled = () => { owner.streamReadInFlight-- };
-            result        = await (owner.boundedRead
-                ? owner.boundedRead(read, onWireSettled)
-                : me.boundedRead(owner, {onWireSettled, read})) ?? {};
+            result        = await owner.boundedRead(read, onWireSettled) ?? {};
 
             if (generation !== owner.streamReadGeneration || owner.isDestroyed) {
                 return
@@ -199,9 +192,7 @@ class LivenessFeedRead extends Base {
                 owner.admitActivity({a2a, capability, counts, events, profileId, selector})
             } else if (capability?.state === 'degraded') {
                 partialEvents = FleetAdmission.partialActivityEvents(events);
-                reason        = owner.toSafeDegradedReason
-                    ? owner.toSafeDegradedReason(capability.reason)
-                    : me.toSafeDegradedReason(capability.reason);
+                reason        = owner.toSafeDegradedReason(capability.reason);
 
                 if (partialEvents.length || selector) {
                     owner.admitActivity({a2a, capability, counts, events: partialEvents, partial: true, profileId, reason, selector});
@@ -210,37 +201,25 @@ class LivenessFeedRead extends Base {
 
                 guidance = FleetAdmission.blankActivityGuidance();
                 data     = {activityGuidance: guidance, streamAdapterState: 'stale', streamDegradedReason: reason};
-                owner.publishConnection
-                    ? owner.publishConnection('stream', {data})
-                    : me.publishConnection(owner, {data, surface: 'stream'});
+                owner.publishConnection('stream', {data});
                 stream && (stream.adapterState = 'stale', stream.guidance = guidance)
             } else if (capability) {
                 if (owner.activityWired) {
                     message = capability.reason ?? 'Activity source unavailable';
-                    owner.degradeWiredSurface
-                        ? owner.degradeWiredSurface('stream', message, stream)
-                        : me.degradeWiredSurface(owner, {consumer: stream, error: message, surface: 'stream'});
+                    owner.degradeWiredSurface('stream', message, stream);
                     return
                 }
 
-                reason = owner.toSafeDegradedReason
-                    ? owner.toSafeDegradedReason(capability.reason)
-                    : me.toSafeDegradedReason(capability.reason);
+                reason = owner.toSafeDegradedReason(capability.reason);
                 data   = {activityGuidance: FleetAdmission.blankActivityGuidance(), streamDegradedReason: reason};
-                owner.publishConnection
-                    ? owner.publishConnection('stream', {data})
-                    : me.publishConnection(owner, {data, surface: 'stream'})
+                owner.publishConnection('stream', {data})
             } else {
                 data = owner.activityWired ? {} : {activityGuidance: FleetAdmission.blankActivityGuidance()};
-                owner.publishConnection
-                    ? owner.publishConnection('stream', {data})
-                    : me.publishConnection(owner, {data, surface: 'stream'})
+                owner.publishConnection('stream', {data})
             }
         } catch (error) {
             if (generation === owner.streamReadGeneration && !owner.isDestroyed) {
-                owner.degradeWiredSurface
-                    ? owner.degradeWiredSurface('stream', error, stream)
-                    : me.degradeWiredSurface(owner, {consumer: stream, error, surface: 'stream'})
+                owner.degradeWiredSurface('stream', error, stream)
             }
         }
     }
@@ -256,40 +235,32 @@ class LivenessFeedRead extends Base {
      * @protected
      */
     async loadRoster(owner) {
-        let me                 = this,
-            store              = owner.resolveFleetRosterStore(),
-            grid               = owner.getReference('fleet-grid'),
-            {bridge}           = owner,
-            cockpit            = owner.component,
-            provider           = cockpit.getStateProvider(),
-            generation         = ++owner.gridReadGeneration,
-            profileId          = bridge?.profileId ?? null,
+        let store      = owner.resolveFleetRosterStore(),
+            grid       = owner.getReference('fleet-grid'),
+            {bridge}   = owner,
+            cockpit    = owner.component,
+            provider   = cockpit.getStateProvider(),
+            generation = ++owner.gridReadGeneration,
+            profileId  = bridge?.profileId ?? null,
             data, initialShellRead, livenessGeneration, mapped, onWireSettled, read, result;
 
         if (!store || typeof bridge?.fleetRoster !== 'function') {
             data = provider?.getData('gridAdapterState') === 'cold' ? {gridDegradedReason: null} : {};
-            owner.publishConnection
-                ? owner.publishConnection('grid', {data})
-                : me.publishConnection(owner, {data, surface: 'grid'});
+            owner.publishConnection('grid', {data});
             return
         }
 
-        TargetBinding.retireRoster(owner, {grid, profileId, store}) && owner.onRosterRetired?.();
+        TargetBinding.retireRoster(owner, {grid, profileId, store}) && owner.onRosterRetired();
 
         initialShellRead   = generation === 1 && !owner.rosterWired && bridge.credentialIngress === 'shell';
         livenessGeneration = owner.livenessGeneration + (owner.livenessTimerId === null ? 1 : 0);
 
         try {
-            owner.publishConnection
-                ? owner.publishConnection('grid', {pending: true})
-                : me.publishConnection(owner, {pending: true, surface: 'grid'});
-
+            owner.publishConnection('grid', {pending: true});
             owner.gridReadInFlight++;
             read          = Promise.resolve().then(() => bridge.fleetRoster());
             onWireSettled = () => { owner.gridReadInFlight-- };
-            result        = await (owner.boundedRead
-                ? owner.boundedRead(read, onWireSettled)
-                : me.boundedRead(owner, {onWireSettled, read})) ?? {};
+            result        = await owner.boundedRead(read, onWireSettled) ?? {};
 
             if (generation !== owner.gridReadGeneration || owner.isDestroyed) {
                 return
@@ -298,9 +269,7 @@ class LivenessFeedRead extends Base {
             let {asleep, capabilities, harnessGenerations, operatorPresence, rows, startGate} = result;
 
             if (!Array.isArray(rows)) {
-                owner.degradeWiredSurface
-                    ? owner.degradeWiredSurface('grid', 'Roster answer was malformed', grid)
-                    : me.degradeWiredSurface(owner, {consumer: grid, error: 'Roster answer was malformed', surface: 'grid'});
+                owner.degradeWiredSurface('grid', 'Roster answer was malformed', grid);
                 return
             }
 
@@ -309,14 +278,10 @@ class LivenessFeedRead extends Base {
             owner.admitRoster({capabilities, harnessGenerations, operatorPresence, profileId, rows: mapped, startGate})
         } catch (error) {
             if (generation === owner.gridReadGeneration && !owner.isDestroyed) {
-                owner.degradeWiredSurface
-                    ? owner.degradeWiredSurface('grid', error, grid)
-                    : me.degradeWiredSurface(owner, {consumer: grid, error, surface: 'grid'});
+                owner.degradeWiredSurface('grid', error, grid);
 
                 if (initialShellRead && error?.fleetConnectionState === 'timeout') {
-                    owner.recoverInitialRoster
-                        ? owner.recoverInitialRoster(read, {bridge, generation, livenessGeneration, profileId})
-                        : me.recoverInitialRoster(owner, {bridge, generation, livenessGeneration, profileId, read})
+                    owner.recoverInitialRoster(read, {bridge, generation, livenessGeneration, profileId})
                 }
 
                 PlaneCredentialCheck.ask(owner, error?.fleetConnectionState)
@@ -341,7 +306,7 @@ class LivenessFeedRead extends Base {
     publishConnection(owner, {data={}, error=null, pending=false, surface}={}) {
         let observation = pending
             ? {state: 'connecting', reason: null}
-            : (owner.connectionObservation ? owner.connectionObservation(error) : this.connectionObservation(owner, error));
+            : owner.connectionObservation(error);
 
         owner.component.getStateProvider()?.setData({
             ...data,
@@ -397,7 +362,7 @@ class LivenessFeedRead extends Base {
             owner.reconcilingRoster = false
         }
 
-        owner.reconcileSelection?.()
+        owner.reconcileSelection()
     }
 
     /**
@@ -433,7 +398,7 @@ class LivenessFeedRead extends Base {
                 return
             }
 
-            return owner.loadRoster ? owner.loadRoster() : this.loadRoster(owner)
+            return owner.loadRoster()
         }, () => {})
     }
 
