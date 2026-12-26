@@ -1,27 +1,19 @@
-import Container                     from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import GoldenPathEnvelope            from '../../../util/GoldenPathEnvelope.mjs';
-import GraphSceneEnvelope            from '../../../util/GraphSceneEnvelope.mjs';
-import GraphSceneNodes               from '../../../store/GraphSceneNodes.mjs';
-import GraphSceneRelations           from '../../../store/GraphSceneRelations.mjs';
-import ObservatoryBrief              from '../../../util/ObservatoryBrief.mjs';
-import ObservatoryCanvas             from './ObservatoryCanvas.mjs';
-import ObservatoryHeadComponent      from './ObservatoryHeadComponent.mjs';
-import ObservatoryNodeList           from './ObservatoryNodeList.mjs';
-import ObservatoryNodesHeadContainer from './ObservatoryNodesHeadContainer.mjs';
-import ObservatoryRelationList       from './ObservatoryRelationList.mjs';
-import ObservatorySceneLayout        from '../../../util/ObservatorySceneLayout.mjs';
-import ObservatorySelectionContainer from './ObservatorySelectionContainer.mjs';
-import ObservatoryTeamContainer      from './ObservatoryTeamContainer.mjs';
-import ObservatoryViewContainer      from './ObservatoryViewContainer.mjs';
-import ObservatoryWellsContainer     from './ObservatoryWellsContainer.mjs';
-import Splitter                      from '../../../../../node_modules/neo.mjs/src/component/Splitter.mjs';
-import ViewerTime                    from '../../../util/ViewerTime.mjs';
-import {peerHues}                    from '../../../canvas/fmPalette.mjs';
+import Container                from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import GraphSceneEnvelope       from '../../../util/GraphSceneEnvelope.mjs';
+import GraphSceneNodes          from '../../../store/GraphSceneNodes.mjs';
+import GraphSceneRelations      from '../../../store/GraphSceneRelations.mjs';
+import ObservatoryBrief         from '../../../util/ObservatoryBrief.mjs';
+import ObservatoryCanvas        from './ObservatoryCanvas.mjs';
+import ObservatoryHeadComponent from './ObservatoryHeadComponent.mjs';
+import ObservatorySceneLayout   from '../../../util/ObservatorySceneLayout.mjs';
+import ObservatorySideContainer from './ObservatorySideContainer.mjs';
+import Splitter                 from '../../../../../node_modules/neo.mjs/src/component/Splitter.mjs';
+import {peerHues}               from '../../../canvas/fmPalette.mjs';
 
 /**
  * @summary The Observatory keeper-view — the graph read in its wells, as a navigable 3D scene on the canvas
- * worker beside a side panel that reads, top to bottom, the view, the team, the wells, the nodes and the selected
- * node.
+ * worker beside a side panel ({@link AgentOS.view.fleet.goldenpath.ObservatorySideContainer}) that reads, top to
+ * bottom, the view, the team, the wells, the nodes and the selected node.
  * The {@link #geography} is strategic wells by default, the Brain's strategic anchors drawing the
  * rest around them, and density wells on a read that carries no anchor; mail stays out of the scene until the
  * View section brings it in, and the nodes in no well sit in an outer halo it can hide. The head
@@ -29,31 +21,16 @@ import {peerHues}                    from '../../../canvas/fmPalette.mjs';
  * ({@link AgentOS.util.ObservatoryBrief#line}), keeps the read's counts behind Details
  * ({@link AgentOS.util.GraphSceneEnvelope#describe}) and names the node under the pointer. The pane binds the
  * shell's `graphSceneEnvelope` leaf, which the cockpit's graph read writes, derives the scene once
- * ({@link AgentOS.util.ObservatorySceneLayout#fromGraphScene}) and hands it to the canvas and the panel. The
+ * ({@link AgentOS.util.ObservatorySceneLayout#fromGraphScene}) and hands it to the canvas and the side panel. The
  * Golden Path leaf only qualifies the line and the route's control: its route's admission is not the graph
  * read's to report, so a withheld route is named beside the graph read's own words.
  *
- * Two overlays draw over whatever geography is chosen, and neither moves a node. The team lens, below the View
- * section ({@link AgentOS.view.fleet.goldenpath.ObservatoryTeamContainer}), offers the team the read names,
- * busiest first, each peer in its own hue; checking peers draws their nodes in their hues, the union of them,
- * fades the rest, and names in the node list what each node is to its peer
- * ({@link AgentOS.util.ObservatorySceneLayout#roleOf}). Attention brightens what drew attention within the stated
- * window by a named event taxonomy ({@link AgentOS.util.ObservatorySceneLayout#heatOf}), and the line says how
- * much of it is unknown.
- *
- * A focus always has a way back: the Team head's Clear lifts the lens, the selected node's Clear drops the
- * selection, and Escape anywhere in the pane backs out one step, the selection first, then the lens.
- *
- * The Wells section ({@link AgentOS.view.fleet.goldenpath.ObservatoryWellsContainer}) names every well the canvas
- * labels, the largest first, and a row turns the camera to its well: only the camera moves, and the selection stays.
- *
- * The selected node's section ({@link AgentOS.view.fleet.goldenpath.ObservatorySelectionContainer}) says what the scene
- * carries about the node and opens its source ({@link AgentOS.util.GraphNodeSource}): a work item's GitHub page,
- * or a session's Memories drill, which this pane hands to the shell as `sessionOpen`.
- *
- * The lists stay at a human scale: up to {@link #listBudget} nodes, the route's seeds first, and the selected
- * node always; the relations of the selected node under the same budget, grouped by type and direction. A title
- * says when a list holds less than the read, and the relations reach the rest.
+ * Two overlays draw over whatever geography is chosen, and neither moves a node: the team lens draws checked peers'
+ * nodes in their hues and names each node's role ({@link AgentOS.util.ObservatorySceneLayout#roleOf}); Attention
+ * brightens what drew attention within the stated window ({@link AgentOS.util.ObservatorySceneLayout#heatOf}), and
+ * the line says how much of it is unknown. A focus always has a way back: the Team head's Clear lifts the lens, the
+ * selected node's Clear drops the selection, and Escape anywhere in the pane backs out one step, the selection
+ * first, then the lens.
  *
  * Selection is one origin-qualified id, never a draw index, and every path reaches the same one: a click on a
  * node, a row of the node list (the arrow keys move it), a row of the selected node's relations (which moves
@@ -130,10 +107,6 @@ class ObservatoryContainer extends Container {
          */
         keys: {Escape: 'onEscape'},
         /**
-         * @member {Object} layout={ntype: 'vbox', align: 'stretch'}
-         */
-        layout: {ntype: 'vbox', align: 'stretch'},
-        /**
          * The head (title, the read's line, the hovered node) and the body: the side panel with the View section
          * on top, where the lens controls never move, then the team lens's peers, the wells, the node list and the
          * selected node's section, which the canvas joins in {@link #onConstructed} where a canvas worker exists. A
@@ -152,36 +125,9 @@ class ObservatoryContainer extends Container {
             layout   : {ntype: 'hbox', align: 'stretch'},
             reference: 'observatory-body',
             items    : [{
-                ntype    : 'container',
-                cls      : ['fm-observatory-side'],
+                module   : ObservatorySideContainer,
                 flex     : 'none',
-                layout   : {ntype: 'vbox', align: 'stretch'},
-                reference: 'observatory-side',
-                items    : [{
-                    module   : ObservatoryViewContainer,
-                    flex     : 'none',
-                    reference: 'observatory-view-section'
-                }, {
-                    module   : ObservatoryTeamContainer,
-                    flex     : 'none',
-                    reference: 'observatory-team'
-                }, {
-                    module   : ObservatoryWellsContainer,
-                    flex     : 'none',
-                    reference: 'observatory-wells'
-                }, {
-                    module   : ObservatoryNodesHeadContainer,
-                    flex     : 'none',
-                    reference: 'observatory-nodes-head'
-                }, {
-                    module   : ObservatoryNodeList,
-                    flex     : 1,
-                    reference: 'observatory-nodes'
-                }, {
-                    module   : ObservatorySelectionContainer,
-                    flex     : 1,
-                    reference: 'observatory-selected'
-                }]
+                reference: 'observatory-side'
             }]
         }],
         /**
@@ -251,12 +197,6 @@ class ObservatoryContainer extends Container {
      */
     listBudget = 500
     /**
-     * The id of the one node-list row beyond the budget: the selection, while the listed nodes lack it.
-     * @member {String|null} extraId=null
-     */
-    extraId = null
-
-    /**
      * The nodes of the current scene, one record each, in the layout's order.
      * @member {AgentOS.store.GraphSceneNodes|null} nodeStore=null
      */
@@ -314,31 +254,10 @@ class ObservatoryContainer extends Container {
     onConstructed() {
         super.onConstructed();
 
-        const
-            me        = this,
-            nodes     = me.getReference('observatory-nodes'),
-            relations = me.getReference('observatory-relations');
+        const me = this, side = me.getReference('observatory-side');
 
-        nodes.store     = me.nodeStore;
-        relations.store = me.relationStore;
-        nodes    .on({headFocus: () => me.getReference('observatory-nodes-title')?.focus(undefined, false, true, 'keyboard'), itemAction: () => me.getReference('observatory-selected')?.focusFirstAction(), select: me.onNodeListSelect, scope: me});
-        relations.on('select', me.onRelationListSelect, me);
-        // a well's row turns the camera alone: no node moves and the selection stays
-        me.getReference('observatory-wells').on({sectionHeadClick: ({section}) => me.chooseSection(section), wellSelect: ({id}) => me.getReference('observatory-canvas')?.flyTo(id)});
+        side.wirePanel(me);
         me.getReference('observatory-head').on('attentionSelect', ({id}) => me.onNodeSelect({node: {id}}));
-        me.getReference('observatory-team').on('lensChange', ({lensPeers}) => me.lensPeers = lensPeers);
-        me.getReference('observatory-selected').on({selectionClear: me.onSelectionClear, sessionOpen: me.onSessionOpen, scope: me});
-        me.getReference('geography-density')  .set({handler: () => me.geography = 'density',   handlerScope: me});
-        me.getReference('geography-strategic').set({handler: () => me.geography = 'strategic', handlerScope: me});
-        me.getReference('halo-toggle')        .set({handler: 'onHaloToggleClick',  handlerScope: me});
-        me.getReference('heat-toggle')        .set({handler: 'onHeatToggleClick',  handlerScope: me});
-        me.getReference('mail-toggle')        .set({handler: 'onMailToggleClick',  handlerScope: me});
-        me.getReference('route-toggle')       .set({handler: 'onRouteToggleClick', handlerScope: me});
-        me.getReference('observatory-nodes-head').on({filterChange: ({filter}) => me.nodeFilter = filter, listEnter: () => { me.openSection !== 'nodes' && me.chooseSection('nodes'); nodes.enterFromHead(me.selectedId) }, orderChange: ({order}) => me.nodeOrder = order, sectionHeadClick: ({section}) => me.chooseSection(section)});
-        me.afterSetNodeOrder(me.nodeOrder);
-        me.getReference('observatory-team').on('sectionHeadClick', ({section}) => me.chooseSection(section));
-        me.getReference('observatory-selected').on('sectionHeadClick', ({section}) => me.chooseSection(section));
-        me.syncSections();
 
         if (Neo.config.useCanvasWorker && !Neo.config.unitTestMode) {
             me.getReference('observatory-body').insert(0, [{
@@ -358,20 +277,13 @@ class ObservatoryContainer extends Container {
                 size        : 6
             }])
         } else {
-            const side = me.getReference('observatory-side');
-
             // no surface: the panel is the whole body; the layout already copied its flex into the style
             side.set({flex: 1, style: {...side.style, flex: '1 1 0%'}})
         }
 
         me.updateLine();
         me.updateView();
-        me.syncTeam(true);
-        me.getReference('observatory-wells').sync(me.scene);
-        me.fillNodeList();
-        me.syncLists();
-        me.updateSelection();
-        me.syncSections()
+        me.syncSceneViews()
     }
 
     /**
@@ -407,10 +319,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     afterSetGeography(value, oldValue) {
-        if (oldValue !== undefined) {
-            this.applyScene(this.layOut(this.envelope), 'view');
-            this.updateView()
-        }
+        this.relayoutView(oldValue)
     }
 
     /**
@@ -421,10 +330,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     afterSetHalo(value, oldValue) {
-        if (oldValue !== undefined) {
-            this.applyScene(this.layOut(this.envelope), 'view');
-            this.updateView()
-        }
+        this.relayoutView(oldValue)
     }
 
     /**
@@ -475,10 +381,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     afterSetMail(value, oldValue) {
-        if (oldValue !== undefined) {
-            this.applyScene(this.layOut(this.envelope), 'view');
-            this.updateView()
-        }
+        this.relayoutView(oldValue)
     }
 
     /**
@@ -488,14 +391,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     afterSetNodeFilter(value, oldValue) {
-        const me = this, head = me.getReference('observatory-nodes-head');
-
-        head && (head.filter = value);
-
-        if (oldValue !== undefined && me.scene) {
-            me.fillNodeList();
-            me.syncLists()
-        }
+        this.syncNodeProjection({oldValue, prop: 'filter', value})
     }
 
     /**
@@ -506,14 +402,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     afterSetNodeOrder(value, oldValue) {
-        const me = this, head = me.getReference('observatory-nodes-head');
-
-        head && (head.order = value);
-
-        if (oldValue !== undefined && me.scene) {
-            me.fillNodeList();
-            me.syncLists()
-        }
+        this.syncNodeProjection({oldValue, prop: 'order', value})
     }
 
     /**
@@ -587,21 +476,13 @@ class ObservatoryContainer extends Container {
         me.updateLine();
 
         if (selectedId && !Object.hasOwn(scene.index, selectedId)) {
-            // an unobserved leaf is a retired read (another instance's): the id did not leave a read, no read is held
-            me.selectionNote = cause === 'view'
-                ? `Selection cleared · ${selectedId} is hidden in this view`
-                : scene.currency === 'unobserved' ? null : `Selection cleared · ${selectedId} is not in ${scene.snapshotId ? `snapshot ${scene.snapshotId}` : 'this read'}`;
-            me.selectedId = null
+            me.selectionNote = ObservatoryBrief.selectionClearedNote({cause, scene, selectedId});
+            me.selectedId    = null
         }
 
         // the overlays are indexed by the new scene's nodes, so they cross with it in one batch
         me.getReference('observatory-canvas')?.set({scene, selectedId: me.selectedId, ...me.overlays});
-        me.syncTeam(true);
-        me.getReference('observatory-wells')?.sync(scene);
-        me.fillNodeList();
-        me.syncLists();
-        me.updateSelection();
-        me.syncSections()
+        me.syncSceneViews()
     }
 
     /**
@@ -649,17 +530,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     fillNodeList() {
-        const
-            me                                         = this,
-            {listBudget, nodeFilter, nodeStore, scene} = me,
-            counts                                     = me.relationCounts ??= ObservatoryNodeList.relationsOf(scene),
-            {indices, matched, total}                  = ObservatoryNodeList.projectOf(scene, me.nodeOrder, counts, nodeFilter, listBudget),
-            listed                                     = indices.map(index => scene.nodes[index]);
-
-        me.extraId = null;
-        nodeStore.clear();
-        listed.length && nodeStore.add(listed.map(node => me.rowOf(node)));
-        me.getReference('observatory-nodes-head')?.set({counts: {listed: listed.length, matched, total}, filter: nodeFilter, kinds: ObservatoryNodeList.kindsOf(scene, nodeFilter?.kind)})
+        this.getReference('observatory-side')?.fillNodeList(this)
     }
 
     /**
@@ -707,27 +578,6 @@ class ObservatoryContainer extends Container {
     }
 
     /**
-     * @summary Outside wells was clicked: the nodes in no well join or leave the scene.
-     */
-    onHaloToggleClick() {
-        this.halo = !this.halo
-    }
-
-    /**
-     * @summary Attention was clicked: the heat overlay flips.
-     */
-    onHeatToggleClick() {
-        this.heatOverlay = !this.heatOverlay
-    }
-
-    /**
-     * @summary Messages was clicked: mail joins or leaves the scene.
-     */
-    onMailToggleClick() {
-        this.mail = !this.mail
-    }
-
-    /**
      * @summary A row of the node list became selected — by a click or by the arrow keys.
      * @param {Object} data
      * @param {Object[]} data.records
@@ -747,11 +597,7 @@ class ObservatoryContainer extends Container {
     onNodeHover({node}) {
         const head = this.getReference('observatory-head');
 
-        head && (head.hover = node ? [
-            node.label ?? node.id,
-            node.kind,
-            node.hop === 0 ? `rank ${node.rank}` : node.hop === null ? 'no edge to the route in this read' : `${node.hop} hop${node.hop === 1 ? '' : 's'} from the route`
-        ].filter(Boolean).join(' · ') : null)
+        head && (head.hover = ObservatoryBrief.hoverText(node))
     }
 
     /**
@@ -785,13 +631,6 @@ class ObservatoryContainer extends Container {
     }
 
     /**
-     * @summary Route was clicked: the route overlay flips.
-     */
-    onRouteToggleClick() {
-        this.routeOverlay = !this.routeOverlay
-    }
-
-    /**
      * @summary The selected node's Clear, or Escape: the selection drops, and the scene takes its own colours
      * again.
      */
@@ -811,20 +650,15 @@ class ObservatoryContainer extends Container {
     }
 
     /**
-     * @summary A node of the current scene as a node-list row, with its relations in the read and, under the
-     * lens, what it is to its peer and that peer's hue.
-     * @param {Object} node A layout node
-     * @returns {Object}
+     * @summary Re-lays out the current envelope after a View-section change (`geography`, `halo` or `mail`),
+     * leaving initial config setup to the envelope's own layout, and refreshes the View section.
+     * @param {*} oldValue Previous config value; `undefined` on initial config setup
      * @protected
      */
-    rowOf(node) {
-        const {hop, id, kind, label, rank} = node, lens = ObservatorySceneLayout.roleOf(node, this.lensPeers);
-
-        return {
-            hop, id, kind, label, rank,
-            relations: this.relationCounts?.[this.scene.index[id]] ?? 0,
-            role     : lens?.role ?? null,
-            roleHue  : lens ? this.hueOf(lens.peer) : null
+    relayoutView(oldValue) {
+        if (oldValue !== undefined) {
+            this.applyScene(this.layOut(this.envelope), 'view');
+            this.updateView()
         }
     }
 
@@ -834,34 +668,43 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     syncLists() {
-        const
-            me                             = this,
-            {nodeStore, scene, selectedId} = me,
-            nodes                          = me.getReference('observatory-nodes'),
-            index                          = selectedId && Object.hasOwn(scene.index, selectedId) ? scene.index[selectedId] : -1,
-            matchesSelection               = index >= 0 && ObservatoryNodeList.matchesNode(scene.nodes[index], me.nodeFilter),
-            rows                           = ObservatoryRelationList.rowsOf(me);
+        this.getReference('observatory-side')?.syncLists(this)
+    }
 
-        // one row beyond the budget at most: the selection, while it matches the filter and the listed nodes lack it
-        if (me.extraId && (me.extraId !== selectedId || !matchesSelection)) {
-            nodeStore.remove(me.extraId);
-            me.extraId = null
+    /**
+     * @summary Reflects a Nodes-head projection change (`filter` or `order`) onto the head and re-projects the node
+     * list over the current scene once construction has finished.
+     * @param {Object} data
+     * @param {*}      data.oldValue Previous config value; `undefined` skips re-projection
+     * @param {String} data.prop     Target Nodes-head config (`'filter'` or `'order'`)
+     * @param {*}      data.value    New config value
+     * @protected
+     */
+    syncNodeProjection({oldValue, prop, value}) {
+        const me = this, head = me.getReference('observatory-nodes-head');
+
+        head && (head[prop] = value);
+
+        if (oldValue !== undefined && me.scene) {
+            me.fillNodeList();
+            me.syncLists()
         }
+    }
 
-        if (matchesSelection && !nodeStore.get(selectedId)) {
-            nodeStore.add(me.rowOf(scene.nodes[index]));
-            me.extraId = selectedId
-        }
+    /**
+     * @summary Syncs all scene-derived side-panel sections — Team, Wells, Nodes, relations, Selected and section
+     * collapse state — from {@link #scene}.
+     * @protected
+     */
+    syncSceneViews() {
+        const me = this;
 
-        me.relationStore.clear();
-        rows.length && me.relationStore.add(rows);
-
-        const record = index < 0 ? null : nodeStore.get(selectedId);
-
-        if (nodes?.selectionModel) {
-            nodes.selectionModel.deselectAll(true);
-            record && nodes.selectItem(record)
-        }
+        me.syncTeam(true);
+        me.getReference('observatory-side')?.syncWells(me.scene);
+        me.fillNodeList();
+        me.syncLists();
+        me.updateSelection();
+        me.syncSections()
     }
 
     /**
@@ -882,34 +725,9 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     syncSections(reveal = false) {
-        const me = this, {openSection, selectedId} = me, split = openSection === 'nodes' && Boolean(selectedId);
+        const me = this;
 
-        if (!me.getReference('observatory-selected')) {
-            return
-        }
-
-        [['team', 'observatory-team', 'observatory-peers-title'],
-         ['wells', 'observatory-wells', 'observatory-wells-title'],
-         ['nodes', 'observatory-nodes', 'observatory-nodes-title'],
-         ['selected', 'observatory-selected', 'selected-section-head']].forEach(([section, body, head]) => {
-            const isOpen = section === openSection, isSplit = section === 'selected' && split, expanded = isOpen || isSplit,
-                  flex = isOpen ? 1 : isSplit ? '0 1 auto' : 'none', component = me.getReference(body), button = me.getReference(head);
-
-            // the layout copied flex into the style when it placed the section, so a change must reach the style
-            component.set({
-                flex,
-                ...(section === 'selected' && {split: isSplit}),
-                style: {...component.style, flex: isOpen ? '1 1 0%' : flex}
-            });
-            component.toggleCls('is-collapsed', !expanded);
-            button.pressed               = expanded;
-            button.vdom['aria-expanded'] = String(expanded);
-            button.update()
-        });
-
-        // the list's bounds move with Selected and its relations, so the reveal measures once both settled
-        reveal && split && me.mounted && !Neo.config.unitTestMode && me.trap(Promise.all([me.getReference('observatory-selected').promiseUpdate(), me.getReference('observatory-relations').promiseUpdate()]))
-            .then(() => me.selectedId === selectedId && me.openSection === 'nodes' && me.getReference('observatory-nodes').revealRecord(me.nodeStore.get(selectedId)))
+        me.getReference('observatory-side')?.syncSections({host: me, nodeStore: me.nodeStore, openSection: me.openSection, reveal, selectedId: me.selectedId})
     }
 
     /**
@@ -919,16 +737,9 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     syncTeam(refill) {
-        const me = this, peers = ObservatorySceneLayout.peersOf(me.scene);
+        const me = this, peerCount = me.getReference('observatory-side')?.syncTeam({hueOf: id => me.hueOf(id), lensPeers: me.lensPeers, refill, scene: me.scene});
 
-        me.getReference('observatory-team')?.sync({
-            lensPeers: me.lensPeers,
-            named    : me.scene.identities.length > 0,
-            peers    : peers.map(peer => ({...peer, hue: me.hueOf(peer.id)})),
-            refill
-        });
-
-        me.sectionChosen || (me.openSection = peers.length ? 'team' : 'nodes')
+        peerCount !== undefined && !me.sectionChosen && (me.openSection = peerCount ? 'team' : 'nodes')
     }
 
     /**
@@ -940,29 +751,11 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     updateLine() {
-        const
-            me           = this,
-            route        = me.routeEnvelope,
-            {scene}      = me,
-            {heat, lens} = me.overlays,
-            formatStamp  = at => ViewerTime.formatViewerTime(at)?.text ?? null,
-            plural       = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`,
-            days         = ObservatorySceneLayout.attention.windowMs / 86400000,
-            lensed       = lens ? lens.lens.reduce((sum, peer) => sum + (peer > 0 ? 1 : 0), 0) : 0,
-            unknown      = heat ? heat.reduce((sum, value) => sum + (Number.isNaN(value) ? 1 : 0), 0) : 0,
-            // the counts are what the layout drew, what the view hid, and what the read carried beyond it
-            drawn        = scene && {nodes: scene.nodes.length, edges: scene.edges.length, halo: scene.halo, hidden: scene.hidden, overCap: scene.overCap, wellCap: scene.wellCap};
+        const {envelope, lensPeers, overlays, routeEnvelope, scene} = this;
 
-        me.getReference('observatory-head')?.set({
-            brief  : ObservatoryBrief.line(me.envelope, scene, {formatStamp}),
-            details: [
-                GraphSceneEnvelope.describe(me.envelope, formatStamp, drawn).text,
-                GoldenPathEnvelope.currency(route) === 'withheld' && `route withheld · ${GoldenPathEnvelope.withheldReason(route)}`,
-                lens && `lens · ${plural(lensed, 'node')} · ${plural(me.lensPeers.length, 'peer')}`,
-                heat && `heat · last ${plural(days, 'day')}${unknown ? ` · ${unknown} unknown` : ''}`
-            ].filter(Boolean).join(' · '),
-            title  : ['Observatory', scene?.nodes.length && ObservatoryViewContainer.titleOf(scene.geography)].filter(Boolean).join(' · ')
-        })
+        this.getReference('observatory-head')?.set(ObservatoryBrief.headState({
+            envelope, geographyTitle: ObservatorySideContainer.geographyTitle(scene?.geography), lensPeers, overlays, routeEnvelope, scene
+        }))
     }
 
     /**
@@ -970,7 +763,7 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     updateSelection() {
-        this.getReference('observatory-selected')?.set({facts: ObservatorySelectionContainer.factsOf(this), note: this.selectionNote})
+        this.getReference('observatory-side')?.syncSelection(this)
     }
 
     /**
@@ -979,18 +772,9 @@ class ObservatoryContainer extends Container {
      * @protected
      */
     updateView() {
-        const me = this, route = me.routeEnvelope;
+        const {geography, halo, heatOverlay, mail, routeEnvelope, routeOverlay, scene} = this;
 
-        me.getReference('observatory-view-section')?.sync({
-            drawn        : me.scene?.nodes.length ? me.scene.geography : null,
-            geography    : me.geography,
-            halo         : me.halo,
-            heat         : me.heatOverlay,
-            heatDays     : ObservatorySceneLayout.attention.windowMs / 86400000,
-            mail         : me.mail,
-            route        : me.routeOverlay,
-            routeWithheld: GoldenPathEnvelope.currency(route) === 'withheld' ? GoldenPathEnvelope.withheldReason(route) || 'no reason given' : null
-        })
+        this.getReference('observatory-side')?.syncView({geography, halo, heatOverlay, mail, routeEnvelope, routeOverlay, scene})
     }
 }
 
