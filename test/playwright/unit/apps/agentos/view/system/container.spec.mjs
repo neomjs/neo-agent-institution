@@ -97,6 +97,70 @@ test.describe('AgentOS.view.system.Container — the engine room reads the provi
         }
     });
 
+    test('shows a dated local comparison and preserves it when changing planes', async () => {
+        const
+            oldNeo = globalThis.Neo,
+            revision = 'b'.repeat(40),
+            calls = [];
+
+        globalThis.Neo = {...oldNeo, main: {addon: {ShellPlane: {
+            installedBuild: async request => {
+                calls.push(request);
+                return {state: 'available', owners: {
+                    brain: {revision, committedAt: '2026-12-11T00:00:00.000Z',
+                        comparison: {aheadBy: 0, behindBy: 2, checkedAt: '2026-12-12T00:00:00.000Z', upstream: 'c'.repeat(40)}}
+                }}
+            }
+        }}}};
+
+        const
+            {host, provider, view} = makeHost(),
+            panel = view.getReference('installed-build');
+
+        try {
+            await expect.poll(() => panel.getReference('brain').text).toContain('2 commits behind dev · build');
+            expect(panel.getReference('brain').text).toContain(revision);
+            expect(panel.getReference('brain').text).toContain('2026-12-11');
+            expect(panel.getReference('engine').text).toContain('Not compared');
+
+            provider.setData({boundProfileId: 'other-plane'});
+
+            expect(panel.getReference('brain').text).toContain(revision);
+            expect(calls).toEqual([{windowId: panel.windowId}])
+        } finally {
+            host.destroy();
+            globalThis.Neo = oldNeo
+        }
+    });
+
+    test('plane services report separate actual cuts and clear when switching instances', () => {
+        const {host, provider, view} = makeHost(), panel = view.getReference('installed-build'),
+              a = 'a'.repeat(40), b = 'b'.repeat(40), checkedAt = '2026-12-23T08:00:00.000Z',
+              runtimeRevision = {revision: a, behindBy: 7, comparedTo: 'dev', checkedAt, reason: null};
+        try {
+            expect(panel.getReference('plane-mc-server').text).toBe('Memory Core Brain: not observed');
+            provider.setData({deploymentState: {...projection(), services: [
+                {serviceKey: 'mc-server', runtimeRevision},
+                {serviceKey: 'kb-server', runtimeRevision: {...runtimeRevision, revision: b, behindBy: 0}}
+            ]}});
+            expect(panel.getReference('plane-mc-server').text).toContain(`${a} · 7 commits behind dev`);
+            expect(panel.getReference('plane-kb-server').text).toContain(`${b} · 0 commits behind dev`);
+            provider.setData({systemConnection: {state: 'degraded', reason: 'wire lost'}});
+            expect(panel.getReference('plane-mc-server').text).toContain('Last known');
+            provider.setData({boundProfileId: 'other-plane'});
+            expect(panel.getReference('plane-mc-server').text).toBe('Memory Core Brain: not observed');
+            expect(panel.getReference('plane-kb-server').text).toBe('Knowledge Base Brain: not observed');
+            provider.setData({systemConnection: {state: null, reason: null}, deploymentState: {...projection(), profileId: 'other-plane', services: [
+                {serviceKey: 'mc-server', runtimeRevision: {...runtimeRevision, behindBy: null, reason: 'comparison-unavailable'}},
+                {serviceKey: 'kb-server', runtimeRevision: {...runtimeRevision, revision: '/private/path'}}
+            ]}});
+            expect(panel.getReference('plane-mc-server').text).toContain(`${a} · Dev comparison unavailable`);
+            expect(panel.getReference('plane-kb-server').text).toBe('Knowledge Base Brain: revision not reported')
+        } finally {
+            host.destroy()
+        }
+    });
+
     test('an ok picture lands as cards and lanes — words from the wire, ages on the reader\'s clock', () => {
         const {host, provider, view} = makeHost();
 

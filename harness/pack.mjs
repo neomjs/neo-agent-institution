@@ -659,6 +659,28 @@ function readGit(args, {cwd}) {
 }
 
 /**
+ * Record the committer date of the shipped revision, not the package build date.
+ * An npm source archive often has no Git metadata; do not read an enclosing repo.
+ * @param {String} root
+ * @param {String} revision
+ * @returns {String|null}
+ */
+export function readCommitDate(root, revision) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision ?? '')) return null;
+
+    try {
+        const git = args => readGit(args, {cwd: root});
+
+        if (fs.realpathSync(git(['rev-parse', '--show-toplevel'])) !== fs.realpathSync(root)) return null;
+
+        const date = git(['show', '-s', '--format=%cI', revision, '--']);
+        return Number.isFinite(Date.parse(date)) ? date : null
+    } catch {
+        return null
+    }
+}
+
+/**
  * @summary Assesses the selected Brain revision against a freshly fetched origin/dev. Failed fetches
  * and incomplete history stay unverified; cached refs never certify currency. The receipt records
  * build-time evidence only, with no checkout coordinates or remote error text.
@@ -959,6 +981,10 @@ export function stageOrganism({electronVersion, env = process.env, productRoot =
         stagedAt: new Date().toISOString()
     };
     buildInfo.owners.brain = {...buildInfo.owners.brain, revision: cut.brain, freshness};
+    for (const [role, root] of Object.entries({brain: roots.brainRoot, engine: roots.enginePackageRoot, product: roots.productRoot})) {
+        const owner = buildInfo.owners[role];
+        owner.committedAt = readCommitDate(root, owner.revision)
+    }
 
     // Pack-time-fresh instance config: template-current by construction, so the packaged first
     // boot never needs to WRITE into the (possibly read-only, translocated) resources dir. The

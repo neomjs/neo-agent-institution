@@ -420,6 +420,7 @@ test.describe('harness pack stage', () => {
             'fixturePlane.mjs',
             'fleetCapability.mjs',
             'fleetEventStream.mjs',
+            'installedBuild.mjs',
             'main.mjs',
             'mainLog.mjs',
             'operatorNotifications.mjs',
@@ -788,6 +789,8 @@ test.describe('harness pack stage', () => {
                     }
                 });
                 expect(info.owners.brain.revision).toBe(history.revision);
+                expect(info.owners.brain.committedAt).toBe(execFileSync('git', ['show', '-s', '--format=%cI', history.revision], {cwd: brain, encoding: 'utf8'}).trim());
+                expect(info.owners.engine.committedAt).toBeNull();
                 expect(info.owners.brain.freshness).toMatchObject(arm === 'offline'
                     ? {revision: history.revision, state: 'unverified', reason: 'fetch-failed'}
                     : {revision: history.revision, state: 'verified', behindBy: arm === 'override' ? 2 : 0, override: arm === 'override'});

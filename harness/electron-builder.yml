@@ -25,6 +25,7 @@ files:
     - fixturePlane.mjs
     - fleetCapability.mjs
     - fleetEventStream.mjs
+    - installedBuild.mjs
     - mainLog.mjs
     - operatorNotifications.mjs
     - packageSlots.mjs
