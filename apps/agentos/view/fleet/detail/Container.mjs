@@ -1,134 +1,27 @@
 import AgentConfigCard                      from './AgentConfigComponent.mjs';
 import Button                               from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import Container                            from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Controller                           from './Controller.mjs';
 import FamilyRail                           from '../shared/FamilyRailComponent.mjs';
+import FamilyTokens                         from '../../../util/FamilyTokens.mjs';
 import GitIdentityContainer                 from '../shared/GitIdentityContainer.mjs';
+import HarnessChoice                        from '../../../util/HarnessChoice.mjs';
 import Image                                from '../../../../../node_modules/neo.mjs/src/component/Image.mjs';
+import Participation                        from '../../../util/Participation.mjs';
 import ParticipationContainer               from './ParticipationContainer.mjs';
 import PublishSwitchComponent               from './PublishSwitchComponent.mjs';
-import PullRequestList                      from './PullRequestList.mjs';
-import RepositoryBodyContainer              from './RepositoryBodyContainer.mjs';
 import SeatCredentialContainer              from './SeatCredentialContainer.mjs';
-import SeatFamilyContainer                    from './SeatFamilyContainer.mjs';
+import SeatExitReason                       from '../../../util/SeatExitReason.mjs';
+import SeatFamilyContainer                  from './SeatFamilyContainer.mjs';
 import SeatModelContainer                   from './SeatModelContainer.mjs';
 import SeatRenameContainer                  from './SeatRenameContainer.mjs';
-import SeatRuntimeContainer                 from './SeatRuntimeContainer.mjs';
-import SeatSleepContainer                   from './SeatSleepContainer.mjs';
-import StateDot, {stateLabel, stateMeaning} from '../shared/StateDotComponent.mjs';
-import TabContainer                         from '../../../../../node_modules/neo.mjs/src/tab/Container.mjs';
-import ThoughtStreamBodyContainer           from './ThoughtStreamBodyContainer.mjs';
-import AgentFreshness                       from '../../../util/AgentFreshness.mjs';
-import Controller                           from './Controller.mjs';
-import FamilyTokens                         from '../../../util/FamilyTokens.mjs';
-import HarnessChoice                        from '../../../util/HarnessChoice.mjs';
-import HeldPullRequests                     from '../../../store/HeldPullRequests.mjs';
-import OpenWorkSeat                         from '../../../util/OpenWorkSeat.mjs';
-import Participation                        from '../../../util/Participation.mjs';
-import SeatExitReason                       from '../../../util/SeatExitReason.mjs';
 import SeatSessionFolder                    from '../../../util/SeatSessionFolder.mjs';
 import SeatSleep                            from '../../../util/SeatSleep.mjs';
 import SourceHealth                         from '../../../util/SourceHealth.mjs';
+import StateDot, {stateLabel, stateMeaning} from '../shared/StateDotComponent.mjs';
+import StatusPanesContainer                 from './StatusPanesContainer.mjs';
+import TabContainer                         from '../../../../../node_modules/neo.mjs/src/tab/Container.mjs';
 import Telltale                             from '../../../util/Telltale.mjs';
-
-/**
- * The SSOT drill-in panes (design §B3: "thought-stream, lane, repo, and PRs"), each with the honest
- * live cadence its freshness is judged against. `freshnessTtl` is the default window a pane's ledger
- * may override once its feed stamps one; the values are tunable, not contractual. A pane whose body
- * is more than its text names its own `body` config: the repository pane's is its own container, and the
- * pull requests pane holds the sentence an answer holding nothing renders, its Store-backed list joining
- * on the first resident shown; the thought stream pane's body is its own container too, its TTL twice the
- * 60 s cadence that reads it, so the pill never reads stale between two reads that landed.
- * @type {Object[]}
- */
-const PANES = [
-    {key: 'thought-stream', title: 'Thought stream', freshnessTtl: 120_000, body: {module: ThoughtStreamBodyContainer}},
-    {key: 'lane',           title: 'Current lane',   freshnessTtl: 300_000},
-    {key: 'repo',           title: 'Repository',     freshnessTtl: 300_000, body: {module: RepositoryBodyContainer}},
-    {key: 'prs',            title: 'Pull requests',  freshnessTtl: 300_000, body: {
-        ntype: 'container',
-        items: [{
-            ntype    : 'component',
-            cls      : ['fm-detail-prs-none'],
-            hidden   : true,
-            reference: 'prs-none',
-            text     : OpenWorkSeat.PANE_WORDS.none
-        }]
-    }}
-];
-
-/**
- * What each pane waits for while no source has answered for it, on the freshness pill's title —
- * each names the producer that owns the pane's fact, so an operator reads a gap, never a bug: the
- * thought stream waits for a Fleet server whose bridge serves recent turns (a bridge without the verb
- * fronts a server behind the Brain pin that added it), the lane waits for the roster row's lane stamp
- * (the latest lane claim per seat, one derivation for the card and this pane).
- * @type {Object<String, String>}
- */
-const AWAITING = {
-    'thought-stream': 'awaiting a Fleet server that serves recent turns — the bridge in hand carries no fleetRecentTurns verb',
-    lane            : 'awaiting the roster row\'s lane stamp — the latest lane claim per seat lands on the roster read',
-    repo            : 'awaiting the roster read — the repository pane reads the roster row'
-};
-
-/**
- * @summary One pane's config: a header (title + referenced freshness chip) over a referenced body.
- * Built from the {@link PANES} descriptor so the reference ids derive from the pane key.
- * @param {Object} pane A {@link PANES} entry.
- * @returns {Object}
- * @private
- */
-const paneConfig = pane => ({
-    ntype : 'container',
-    cls   : ['fm-detail-pane', `fm-detail-pane-${pane.key}`],
-    flex  : 'none',
-    layout: {ntype: 'vbox', align: 'stretch'},
-
-    items: [{
-        ntype: 'container',
-        cls  : ['fm-pane-head', 'fm-detail-pane-head'],
-        // The vbox stretch default otherwise gives this head `flex: 1 1 0%`, pinning its height
-        // below wrapped title/provenance content. The body owns the remaining vertical space.
-        flex  : 'none',
-        layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'},
-
-        items: [{
-            ntype: 'component',
-            cls  : ['fm-pane-title', 'fm-detail-pane-title'],
-            html : pane.title
-        }, {
-            ntype    : 'component',
-            flex     : 'none',
-            reference: `pane-${pane.key}-freshness`
-        }]
-    }, {
-        ntype    : 'component',
-        ...pane.body,
-        cls      : ['fm-detail-pane-body'],
-        reference: `pane-${pane.key}-body`
-    }, ...(pane.key === 'repo' ? repoPathAction() : [])]
-});
-
-/**
- * @summary The Repository pane's one action under its clone path: `Copy path`, and the unseen field
- * it copies from. The action stays hidden until the roster row reports a path.
- * @returns {Object[]}
- * @private
- */
-const repoPathAction = () => [{
-    module   : Button,
-    cls      : ['fm-detail-repo-copy'],
-    hidden   : true,
-    reference: 'detail-repo-copy',
-    text     : 'Copy path',
-    tooltip  : 'Copy the clone path',
-    ui       : 'ghost'
-}, {
-    // the copy source: an inert field the Copy action selects, unseen and unfocusable
-    ntype    : 'component',
-    cls      : ['fm-detail-repo-field'],
-    reference: 'detail-repo-field',
-    vdom     : {tag: 'input', 'aria-hidden': true, readonly: true, tabIndex: -1, type: 'text', value: ''}
-}];
 
 /**
  * The cockpit drill-in surface: one resident's detail — the identity header over the four SSOT
@@ -156,6 +49,7 @@ class AgentDetail extends Container {
         className: 'AgentOS.view.fleet.detail.Container',
         /**
          * @member {Neo.controller.Component} controller
+         * @reactive
          */
         controller: Controller,
         /**
@@ -194,13 +88,29 @@ class AgentDetail extends Container {
          * @reactive
          */
         fleetTenants_: null,
-        /** The shell's current profile identity, mirrored from the bound bridge. @member {String|null} boundProfileId_=null @reactive */
+        /**
+         * The shell's current profile identity, mirrored from the bound bridge.
+         * @member {String|null} boundProfileId_=null
+         * @reactive
+         */
         boundProfileId_: null,
-        /** The provider-hosted instance roster used to resolve the bound plane endpoint. @member {Neo.data.Store|null} instanceStore_=null @reactive */
+        /**
+         * The provider-hosted instance roster used to resolve the bound plane endpoint.
+         * @member {Neo.data.Store|null} instanceStore_=null
+         * @reactive
+         */
         instanceStore_: null,
-        /** Whether the installed shell owns the current plane binding. @member {Boolean} shellCustody_=false @reactive */
+        /**
+         * Whether the installed shell owns the current plane binding.
+         * @member {Boolean} shellCustody_=false
+         * @reactive
+         */
         shellCustody_: false,
-        /** The plane endpoint attached by the installed shell, or null for this machine. @member {String|null} shellPlaneBase_=null @reactive */
+        /**
+         * The plane endpoint attached by the installed shell, or null for this machine.
+         * @member {String|null} shellPlaneBase_=null
+         * @reactive
+         */
         shellPlaneBase_: null,
         /**
          * The drilled-in resident: an {@link AgentOS.model.FleetAgent} record (store-backed, live)
@@ -236,7 +146,11 @@ class AgentDetail extends Container {
          * @reactive
          */
         rosterObservedAt_: null,
-        /** @member {String|null} rosterState_=null Same-profile roster freshness (`'cold'|'live'|'stale'`). @reactive */
+        /**
+         * Same-profile roster freshness (`'cold'|'live'|'stale'`).
+         * @member {String|null} rosterState_=null
+         * @reactive
+         */
         rosterState_: null,
         /**
          * Injected wall-clock (ms) for freshness classification; `null` → the live `Date.now()`.
@@ -257,8 +171,9 @@ class AgentDetail extends Container {
          */
         layout: {ntype: 'vbox', align: 'stretch'},
         /**
-         * The empty state, the identity header, and the four SSOT panes (built from {@link PANES}).
+         * The empty state, the identity header, and the tabbed Status + Configuration body.
          * @member {Object[]} items
+         * @reactive
          */
         items: [{
             ntype    : 'component',
@@ -394,12 +309,9 @@ class AgentDetail extends Container {
             activeIndex: 0,
 
             items: [{
-                ntype    : 'container',
-                cls      : ['fm-detail-panes'],
+                module   : StatusPanesContainer,
                 header   : {text: 'Status'},
-                reference: 'detail-panes',
-                layout   : {ntype: 'vbox', align: 'stretch'},
-                items    : [{module: SeatRuntimeContainer, reference: 'seat-runtime', flex: 'none'}, {module: SeatSleepContainer, reference: 'seat-sleep', flex: 'none'}, ...PANES.map(paneConfig)]
+                reference: 'detail-panes'
             }, {
                 // object permanence (the S5 fork-1 ruling): per-agent CONFIGURATION belongs to the
                 // agent object, so it rides the detail as a tab. The card fires `configIntent`; THIS view owns the bridge
@@ -458,21 +370,33 @@ class AgentDetail extends Container {
     /** @summary Populate the header + panes once the anatomy exists (content is record-derived). */
     onConstructed(...args) {
         super.onConstructed(...args);
-        Object.assign(this.vdom, {role: 'region', 'aria-label': 'Agent detail'});
-        this.shellTools?.length && (this.getReference('detail-tabs').headerActions = this.shellTools);
-        this.getReference('detail-repo-copy').set({handler: 'onCopyRepoPath', handlerScope: this});
-        this.getReference('seat-sleep')?.on({sleepChanged: data => this.fire('seatSleepChanged', data)});
-        const configPane = this.getReference('config-pane');
+
+        let me         = this,
+            configPane = me.getReference('config-pane'),
+            panes      = me.getReference('detail-panes');
+
+        Object.assign(me.vdom, {role: 'region', 'aria-label': 'Agent detail'});
+        me.shellTools?.length && (me.getReference('detail-tabs').headerActions = me.shellTools);
+        me.getReference('seat-sleep')?.on({sleepChanged: data => me.fire('seatSleepChanged', data)});
 
         configPane?.set({
-            agentDefinitionsStore: this.agentDefinitions,
-            boundProfileId      : this.boundProfileId,
-            instanceStore       : this.instanceStore,
-            shellCustody        : this.shellCustody,
-            shellPlaneBase      : this.shellPlaneBase,
-            tenantStore         : this.fleetTenants
+            agentDefinitionsStore: me.agentDefinitions,
+            boundProfileId       : me.boundProfileId,
+            instanceStore        : me.instanceStore,
+            shellCustody         : me.shellCustody,
+            shellPlaneBase       : me.shellPlaneBase,
+            tenantStore          : me.fleetTenants
         });
-        this.applyRecord()
+
+        panes?.set({
+            now             : me.now,
+            paneLedgers     : me.paneLedgers,
+            recentTurns     : me.recentTurns,
+            rosterObservedAt: me.rosterObservedAt,
+            rosterState     : me.rosterState
+        });
+
+        me.applyRecord()
     }
 
     /**
@@ -524,7 +448,9 @@ class AgentDetail extends Container {
      * @protected
      */
     afterSetPaneLedgers(value, oldValue) {
-        this.isConstructed && this.record && this.applyPaneFreshness()
+        if (this.isConstructed) {
+            this.getReference('detail-panes').paneLedgers = value
+        }
     }
 
     /**
@@ -535,7 +461,9 @@ class AgentDetail extends Container {
      * @protected
      */
     afterSetRecentTurns(value, oldValue) {
-        this.isConstructed && this.record && this.applyPaneFreshness()
+        if (this.isConstructed) {
+            this.getReference('detail-panes').recentTurns = value
+        }
     }
 
     /**
@@ -546,14 +474,20 @@ class AgentDetail extends Container {
      * @protected
      */
     afterSetRosterObservedAt(value, oldValue) {
-        this.isConstructed && this.record && this.applyPaneFreshness()
+        if (this.isConstructed) {
+            this.getReference('detail-panes').rosterObservedAt = value
+        }
     }
 
-    /** @summary Relays same-profile roster freshness (`'stale'|'live'`) to SeatRuntimeContainer and SeatSleepContainer. @protected */
+    /**
+     * @summary Relays same-profile roster freshness (`'stale'|'live'`) to the Status tab container.
+     * @param {String|null} value
+     * @param {String|null} oldValue
+     * @protected
+     */
     afterSetRosterState(value, oldValue) {
         if (this.isConstructed) {
-            this.getReference('seat-runtime').rosterState = value;
-            this.getReference('seat-sleep').rosterState   = value
+            this.getReference('detail-panes').rosterState = value
         }
     }
 
@@ -565,11 +499,13 @@ class AgentDetail extends Container {
      * @protected
      */
     afterSetNow(value, oldValue) {
-        if (this.isConstructed && this.record) {
-            this.getReference('seat-runtime').now    = value;
-            this.getReference('seat-sleep').now      = value;
-            this.getReference('seat-credential').now = value;
-            this.applyPaneFreshness()
+        let me = this;
+
+        if (me.isConstructed) {
+            me.getReference('detail-panes').now = value;
+            if (me.record) {
+                me.getReference('seat-credential').now = value
+            }
         }
     }
 
@@ -648,8 +584,7 @@ class AgentDetail extends Container {
         // the configuration tab joins on the Fleet Registry key; a roster resident with no stored
         // definition renders the card's honest no-definition line, never a fabricated config
         me.applyConfigRecord();
-        me.getReference('seat-runtime').updateRecord(record, me.now, me.rosterState);
-        me.getReference('seat-sleep').updateRecord(record, me.now, me.rosterState);
+        me.getReference('detail-panes').updateRecord(record);
         me.controller.syncSeatRename(record);
 
         if (!record) {
@@ -680,9 +615,7 @@ class AgentDetail extends Container {
         me.getReference('detail-avatar').set({
             alt: record.displayName ?? agentId,
             src: record.avatarUrl ?? null
-        });
-
-        me.applyPaneFreshness()
+        })
     }
 
     /**
@@ -719,18 +652,12 @@ class AgentDetail extends Container {
     }
 
     /**
-     * @summary The Copy path action: the clone path goes to the clipboard through the main thread's
-     * selection of the unseen field, and the focus returns to the action.
-     * @param {Object} data The click; `detail` is 0 where the keyboard pressed the action
+     * @summary Copies the clone path via {@link AgentOS.view.fleet.detail.StatusPanesContainer#onCopyRepoPath}.
+     * @param {Object} [data] Click event payload; `detail` is 0 where the keyboard pressed the action.
+     * @returns {Promise<void>}
      */
-    async onCopyRepoPath(data) {
-        const me = this, copy = me.getReference('detail-repo-copy'), field = me.getReference('detail-repo-field'), {windowId} = me;
-
-        if (field.vdom.value) {
-            await Neo.main.DomAccess.selectNode({id: field.id, windowId});
-            await Neo.main.DomAccess.execCommand({command: 'copy', windowId});
-            copy.focus(copy.id, false, true, data?.detail ? 'pointer' : 'keyboard')
-        }
+    onCopyRepoPath(data) {
+        return this.getReference('detail-panes').onCopyRepoPath(data)
     }
 
     /**
@@ -814,176 +741,35 @@ class AgentDetail extends Container {
     }
 
     /**
-     * @summary Resolve what one pane's pill speaks for: its observation ledger and the descriptor
-     * of the source that answered, or did not.
-     *
-     * An explicit `paneLedgers` entry wins (a feed stamping the pane directly). Otherwise the pane's
-     * owning producer decides. The lane and repository panes read their roster-row source facts;
-     * wired facts observe at the roster admission instant, any other fact is the descriptor in the
-     * roster's own words, and a mount no roster read has reached says so. The pull-request pane reads
-     * the record's held open work: an answer observes at its own `observedAt` and stays stale while
-     * the producer says so, however recent; no answer says so in the resolver's words. The
-     * thought-stream pane's body resolves the cockpit's recent-turns answer for the seat shown.
-     * @param {String} key Pane key.
-     * @param {Object|null} explicitLedger The `paneLedgers` entry, if any.
-     * @param {Object} record The drilled-in FleetAgent record (never null here).
+     * @summary Resolves one pane's freshness source via {@link AgentOS.view.fleet.detail.StatusPanesContainer#resolvePaneSource}.
+     * @param {String|Object} key              Pane key or options object `{key, explicitLedger, record}`.
+     * @param {Object|null}   [explicitLedger] The `paneLedgers` entry, if any.
+     * @param {Object}        [record]         The drilled-in FleetAgent record.
      * @returns {{descriptor: (Object|null), ledger: (Object|null)}}
      * @protected
      */
     resolvePaneSource(key, explicitLedger, record) {
-        if (explicitLedger) {
-            return {descriptor: null, ledger: explicitLedger}
-        }
-
-        if (key === 'prs') {
-            const {openWorkHeld} = record;
-
-            return openWorkHeld
-                ? {descriptor: null, ledger: {observedAt: openWorkHeld.observedAt, stale: openWorkHeld.stale}}
-                : {descriptor: {state: 'not observed', reason: OpenWorkSeat.PANE_WORDS.unanswered}, ledger: null}
-        }
-
-        if (key === 'thought-stream') {
-            return ThoughtStreamBodyContainer.resolveSource(record, this.recentTurns)
-        }
-
-        if (key !== 'repo' && key !== 'lane') {
-            return {descriptor: null, ledger: null}
-        }
-
-        const fact = SourceHealth.normalizeFleetSources(record.sources)[key === 'lane' ? 'lane' : 'repoStatus'];
-        const axis = key === 'lane' ? 'lane claim' : 'repository';
-
-        if (fact.state !== 'wired') {
-            // the roster's own words when it carried any; a row with no fact is normalized to
-            // not-wired without one, and that absence is the reason
-            return {descriptor: {state: fact.state.replace(/-/g, ' '), reason: fact.reason || `the roster row carried no ${axis} fact`}, ledger: null}
-        }
-
-        return Number.isFinite(this.rosterObservedAt)
-            ? {descriptor: fact, ledger: {observedAt: new Date(this.rosterObservedAt).toISOString()}}
-            : {descriptor: {state: 'unobserved', reason: 'no roster read has landed in this mount'}, ledger: null}
+        return this.getReference('detail-panes').resolvePaneSource(
+            Neo.isObject(key) ? key : {explicitLedger, key, record}
+        )
     }
 
     /**
-     * @summary Render each pane's freshness chip + body content, honestly.
-     *
-     * Every pane header shows its observation freshness — timestamped `fresh`/`stale`/`lost` from
-     * its source's ledger — or the source's own answer when it did not observe: `<state> — <reason>`
-     * in the producer's words (never a generic "source not wired" once a reason exists), or
-     * `unobserved` with what the pane waits for on the pill's title while no source has answered
-     * at all. Never a silently-current claim.
+     * @summary Renders each pane's freshness chip and body via {@link AgentOS.view.fleet.detail.StatusPanesContainer#applyPaneFreshness}.
      * @protected
      */
     applyPaneFreshness() {
-        let me      = this,
-            record  = me.record,
-            ledgers = me.paneLedgers ?? {},
-            now     = me.now ?? Date.now();
-
-        PANES.forEach(pane => {
-            const
-                {descriptor, ledger} = me.resolvePaneSource(pane.key, ledgers[pane.key] ?? null, record),
-                merged               = ledger ? {freshnessTtl: pane.freshnessTtl, ...ledger} : null,
-                answered             = !ledger && descriptor,
-                {cls, label}         = answered
-                    ? {
-                        cls  : ['fm-freshness', descriptor.state === 'degraded' ? 'is-stale' : 'is-unobserved'],
-                        label: `${descriptor.state} — ${descriptor.reason || 'no reason given'}`
-                    }
-                    : AgentFreshness.describePaneFreshness(AgentFreshness.classifyPaneFreshness(merged, now)),
-                // .text (never .html): reasons cross a process boundary before they reach here, so
-                // they must be escaped text, never interpreted markup — no injection surface
-                freshnessChip        = me.getReference(`pane-${pane.key}-freshness`);
-
-            freshnessChip.set({cls, text: label});
-            // the pill's title carries what the pill cannot show in full: the awaiting truth while
-            // no source answered, the whole answer when a producer's reason elides at rail width
-            // (one provenance pill per section); an attribute string is inert, like every text node
-            freshnessChip.vdom.title = ledger ? null : answered ? label : AWAITING[pane.key];
-            freshnessChip.update();
-
-            me.renderPaneBody(pane.key, record)
-        })
+        return this.getReference('detail-panes').applyPaneFreshness()
     }
 
     /**
-     * @summary The honest body content for one pane from the record's known facts.
-     *
-     * The lane pane renders the lane line with its claim age when its source is wired, plus the
-     * independent open-lane count. The repository pane hands the record to its
-     * {@link AgentOS.view.fleet.detail.RepositoryBodyContainer} and shows the path's Copy action only while
-     * a path is reported.
-     * The pull requests pane loads the seat's held pull requests, worst first, into its list's Store,
-     * or says it holds none; without an answer it renders nothing, since its pill says so. The
-     * list re-words its rows' ages at the pane's clock. The thought-stream pane hands the record, the
-     * cockpit's recent-turns answer and the clock to its body, which renders the seat's turns the same way.
-     * @param {String} key Pane key.
+     * @summary Renders one pane's body via {@link AgentOS.view.fleet.detail.StatusPanesContainer#renderPaneBody}.
+     * @param {String} key    Pane key.
      * @param {Object} record The drilled-in FleetAgent record (never null here).
      * @protected
      */
     renderPaneBody(key, record) {
-        const body = this.getReference(`pane-${key}-body`);
-
-        if (key === 'repo') {
-            const
-                repoPath = typeof record.repoPath === 'string' && record.repoPath ? record.repoPath : null,
-                field    = this.getReference('detail-repo-field');
-
-            // a roster read changes the record's fields without changing its identity
-            body.record === record ? body.refresh() : body.record = record;
-
-            this.getReference('detail-repo-copy').hidden = repoPath === null;
-
-            if (field.vdom.value !== (repoPath ?? '')) {
-                field.vdom.value = repoPath ?? '';
-                field.update()
-            }
-            return
-        }
-
-        if (key === 'lane') {
-            const
-                laneSource = SourceHealth.normalizeFleetSources(record.sources).lane,
-                wired     = laneSource.state === 'wired',
-                claimedMs = typeof record.laneClaimedAt === 'string' ? Date.parse(record.laneClaimedAt) : NaN,
-                claimAge  = Number.isFinite(claimedMs)
-                    ? AgentFreshness.formatAge((this.now ?? Date.now()) - claimedMs)
-                    : null,
-                laneLine  = record.laneLine || 'no current lane reported',
-                laneCount = Number.isInteger(record.openLaneCount) && record.openLaneCount > 0 ? record.openLaneCount : null,
-                countText = laneCount === null ? '' : ` · ${laneCount} open ${laneCount === 1 ? 'lane' : 'lanes'}`,
-                lineText  = wired
-                    ? record.laneLine ? `${record.laneLine}${claimAge ? ` · claimed ${claimAge}` : ''}` : 'no lane claimed'
-                    : laneLine;
-
-            body.text = `${lineText}${countText}`;
-            return
-        }
-
-        if (key === 'prs') {
-            const
-                {openWorkHeld} = record,
-                holds          = openWorkHeld?.rows.length > 0,
-                // built for the first resident shown, so an idle cockpit carries no list
-                list           = this.getReference('pr-list') ?? body.insert(0, {
-                    module   : PullRequestList,
-                    hidden   : !holds,
-                    reference: 'pr-list',
-                    store    : {module: HeldPullRequests}
-                });
-
-            list.store.data = openWorkHeld?.rows ?? [];
-            list.now        = this.now ?? Date.now();
-            list.hidden     = !holds;
-
-            this.getReference('prs-none').hidden = !openWorkHeld || holds;
-            return
-        }
-
-        if (key === 'thought-stream') {
-            body.set({answer: this.recentTurns, now: this.now ?? Date.now(), record})
-        }
+        return this.getReference('detail-panes').renderPaneBody(key, record)
     }
 }
 
