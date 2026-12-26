@@ -249,7 +249,7 @@ apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
 
 apps/agentos/util/CockpitPaneCatalog.mjs
-    c9d38ec4161cc152df24eb25a1da35917348016a
+    a2cea04b51d35857009d1c1a198161e81fb4d074
 
 apps/agentos/util/CockpitPerspectives.mjs
     3ed04a7ad2f738a1c382921a51a807516d906e7a

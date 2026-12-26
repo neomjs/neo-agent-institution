@@ -6,13 +6,13 @@ setup({
     }
 });
 
-import {test, expect}       from '@playwright/test';
-import Neo                  from '../../../../../../node_modules/neo.mjs/src/Neo.mjs';
-import * as core            from '../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
+import {test, expect}        from '@playwright/test';
+import Neo                   from '../../../../../../node_modules/neo.mjs/src/Neo.mjs';
+import * as core             from '../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import '../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
-import Authoring            from '../../../../../../node_modules/neo.mjs/src/dashboard/dock/model/Authoring.mjs';
-import Component            from '../../../../../../node_modules/neo.mjs/src/component/Base.mjs';
-import WorkspaceDocument    from '../../../../../../node_modules/neo.mjs/src/dashboard/dock/model/WorkspaceDocument.mjs';
+import Authoring             from '../../../../../../node_modules/neo.mjs/src/dashboard/dock/model/Authoring.mjs';
+import Component             from '../../../../../../node_modules/neo.mjs/src/component/Base.mjs';
+import WorkspaceDocument     from '../../../../../../node_modules/neo.mjs/src/dashboard/dock/model/WorkspaceDocument.mjs';
 import CockpitPaneCatalog    from '../../../../../../apps/agentos/util/CockpitPaneCatalog.mjs';
 import CockpitPerspectives   from '../../../../../../apps/agentos/util/CockpitPerspectives.mjs';
 import CockpitStateProvider  from '../../../../../../apps/agentos/view/fleet/cockpit/StateProvider.mjs';
@@ -39,40 +39,27 @@ const EXPECTED_IDS = [
 const SHIPPED = shippedDockDocument();
 
 test.describe('AgentOS.util.CockpitPaneCatalog', () => {
-    test('registers as a Neo.core.Base singleton and exposes frozen catalog metadata shared with FleetCockpit', () => {
+    test('registers as a Neo.core.Base singleton and exposes frozen catalog policy shared with FleetCockpit', () => {
         expect(CockpitPaneCatalog.className).toBe('AgentOS.util.CockpitPaneCatalog');
         expect(CockpitPaneCatalog.singleton).toBe(true);
         expect(CockpitPaneCatalog instanceof core.Base).toBe(true);
 
-        const idsA = CockpitPaneCatalog.getPaneIds(),
-              idsB = CockpitPaneCatalog.getPaneIds();
-
-        expect(idsA).toEqual(EXPECTED_IDS);
-        expect(idsA).not.toBe(idsB);
-        idsA.push('mutated');
-        expect(CockpitPaneCatalog.getPaneIds()).toEqual(EXPECTED_IDS);
-
         expect(Object.isFrozen(CockpitPaneCatalog.paneStores)).toBe(true);
         expect(FleetCockpit.paneStores).toBe(CockpitPaneCatalog.paneStores);
-        expect(CockpitPaneCatalog.getPaneStores('fleet')).toEqual({
-            mergeQueueStore: 'fleetAwaitingMerge',
-            peerStore      : 'externalPeers'
+        expect(CockpitPaneCatalog.paneStores).toEqual({
+            defineAgent: {instanceStore: 'fleetInstances'},
+            detail     : {agentDefinitions: 'agentDefinitions', fleetTenants: 'fleetTenants', instanceStore: 'fleetInstances'},
+            fleet      : {mergeQueueStore: 'fleetAwaitingMerge', peerStore: 'externalPeers'}
         });
-        expect(CockpitPaneCatalog.getPaneStores('detail')).toEqual({
-            agentDefinitions: 'agentDefinitions',
-            fleetTenants    : 'fleetTenants',
-            instanceStore   : 'fleetInstances'
-        });
-        expect(CockpitPaneCatalog.getPaneStores('defineAgent')).toEqual({
-            instanceStore: 'fleetInstances'
-        });
-        expect(CockpitPaneCatalog.getPaneStores('stream')).toBeNull();
-        expect(CockpitPaneCatalog.getPaneStores('constructor')).toBeNull();
-        expect(CockpitPaneCatalog.getPaneStores('__proto__')).toBeNull();
-        expect(CockpitPaneCatalog.getPaneStores(null)).toBeNull()
+
+        expect(Object.isFrozen(CockpitPaneCatalog.preservedItemIds)).toBe(true);
+        expect(CockpitPaneCatalog.preservedItemIds).toEqual(['detail', 'perspectives', 'defineAgent', 'wakeRoutes']);
+
+        expect(Object.isFrozen(CockpitPaneCatalog.unscopedListenerItemIds)).toBe(true);
+        expect(CockpitPaneCatalog.unscopedListenerItemIds).toEqual(['fleet', 'defineAgent'])
     });
 
-    test('declare() builds fresh descriptors that lower node-for-node to the shipped Overview dock document', () => {
+    test('declare() returns fresh per-call pane literals that lower node-for-node to the shipped Overview dock document', async () => {
         const panesA = CockpitPaneCatalog.declare(),
               panesB = CockpitPaneCatalog.declare();
 
@@ -85,6 +72,53 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
         expect(document).toEqual(SHIPPED);
         expect(WorkspaceDocument.validate(document)).toEqual([]);
 
+        // Closable, autoHidden, eager/lazy module, binding, and listener contracts
+        expect(panesA.fleet.closable).toBe(false);
+        expect('autoHidden' in panesA.fleet).toBe(false);
+        expect(panesA.fleet.module.config?.className).toBe('AgentOS.view.fleet.roster.Container');
+        expect(Object.keys(panesA.fleet.bind).sort()).toEqual([
+            'adapterState',
+            'daemonFault',
+            'harnessGenerations',
+            'openWork',
+            'planeAdmission',
+            'presenceCapability',
+            'stageOutcome',
+            'store'
+        ]);
+        expect(panesA.fleet.listeners).toEqual({
+            addAgentRequest: 'onAddAgentRequest',
+            agentSelect    : 'onAgentSelect',
+            stageRequest   : 'onStageRequest'
+        });
+
+        expect(panesA.detail.closable).toBe(false);
+        expect(panesA.detail.autoHidden).toBe(true);
+        expect(panesA.detail.module.config?.className).toBe('AgentOS.view.fleet.detail.Container');
+        expect(panesA.detail.listeners).toEqual({
+            lifecycleIntent : 'onAgentLifecycleIntent',
+            seatRenamed     : 'onSeatRenamed',
+            seatSleepChanged: 'loadRoster'
+        });
+
+        expect('closable' in panesA.stream).toBe(false);
+        expect('autoHidden' in panesA.stream).toBe(false);
+        expect(panesA.stream.module.config?.className).toBe('AgentOS.view.fleet.activity.Container');
+
+        for (const [id, expectedClass] of [
+            ['perspectives', 'AgentOS.view.fleet.perspectives.Container'],
+            ['defineAgent',  'AgentOS.view.fleet.instances.AddAgentForm'],
+            ['wakeRoutes',   'AgentOS.view.fleet.wake.Container']
+        ]) {
+            expect('closable' in panesA[id], id).toBe(false);
+            expect(panesA[id].autoHidden, id).toBe(true);
+            expect(typeof panesA[id].module, id).toBe('function');
+            expect(panesA[id].module.config, id).toBeUndefined();
+            const loaded = await panesA[id].module();
+
+            expect(loaded.default?.config?.className, id).toBe(expectedClass)
+        }
+
         // Mutating one returned catalog never aliases a subsequent declaration
         panesA.fleet.header.text      = 'Mutated';
         panesA.fleet.listeners.custom = 'onCustom';
@@ -93,34 +127,6 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
         expect(panesB.fleet.header.text).toBe('Fleet');
         expect(panesB.fleet.listeners.custom).toBeUndefined();
         expect(panesB.fleet.bind.extra).toBeUndefined()
-    });
-
-    test('buildPaneDescriptor() enforces closable, autoHidden, eager/lazy module contracts, and fails closed on unknown keys', () => {
-        const detail = CockpitPaneCatalog.buildPaneDescriptor('detail'),
-              fleet  = CockpitPaneCatalog.buildPaneDescriptor('fleet'),
-              stream = CockpitPaneCatalog.buildPaneDescriptor('stream'),
-              wake   = CockpitPaneCatalog.buildPaneDescriptor('wakeRoutes');
-
-        expect(fleet.closable).toBe(false);
-        expect('autoHidden' in fleet).toBe(false);
-        expect(fleet.module.config?.className).toBe('AgentOS.view.fleet.roster.Container');
-
-        expect(detail.closable).toBe(false);
-        expect(detail.autoHidden).toBe(true);
-        expect(detail.module.config?.className).toBe('AgentOS.view.fleet.detail.Container');
-
-        expect('closable' in stream).toBe(false);
-        expect('autoHidden' in stream).toBe(false);
-        expect(stream.module.config?.className).toBe('AgentOS.view.fleet.activity.Container');
-
-        expect('closable' in wake).toBe(false);
-        expect(wake.autoHidden).toBe(true);
-        expect(typeof wake.module).toBe('function');
-        expect(wake.module.config).toBeUndefined();
-
-        for (const bad of ['ghost', '', 'constructor', 'toString', '__proto__', null, undefined, 42]) {
-            expect(CockpitPaneCatalog.buildPaneDescriptor(bad), String(bad)).toBeNull()
-        }
     });
 
     test('buildVesselPlaceholder() resolves label fallback order: item.title -> item.reference -> itemId', () => {
@@ -144,63 +150,11 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
         }).html).toBe('memories is open in its own window')
     });
 
-    test('lookup and normalization helpers resolve every declared pane and reject unknown or inherited keys', () => {
-        for (const [itemId, record] of Object.entries(SHIPPED.items)) {
-            expect(CockpitPaneCatalog.hasPane(itemId), itemId).toBe(true);
-            expect(CockpitPaneCatalog.getPaneReference(itemId), itemId).toBe(record.reference);
-            expect(CockpitPaneCatalog.getPaneTitle(itemId), itemId).toBe(record.title);
-            expect(CockpitPaneCatalog.findItemIdByReference(record.reference), record.reference).toBe(itemId);
-            expect(CockpitPaneCatalog.findItemIdByReference(`  ${record.reference}  `)).toBe(itemId);
-            expect(CockpitPaneCatalog.normalizePaneId(itemId)).toBe(itemId);
-            expect(CockpitPaneCatalog.normalizePaneId(` ${itemId} `)).toBe(itemId);
-            expect(CockpitPaneCatalog.normalizePaneId(` ${record.reference} `)).toBe(itemId);
-
-            const meta = CockpitPaneCatalog.getPaneMetadata(itemId);
-
-            expect(meta).toEqual({
-                autoHidden: record.autoHidden === true,
-                closable  : record.closable !== false,
-                reference : record.reference,
-                title     : record.title
-            });
-
-            // Returned metadata copy is isolated from internal catalog config
-            meta.title = 'Tampered';
-            expect(CockpitPaneCatalog.getPaneTitle(itemId)).toBe(record.title)
-        }
-
-        for (const bad of ['unknown', '', '   ', 'constructor', '__proto__', 'valueOf', null, undefined, 123]) {
-            expect(CockpitPaneCatalog.hasPane(bad), `hasPane(${String(bad)})`).toBe(false);
-            expect(CockpitPaneCatalog.getPaneMetadata(bad), `getPaneMetadata(${String(bad)})`).toBeNull();
-            expect(CockpitPaneCatalog.getPaneReference(bad), `getPaneReference(${String(bad)})`).toBeNull();
-            expect(CockpitPaneCatalog.getPaneTitle(bad), `getPaneTitle(${String(bad)})`).toBeNull();
-            expect(CockpitPaneCatalog.findItemIdByReference(bad), `findItemIdByReference(${String(bad)})`).toBeNull();
-            expect(CockpitPaneCatalog.normalizePaneId(bad), `normalizePaneId(${String(bad)})`).toBeNull()
-        }
-    });
-
-    test('preserved-item and controller-scope policy helpers enforce rail and listener boundaries', () => {
-        expect(CockpitPaneCatalog.preservedItemIds).toEqual(['detail', 'perspectives', 'defineAgent', 'wakeRoutes']);
-
-        for (const id of ['detail', 'perspectives', 'defineAgent', 'wakeRoutes']) {
-            expect(CockpitPaneCatalog.isPreservedItemId(id), id).toBe(true)
-        }
-
-        for (const id of ['fleet', 'stream', 'memories', 'tasks', 'operator', 'catchUp', 'goldenPath', 'ghost', null]) {
-            expect(CockpitPaneCatalog.isPreservedItemId(id), String(id)).toBe(false)
-        }
-
+    test('resolvePreservedItemIds() returns only declared preserved rail ids present in dockModel', () => {
         expect(CockpitPaneCatalog.resolvePreservedItemIds(SHIPPED)).toEqual(['detail', 'perspectives', 'defineAgent', 'wakeRoutes']);
-        expect(CockpitPaneCatalog.resolvePreservedItemIds({items: {wakeRoutes: {}, detail: {}}})).toEqual(['detail', 'wakeRoutes']);
+        expect(CockpitPaneCatalog.resolvePreservedItemIds({items: {wakeRoutes: {}, detail: {}, fleet: {}}})).toEqual(['detail', 'wakeRoutes']);
         expect(CockpitPaneCatalog.resolvePreservedItemIds(null)).toEqual([]);
-        expect(CockpitPaneCatalog.resolvePreservedItemIds({})).toEqual([]);
-
-        expect(CockpitPaneCatalog.requiresControllerScope('fleet')).toBe(false);
-        expect(CockpitPaneCatalog.requiresControllerScope('defineAgent')).toBe(false);
-
-        for (const id of ['stream', 'memories', 'tasks', 'operator', 'catchUp', 'goldenPath', 'detail', 'perspectives', 'wakeRoutes']) {
-            expect(CockpitPaneCatalog.requiresControllerScope(id), id).toBe(true)
-        }
+        expect(CockpitPaneCatalog.resolvePreservedItemIds({})).toEqual([])
     });
 
     test('normalizeRestoredDocument() retires undeclared panes, enforces fleet presence and closable policy without mutating input', () => {
@@ -323,7 +277,7 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
             expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: 'wakeRoutes'})).toEqual({snapshot: {count: 2}});
             expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: 'tasks'})).toEqual({snapshot: {items: [{id: 't1'}]}});
 
-            for (const unseeded of ['perspectives', 'defineAgent', 'goldenPath', 'unknown', 'constructor', null]) {
+            for (const unseeded of ['perspectives', 'defineAgent', 'goldenPath', 'unknown', 'constructor', '__proto__', null]) {
                 expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: unseeded}), String(unseeded)).toBeNull()
             }
         } finally {
@@ -331,7 +285,7 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
         }
     });
 
-    test('seedCandidate() merges stores and seeds onto plain configs, scopes controller listeners, and passes live instances through untouched', () => {
+    test('seedCandidate() merges stores and seeds onto plain configs, scopes controller listeners except unscoped panes, and passes live instances through untouched', () => {
         const
             controller     = {id: 'ctrl-1', tasksSnapshot: {count: 3}},
             storeToken     = {id: 'store-1'},
@@ -358,6 +312,31 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
             expect(seededTasks.listeners).toEqual({scope: controller, tasksRequest: 'onTasksRequest'});
             expect(seededTasks.listeners).not.toBe(taskListeners);
             expect(taskListeners.scope).toBeUndefined();
+
+            // Non-unscoped panes receive controller scope without mutating the source map
+            for (const scopedId of ['stream', 'memories', 'operator', 'catchUp', 'goldenPath', 'detail', 'perspectives', 'wakeRoutes']) {
+                const listeners = {ping: 'onPing'},
+                      seeded    = CockpitPaneCatalog.seedCandidate({
+                          candidate: {listeners, reference: scopedId},
+                          host     : {
+                              buildDetailWindowToggle  : () => ({}),
+                              buildMemoriesWindowToggle: () => ({}),
+                              detailRecord             : null,
+                              getController            : () => ({
+                                  buildActivityActorDirectory  : () => ({}),
+                                  buildCatchUpPartitionOptions : () => [],
+                                  buildOperatorRecipientOptions: () => []
+                              }),
+                              getStateProvider         : () => null,
+                              resolvePaneStores        : () => null,
+                              windowId                 : 'missing'
+                          },
+                          itemId: scopedId
+                      });
+
+                expect(seeded.listeners.scope, scopedId).toBeDefined();
+                expect(listeners.scope, scopedId).toBeUndefined()
+            }
 
             const seededFleet = CockpitPaneCatalog.seedCandidate({
                 candidate: {listeners: fleetListeners, reference: 'fleet-grid'},

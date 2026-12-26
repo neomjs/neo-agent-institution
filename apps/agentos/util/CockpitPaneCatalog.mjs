@@ -12,67 +12,20 @@ import TasksPane           from '../view/fleet/tasks/Container.mjs';
 import {boundAgentOsBind}  from '../view/fleet/instances/MenuList.mjs';
 
 /**
- * @summary The Fleet Cockpit's dock-pane catalog: static pane metadata, dock-pane descriptor
- * builders, instance-bound pane seed builders, and pure lookup and normalization helpers.
+ * @summary The Fleet Cockpit's dock-pane catalog: declared pane configs, instance-bound pane
+ * seed builders, vessel stand-in descriptors, restored-document catalog normalization, and
+ * rail-preservation policy.
  *
  * Keeps `AgentOS.view.fleet.cockpit.Container` focused on dock-workspace orchestration while
- * preserving one authoritative catalog of pane references, titles, closability, auto-hide
- * posture, provider-hosted store wiring, and rail-preservation policy. Every descriptor builder
- * returns fresh objects so independent cockpit instances never alias mutable bindings or listener
- * maps.
+ * preserving one authoritative catalog of pane configs, provider-hosted store wiring, and
+ * rail-preservation policy. {@link #declare} returns fresh literal objects on every call so
+ * independent cockpit instances never alias mutable bindings or listener maps.
  *
  * @class AgentOS.util.CockpitPaneCatalog
  * @extends Neo.core.Base
  * @singleton
  */
 class CockpitPaneCatalog extends Base {
-    /**
-     * Per-pane instance seed builders keyed by stable dock item id, defined once so
-     * {@link #buildPaneSeeds} allocates no closures per lookup.
-     * @member {Object<String, Function>} seedBuilders
-     * @protected
-     * @static
-     */
-    static seedBuilders = Object.freeze({
-        catchUp: ({controller}) => ({
-            markOutcome     : controller.catchUpMarkOutcome,
-            partitionOptions: controller.buildCatchUpPartitionOptions(),
-            snapshot        : controller.catchUpSnapshot
-        }),
-        detail: ({controller, host}) => ({
-            recentTurns     : controller.recentTurnsReader?.snapshot ?? null,
-            record          : host.detailRecord,
-            rosterObservedAt: controller.rosterObservedAt,
-            rosterState     : host.getStateProvider?.()?.getData?.('gridAdapterState') ?? null,
-            shellTools      : [host.buildDetailWindowToggle()]
-        }),
-        fleet: ({host}) => ({
-            stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[host?.windowId] || Neo.config)
-        }),
-        memories: ({controller, host}) => ({
-            activeAgent  : controller.memoriesTarget ?? controller.memoriesSnapshot?.target ?? null,
-            drillSession : controller.memoriesDrillSession,
-            drillSnapshot: controller.memoriesDrillSnapshot,
-            shellTools   : [host.buildMemoriesWindowToggle()],
-            snapshot     : controller.memoriesSnapshot
-        }),
-        operator: ({controller}) => ({
-            identityPosture : controller.operatorIdentityPosture,
-            recipientOptions: controller.buildOperatorRecipientOptions(),
-            record          : controller.operatorRecord,
-            snapshot        : controller.operatorSnapshot
-        }),
-        stream: ({controller}) => ({
-            actorDirectory: controller.buildActivityActorDirectory()
-        }),
-        tasks: ({controller}) => ({
-            snapshot: controller.tasksSnapshot
-        }),
-        wakeRoutes: ({controller}) => ({
-            snapshot: controller.wakeRoutesSnapshot
-        })
-    })
-
     static config = {
         /**
          * @member {String} className='AgentOS.util.CockpitPaneCatalog'
@@ -80,187 +33,12 @@ class CockpitPaneCatalog extends Base {
          */
         className: 'AgentOS.util.CockpitPaneCatalog',
         /**
-         * Single authoritative pane definition table keyed by stable dock item id. Every entry
-         * pairs static catalog metadata (`autoHidden`, `closable`, `reference`, `title`) with its
-         * view module, provider bindings, and string listener map.
-         * @member {Object<String, Object>} paneDefinitions
-         * @protected
-         */
-        paneDefinitions: Object.freeze({
-            catchUp: Object.freeze({
-                autoHidden: false,
-                closable  : true,
-                listeners : Object.freeze({
-                    historyRequest     : 'onCatchUpHistoryRequest',
-                    liveSurfaceRequest : 'onCatchUpLiveSurfaceRequest',
-                    markCaughtUpRequest: 'onCatchUpMarkRequest'
-                }),
-                module    : CatchUpPane,
-                reference : 'catch-up',
-                title     : 'Catch up'
-            }),
-            defineAgent: Object.freeze({
-                autoHidden: true,
-                bind      : Object.freeze({...boundAgentOsBind}),
-                closable  : true,
-                listeners : Object.freeze({agentDefinitionAccepted: 'up.onAgentDefinitionAccepted'}),
-                module    : () => import('../view/fleet/instances/AddAgentForm.mjs'),
-                reference : 'define-agent',
-                title     : 'Add agent'
-            }),
-            detail: Object.freeze({
-                // Eager by contract: the vessel layer adopts and re-adopts this live instance
-                // synchronously across park, window, and reattach transitions.
-                autoHidden: true,
-                bind      : Object.freeze({...boundAgentOsBind, rosterState: data => data.gridAdapterState}),
-                closable  : false,
-                listeners : Object.freeze({
-                    lifecycleIntent : 'onAgentLifecycleIntent',
-                    seatRenamed     : 'onSeatRenamed',
-                    seatSleepChanged: 'loadRoster'
-                }),
-                module    : AgentDetail,
-                reference : 'agent-detail',
-                title     : 'Agent detail'
-            }),
-            fleet: Object.freeze({
-                autoHidden: false,
-                bind      : Object.freeze({
-                    adapterState      : data => data.gridAdapterState,
-                    daemonFault       : data => data.daemonFault,
-                    harnessGenerations: data => data.harnessGenerations,
-                    openWork          : data => data.openWork,
-                    planeAdmission    : data => data.planeAdmission,
-                    presenceCapability: data => data.presenceCapability,
-                    stageOutcome      : data => data.stageLaunch,
-                    store             : 'stores.fleetRoster'
-                }),
-                closable  : false,
-                listeners : Object.freeze({
-                    addAgentRequest: 'onAddAgentRequest',
-                    agentSelect    : 'onAgentSelect',
-                    stageRequest   : 'onStageRequest'
-                }),
-                module    : FleetGrid,
-                reference : 'fleet-grid',
-                title     : 'Fleet'
-            }),
-            goldenPath: Object.freeze({
-                autoHidden: false,
-                bind      : Object.freeze({envelope: data => data.goldenPathEnvelope}),
-                closable  : true,
-                listeners : Object.freeze({goldenPathRequest: 'onGoldenPathRequest'}),
-                module    : GoldenPathPane,
-                reference : 'golden-path',
-                title     : 'Golden Path'
-            }),
-            memories: Object.freeze({
-                autoHidden: false,
-                closable  : true,
-                listeners : Object.freeze({
-                    memoriesRequest     : 'onMemoriesRequest',
-                    sessionDetailClosed : 'onSessionDetailClosed',
-                    sessionDetailRequest: 'onSessionDetailRequest'
-                }),
-                module    : MemoriesPane,
-                reference : 'memories',
-                title     : 'Memories'
-            }),
-            operator: Object.freeze({
-                autoHidden: false,
-                bind      : Object.freeze({questionCount: data => data.questions}),
-                closable  : true,
-                listeners : Object.freeze({
-                    approvePublishRequest: 'onOperatorApprovePublish',
-                    compose              : 'onOperatorCompose',
-                    dropPublishRequest   : 'onOperatorDropPublish',
-                    editPublishRequest   : 'onOperatorEditPublish',
-                    inboxPageRequest     : 'onOperatorInboxPageRequest',
-                    markReadRequest      : 'onOperatorMarkRead',
-                    messageOpen          : 'onOperatorMessageOpen',
-                    openPublishSwitch    : 'onOperatorOpenPublishSwitch',
-                    resolveRequest       : 'onOperatorResolve'
-                }),
-                module    : OperatorMailbox,
-                reference : 'operator-mailbox',
-                title     : 'Mailbox'
-            }),
-            perspectives: Object.freeze({
-                autoHidden: true,
-                bind      : Object.freeze({
-                    activePerspective: data => data.dock.perspective.active,
-                    perspectives     : data => data.perspectives
-                }),
-                closable  : true,
-                listeners : Object.freeze({perspectiveRequest: 'onPerspectiveRequest'}),
-                module    : () => import('../view/fleet/perspectives/Container.mjs'),
-                reference : 'perspectives',
-                title     : 'Perspectives'
-            }),
-            stream: Object.freeze({
-                autoHidden: false,
-                bind      : Object.freeze({
-                    adapterState    : data => data.streamAdapterState,
-                    counts          : data => data.activityCounts,
-                    guidance        : data => data.activityGuidance,
-                    historyExhausted: data => data.streamHistoryExhausted,
-                    mode            : data => data.activityMode,
-                    observation     : data => data.activityObservation,
-                    store           : 'stores.fleetActivityEvents'
-                }),
-                closable  : true,
-                listeners : Object.freeze({
-                    historyRequest: 'onActivityHistoryRequest',
-                    messageOpen   : 'onActivityMessageOpen',
-                    modeChange    : 'onActivityModeChange'
-                }),
-                module    : ActivityStream,
-                reference : 'activity-stream',
-                title     : 'Activity'
-            }),
-            tasks: Object.freeze({
-                autoHidden: false,
-                closable  : true,
-                listeners : Object.freeze({tasksRequest: 'onTasksRequest'}),
-                module    : TasksPane,
-                reference : 'tasks',
-                title     : 'Tasks'
-            }),
-            wakeRoutes: Object.freeze({
-                autoHidden: true,
-                bind      : Object.freeze({viewerWake: data => data.viewerWake}),
-                closable  : true,
-                listeners : Object.freeze({wakeRoutesRequest: 'onWakeRoutesRequest'}),
-                module    : () => import('../view/fleet/wake/Container.mjs'),
-                reference : 'wakeRoutes',
-                title     : 'Wake routes'
-            })
-        }),
-        /**
          * @member {Boolean} singleton=true
          * @protected
          */
         singleton: true
     }
 
-    /**
-     * Canonical declaration order of cockpit pane item ids.
-     * @member {String[]} paneOrder
-     * @protected
-     */
-    paneOrder = Object.freeze([
-        'fleet',
-        'stream',
-        'memories',
-        'tasks',
-        'operator',
-        'catchUp',
-        'goldenPath',
-        'detail',
-        'perspectives',
-        'defineAgent',
-        'wakeRoutes'
-    ])
     /**
      * Optional provider-hosted stores wired imperatively per pane (`{itemId: {paneConfig: storeName}}`).
      * Shared by pane seeding and host reconnect so initial start and reload reclaim never drift.
@@ -273,14 +51,20 @@ class CockpitPaneCatalog extends Base {
         fleet      : Object.freeze({mergeQueueStore: 'fleetAwaitingMerge', peerStore: 'externalPeers'})
     })
     /**
-     * Declared rail panes parked by the projection when they leave the tree (returned as the
-     * same live instance rather than rebuilt across perspective switches or reveal cycles).
+     * Declared rail panes parked by the projection when they leave the tree — kept and returned
+     * as the same live instance rather than rebuilt across perspective switches or reveal/hide
+     * cycles: the rail's inspector and invoked tools. The south reading surfaces rematerialize
+     * from their seeds instead: their engine grids repaint the row pool they last painted when a
+     * parked pane remounts after its store emptied (grid remount, defect-noted), so until that
+     * lands a closed reading surface is rebuilt on reopen and seeded by {@link #seedCandidate}.
+     * The engine merges the tear-out owner's held panes separately, so a vesseled pane stays
+     * preserved regardless.
      * @member {String[]} preservedItemIds
      * @protected
      */
     preservedItemIds = Object.freeze(['detail', 'perspectives', 'defineAgent', 'wakeRoutes'])
     /**
-     * Panes whose string listeners stay unscoped: the roster resolves through its own
+     * Panes whose string listeners stay unscoped: the roster's intents resolve through its own
      * controller chain and `defineAgent` walks the component chain (`up.`).
      * @member {String[]} unscopedListenerItemIds
      * @protected
@@ -288,227 +72,248 @@ class CockpitPaneCatalog extends Base {
     unscopedListenerItemIds = Object.freeze(['fleet', 'defineAgent'])
 
     /**
-     * @summary Builds one fresh dock-pane component descriptor for a declared `itemId`, or `null`
-     * when `itemId` is not in the catalog.
-     * @param {String} itemId Stable dock item id from the cockpit pane catalog.
-     * @returns {Object|null} Fresh pane descriptor, or `null` for unknown ids.
-     */
-    buildPaneDescriptor(itemId) {
-        let def = typeof itemId === 'string' && Object.hasOwn(this.paneDefinitions, itemId)
-            ? this.paneDefinitions[itemId]
-            : null;
-
-        if (!def) {
-            return null
-        }
-
-        let descriptor = {
-            module   : def.module,
-            header   : {text: def.title},
-            reference: def.reference
-        };
-
-        if (def.closable === false) {
-            descriptor.closable = false
-        }
-
-        if (def.autoHidden === true) {
-            descriptor.autoHidden = true
-        }
-
-        if (def.bind) {
-            descriptor.bind = {...def.bind}
-        }
-
-        if (def.listeners) {
-            descriptor.listeners = {...def.listeners}
-        }
-
-        return descriptor
-    }
-
-    /**
      * @summary Builds the instance-bound seed config object for a newly materializing pane, or
      * `null` when the pane needs no owner-held seeds.
-     * @param {Object} data            Seed resolution inputs.
+     * @param {Object} [data={}]       Seed resolution inputs.
      * @param {Object} data.controller The cockpit controller holding pane snapshots and builders.
      * @param {Object} data.host       The owning cockpit container (or compatible test double).
      * @param {String} data.itemId     Stable dock item id being materialized.
      * @returns {Object|null} Instance-bound seed properties, or `null`.
      */
     buildPaneSeeds({controller, host, itemId}={}) {
-        let builders = this.constructor.seedBuilders,
-            builder  = typeof itemId === 'string' && Object.hasOwn(builders, itemId) ? builders[itemId] : null;
-
-        return builder ? builder({controller, host}) : null
+        switch (itemId) {
+            case 'fleet':
+                return {stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[host?.windowId] || Neo.config)};
+            case 'stream':
+                return {actorDirectory: controller.buildActivityActorDirectory()};
+            case 'detail':
+                // Destination scalars stay live through the pane binding; the selected resident is
+                // OWNER-held so a pane created from true absence never drops the selection; the return
+                // verb (away phases only) is SHELL-owned config through the `shellTools` slot
+                return {
+                    // the owner-held recent-turns answer: a pane projected after the read landed shows
+                    // the seat's stream at once instead of waiting for the next cadence pass
+                    recentTurns     : controller.recentTurnsReader?.snapshot ?? null,
+                    record          : host.detailRecord,
+                    // the roster admission instant the owner holds: a pane projected after the
+                    // roster landed ages its roster-read panes from the real observation
+                    rosterObservedAt: controller.rosterObservedAt,
+                    rosterState     : host.getStateProvider?.()?.getData?.('gridAdapterState') ?? null,
+                    shellTools      : [host.buildDetailWindowToggle()]
+                };
+            case 'operator':
+                return {
+                    identityPosture : controller.operatorIdentityPosture,
+                    recipientOptions: controller.buildOperatorRecipientOptions(),
+                    record          : controller.operatorRecord,
+                    snapshot        : controller.operatorSnapshot
+                };
+            case 'catchUp':
+                return {
+                    markOutcome     : controller.catchUpMarkOutcome,
+                    partitionOptions: controller.buildCatchUpPartitionOptions(),
+                    snapshot        : controller.catchUpSnapshot
+                };
+            case 'memories':
+                // the selected target travels WITH the snapshot (one coherent state key), so a
+                // rematerialized pane never shows cards no selection points at; the target is the
+                // roster SELECTION's write-through ({@link AgentOS.view.fleet.cockpit.Controller#applySelection}),
+                // the cockpit's one picker
+                return {
+                    activeAgent  : controller.memoriesTarget ?? controller.memoriesSnapshot?.target ?? null,
+                    drillSession : controller.memoriesDrillSession,
+                    drillSnapshot: controller.memoriesDrillSnapshot,
+                    shellTools   : [host.buildMemoriesWindowToggle()],
+                    snapshot     : controller.memoriesSnapshot
+                };
+            case 'wakeRoutes':
+                return {snapshot: controller.wakeRoutesSnapshot};
+            case 'tasks':
+                return {snapshot: controller.tasksSnapshot};
+            default:
+                return null
+        }
     }
 
     /**
-     * @summary Builds the stand-in component descriptor shown in a dock slot while a pane is owned
-     * by or pending admission into its own vessel window.
+     * @summary Builds the stand-in component descriptor shown in a dock slot while a vesseled
+     * item's live pane is owner-held (mid-gesture, mid-admission, or adopted into its window), so
+     * a preset restore or NL addTab re-treeing the item while away never steals or duplicates the
+     * instance; the engine's return hands the same live pane back when the vessel dies.
      * @param {Object}      [data={}]        Placeholder descriptor inputs.
      * @param {Object|null} [data.item=null] Persisted dock item record.
      * @param {String}      [data.itemId]    Stable dock item id.
      * @returns {Object} Component config for the vessel stand-in placeholder.
      */
     buildVesselPlaceholder({item=null, itemId}={}) {
-        let label = item?.title ?? item?.reference ?? itemId;
-
         return {
             ntype: 'component',
             cls  : ['fm-pane-placeholder'],
-            html : `${label} is open in its own window`
+            html : `${item?.title ?? item?.reference ?? itemId} is open in its own window`
         }
     }
 
     /**
-     * @summary Builds the complete Fleet Cockpit pane catalog keyed by stable dock item id in
-     * canonical declaration order. Every call returns fresh descriptors so instances never share
-     * mutable bindings or listener maps.
+     * @summary Returns the cockpit's declared pane catalog: one component config per stable dock
+     * item id. The engine lowers the catalog fields (`reference`, `header.text` → `title`,
+     * `autoHidden`) into the dock document, instantiates a pane the first time the projection
+     * needs it, and parks one that leaves the tree (a released reveal, a perspective switch) —
+     * returned, never re-created. `reference` is the record's own name, lowered onto the pane.
+     *
+     * Static by construction: modules, provider bindings and string handlers. Every call returns
+     * fresh literal objects so independent cockpit instances never share mutable bindings or
+     * listener maps. What a pane needs only at its FIRST creation is instance-bound and joins
+     * through {@link #seedCandidate}.
      * @returns {Object<String, Object>} Fresh `panes` config map for `AgentOS.view.fleet.cockpit.Container`.
      */
     declare() {
-        let me    = this,
-            panes = {};
-
-        for (let itemId of me.paneOrder) {
-            panes[itemId] = me.buildPaneDescriptor(itemId)
-        }
-
-        return panes
-    }
-
-    /**
-     * @summary Reverse-looks up the canonical dock item id for a declared pane `reference`.
-     * @param {String|null} reference Pane component reference (for example `'agent-detail'`).
-     * @returns {String|null} Canonical dock item id, or `null` when unknown.
-     */
-    findItemIdByReference(reference) {
-        if (typeof reference !== 'string') {
-            return null
-        }
-
-        let me         = this,
-            normalized = reference.trim();
-
-        if (!normalized) {
-            return null
-        }
-
-        for (let itemId of me.paneOrder) {
-            if (me.paneDefinitions[itemId]?.reference === normalized) {
-                return itemId
+        return {
+            fleet: {
+                module   : FleetGrid,
+                closable : false,
+                header   : {text: 'Fleet'},
+                reference: 'fleet-grid',
+                bind     : {
+                    adapterState      : data => data.gridAdapterState,
+                    daemonFault       : data => data.daemonFault,
+                    harnessGenerations: data => data.harnessGenerations,
+                    openWork          : data => data.openWork,
+                    planeAdmission    : data => data.planeAdmission,
+                    presenceCapability: data => data.presenceCapability,
+                    stageOutcome      : data => data.stageLaunch,
+                    store             : 'stores.fleetRoster'
+                },
+                // the bootstrap CTA (an empty fleet's path to its first agent) and the selection
+                // seam's drill (the roster controller wrote the provider truth pair; this listener
+                // drives the detail reveal)
+                listeners: {addAgentRequest: 'onAddAgentRequest', agentSelect: 'onAgentSelect', stageRequest: 'onStageRequest'}
+            },
+            stream: {
+                module   : ActivityStream,
+                header   : {text: 'Activity'},
+                reference: 'activity-stream',
+                bind     : {
+                    adapterState    : data => data.streamAdapterState,
+                    counts          : data => data.activityCounts,
+                    guidance        : data => data.activityGuidance,
+                    historyExhausted: data => data.streamHistoryExhausted,
+                    mode            : data => data.activityMode,
+                    observation     : data => data.activityObservation,
+                    store           : 'stores.fleetActivityEvents'
+                },
+                listeners: {historyRequest: 'onActivityHistoryRequest', messageOpen: 'onActivityMessageOpen', modeChange: 'onActivityModeChange'}
+            },
+            // south reading surfaces: per-agent session-summary recall, the WHAT axis of mission
+            // control, the operator's own mailbox + compose surface, and the historical Bird-View
+            // complement to the bounded Activity stream — resident tabs beside it, never rail-squeezed
+            memories: {
+                module   : MemoriesPane,
+                header   : {text: 'Memories'},
+                reference: 'memories',
+                listeners: {
+                    memoriesRequest     : 'onMemoriesRequest',
+                    sessionDetailClosed : 'onSessionDetailClosed',
+                    sessionDetailRequest: 'onSessionDetailRequest'
+                }
+            },
+            tasks: {
+                module   : TasksPane,
+                header   : {text: 'Tasks'},
+                reference: 'tasks',
+                listeners: {tasksRequest: 'onTasksRequest'}
+            },
+            operator: {
+                module   : OperatorMailbox,
+                header   : {text: 'Mailbox'},
+                reference: 'operator-mailbox',
+                bind     : {questionCount: data => data.questions},
+                listeners: {
+                    approvePublishRequest: 'onOperatorApprovePublish',
+                    compose              : 'onOperatorCompose',
+                    dropPublishRequest   : 'onOperatorDropPublish',
+                    editPublishRequest   : 'onOperatorEditPublish',
+                    inboxPageRequest     : 'onOperatorInboxPageRequest',
+                    markReadRequest      : 'onOperatorMarkRead',
+                    messageOpen          : 'onOperatorMessageOpen',
+                    openPublishSwitch    : 'onOperatorOpenPublishSwitch',
+                    resolveRequest       : 'onOperatorResolve'
+                }
+            },
+            catchUp: {
+                module   : CatchUpPane,
+                header   : {text: 'Catch up'},
+                reference: 'catch-up',
+                listeners: {
+                    historyRequest     : 'onCatchUpHistoryRequest',
+                    liveSurfaceRequest : 'onCatchUpLiveSurfaceRequest',
+                    markCaughtUpRequest: 'onCatchUpMarkRequest'
+                }
+            },
+            goldenPath: {
+                module   : GoldenPathPane,
+                header   : {text: 'Golden Path'},
+                reference: 'golden-path',
+                bind     : {envelope: data => data.goldenPathEnvelope},
+                listeners: {goldenPathRequest: 'onGoldenPathRequest'}
+            },
+            // the inspector and the invoked tools: auto-hidden onto the right edge's rail
+            detail: {
+                // EAGER by contract: the vessel layer adopts and re-adopts THIS live instance
+                // synchronously (park → window → reattach); a lazy module resolves through an async
+                // placeholder the vessel flow cannot carry
+                module    : AgentDetail,
+                autoHidden: true,
+                bind      : {...boundAgentOsBind, rosterState: data => data.gridAdapterState},
+                // the selection and the pin are its lifecycle; a closed inspector would strand it
+                closable  : false,
+                header    : {text: 'Agent detail'},
+                listeners : {lifecycleIntent: 'onAgentLifecycleIntent', seatRenamed: 'onSeatRenamed', seatSleepChanged: 'loadRoster'},
+                reference : 'agent-detail'
+            },
+            perspectives: {
+                module    : () => import('../view/fleet/perspectives/Container.mjs'),
+                autoHidden: true,
+                bind      : {
+                    activePerspective: data => data.dock.perspective.active,
+                    perspectives     : data => data.perspectives
+                },
+                header    : {text: 'Perspectives'},
+                listeners : {perspectiveRequest: 'onPerspectiveRequest'},
+                reference : 'perspectives'
+            },
+            // S5 define-agent (design ruling on record: rail placement, invoked-not-ambient) — the
+            // add-agent flow rides the same autoHidden tool chrome as perspectives; the pane answers
+            // to the record's own name, the former `add-agent-form` alias is gone with the resolver
+            defineAgent: {
+                module    : () => import('../view/fleet/instances/AddAgentForm.mjs'),
+                autoHidden: true,
+                bind      : {...boundAgentOsBind},
+                header    : {text: 'Add agent'},
+                listeners : {agentDefinitionAccepted: 'up.onAgentDefinitionAccepted'},
+                reference : 'define-agent'
+            },
+            wakeRoutes: {
+                module    : () => import('../view/fleet/wake/Container.mjs'),
+                autoHidden: true,
+                bind      : {viewerWake: data => data.viewerWake},
+                header    : {text: 'Wake routes'},
+                listeners : {wakeRoutesRequest: 'onWakeRoutesRequest'},
+                reference : 'wakeRoutes'
             }
         }
-
-        return null
-    }
-
-    /**
-     * @summary Returns a fresh copy of all declared dock item ids in canonical catalog order.
-     * @returns {String[]} Declared dock item ids.
-     */
-    getPaneIds() {
-        return [...this.paneOrder]
-    }
-
-    /**
-     * @summary Looks up the static metadata projection for one declared dock item id.
-     * @param {String|null} itemId Stable dock item id.
-     * @returns {{autoHidden: Boolean, closable: Boolean, reference: String, title: String}|null}
-     */
-    getPaneMetadata(itemId) {
-        let def = typeof itemId === 'string' && Object.hasOwn(this.paneDefinitions, itemId)
-            ? this.paneDefinitions[itemId]
-            : null;
-
-        return def ? {
-            autoHidden: def.autoHidden,
-            closable  : def.closable,
-            reference : def.reference,
-            title     : def.title
-        } : null
-    }
-
-    /**
-     * @summary Returns the declared component `reference` for one dock item id, or `null`.
-     * @param {String|null} itemId Stable dock item id.
-     * @returns {String|null}
-     */
-    getPaneReference(itemId) {
-        return this.getPaneMetadata(itemId)?.reference ?? null
-    }
-
-    /**
-     * @summary Returns the frozen provider-hosted store mapping for one dock item id, or `null`.
-     * @param {String|null} itemId Stable dock item id.
-     * @returns {Object<String, String>|null}
-     */
-    getPaneStores(itemId) {
-        return typeof itemId === 'string' && Object.hasOwn(this.paneStores, itemId)
-            ? this.paneStores[itemId]
-            : null
-    }
-
-    /**
-     * @summary Returns the declared header title for one dock item id, or `null`.
-     * @param {String|null} itemId Stable dock item id.
-     * @returns {String|null}
-     */
-    getPaneTitle(itemId) {
-        return this.getPaneMetadata(itemId)?.title ?? null
-    }
-
-    /**
-     * @summary Checks whether `itemId` is a declared own entry of the cockpit pane catalog.
-     * @param {String|null} itemId Candidate dock item id.
-     * @returns {Boolean}
-     */
-    hasPane(itemId) {
-        return typeof itemId === 'string' && Object.hasOwn(this.paneDefinitions, itemId)
-    }
-
-    /**
-     * @summary Checks whether `itemId` is one of the rail-parked panes preserved across projection
-     * switches and reveal/hide cycles.
-     * @param {String|null} itemId Candidate dock item id.
-     * @returns {Boolean}
-     */
-    isPreservedItemId(itemId) {
-        return typeof itemId === 'string' && this.preservedItemIds.includes(itemId)
-    }
-
-    /**
-     * @summary Normalizes either a declared dock item id or a declared pane `reference` into its
-     * canonical dock item id, returning `null` for blank, non-string, or unrecognized values.
-     * @param {String|null} value Candidate item id or pane reference.
-     * @returns {String|null} Canonical dock item id, or `null`.
-     */
-    normalizePaneId(value) {
-        if (typeof value !== 'string') {
-            return null
-        }
-
-        let me      = this,
-            trimmed = value.trim();
-
-        if (!trimmed) {
-            return null
-        }
-
-        return me.hasPane(trimmed) ? trimmed : me.findItemIdByReference(trimmed)
     }
 
     /**
      * @summary Normalizes a restored or captured dock document against the host's declared pane
      * catalog: retires items no longer declared, refuses layouts missing a declared Fleet roster
      * pane, and enforces the declared `fleet.closable` policy without mutating the caller's input.
-     * @param {Object}      data          Normalization inputs.
+     * @param {Object}      [data={}]     Normalization inputs.
      * @param {Object}      data.document Restored `neo.dock.zone.v1` dock document.
      * @param {Object|null} data.panes    Host's declared pane catalog, or `null` when catalog-free.
      * @returns {{document: Object, errors: String[]}} Normalized document and any refusal errors.
      */
     normalizeRestoredDocument({document, panes}={}) {
+        // a host without a pane catalog has nothing to retire against, so it keeps every item
         let normalized = panes
             ? CockpitPerspectives.retireUndeclaredItems(document, Object.keys(panes))
             : document;
@@ -536,16 +341,6 @@ class CockpitPaneCatalog extends Base {
     }
 
     /**
-     * @summary Checks whether string listeners on `itemId` require an explicit controller `scope`
-     * so vessel-detached panes keep resolving handlers without an ancestor controller chain.
-     * @param {String|null} itemId Stable dock item id.
-     * @returns {Boolean}
-     */
-    requiresControllerScope(itemId) {
-        return !this.unscopedListenerItemIds.includes(itemId)
-    }
-
-    /**
      * @summary Resolves the subset of preserved rail pane ids currently present in `dockModel`.
      * @param {Object|null} dockModel Committed `neo.dock.zone.v1` dock document.
      * @returns {String[]} Preserved dock item ids present in `dockModel.items`.
@@ -555,10 +350,15 @@ class CockpitPaneCatalog extends Base {
     }
 
     /**
-     * @summary Applies instance-bound pane stores, owner-held seeds, and explicit controller
-     * listener scoping onto a fresh plain-object pane config candidate. Live instances (parked or
-     * projected) and non-object candidates pass through untouched.
-     * @param {Object}                    data           Seeding inputs.
+     * @summary Applies the instance-bound half of a declared pane's config onto a fresh
+     * plain-object candidate only (a live instance, parked or projected, keeps its own state):
+     * the owner-held snapshots a pane reopens on — never a blank claim —, the selected resident,
+     * the inspector's stores, the shell-owned window toggles, and the listener scope. The scope
+     * is load-bearing: a vesseled pane (click pop-out / gesture tear-out) has no controller above
+     * it, so an unscoped string handler resolves dead there (a TypeError per fire). The roster's
+     * intents resolve through its own controller chain and `defineAgent` walks the component
+     * chain (`up.`), so those two stay unscoped.
+     * @param {Object}                    [data={}]      Seeding inputs.
      * @param {Object|Neo.component.Base} data.candidate Engine-resolved pane config or live instance.
      * @param {Object}                    data.host      Owning cockpit container (or compatible test double).
      * @param {String}                    data.itemId    Stable dock item id.
@@ -576,7 +376,7 @@ class CockpitPaneCatalog extends Base {
 
         (paneStores || seeds) && Object.assign(candidate, paneStores, seeds);
 
-        if (candidate.listeners && me.requiresControllerScope(itemId)) {
+        if (candidate.listeners && !me.unscopedListenerItemIds.includes(itemId)) {
             candidate.listeners = {...candidate.listeners, scope: controller}
         }
 
