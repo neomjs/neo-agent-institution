@@ -9,8 +9,11 @@ setup({
 import {test, expect}    from '@playwright/test';
 import Neo               from '../../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core         from '../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
+import Home              from '../../../../../../apps/agentos/canvas/Home.mjs';
 import {PALETTES}        from '../../../../../../apps/agentos/canvas/fmPalette.mjs';
 import HomeFieldRenderer from '../../../../../../apps/agentos/util/HomeFieldRenderer.mjs';
+
+const HomeProto = Object.getPrototypeOf(Home);
 
 const
     DEFAULT_FIELD = Object.freeze({
@@ -56,6 +59,7 @@ function createRecordingContext() {
 
     const ctx = {
         calls,
+        canvas              : {height: 0, width: 0},
         gradients,
         arc                 : record('arc'),
         beginPath           : record('beginPath'),
@@ -89,6 +93,55 @@ function createRecordingContext() {
     }
 
     return ctx
+}
+
+/**
+ * @summary Builds a lightweight drawFrame owner borrowing the five paint hooks from `AgentOS.canvas.Home`.
+ * @param {Object} state Field buffers and metadata read by the borrowed paint methods
+ * @returns {Object}
+ */
+function makeOwner(state) {
+    return {
+        drawLinks  : HomeProto.drawLinks,
+        drawMarks  : HomeProto.drawMarks,
+        drawMotes  : HomeProto.drawMotes,
+        drawQuiet  : HomeProto.drawQuiet,
+        drawRipples: HomeProto.drawRipples,
+        ...state
+    }
+}
+
+/**
+ * @summary Resets the `AgentOS.canvas.Home` singleton between isolated Home-level overwrite tests without relying
+ * on `clearGraph`.
+ */
+function resetHome() {
+    clearTimeout(Home.animationId);
+    Home.set({
+        animationId: null,
+        canvasId   : null,
+        canvasSize : null,
+        context    : null,
+        drawn      : null,
+        frames     : 0,
+        glow       : null,
+        gradients  : {},
+        lastTime   : 0,
+        markAngles : null,
+        markXY     : null,
+        moteCount  : 0,
+        motes      : null,
+        quiet      : [],
+        ring       : null,
+        still      : true,
+        team       : null,
+        theme      : 'light',
+        time       : 0,
+        windowId   : null
+    });
+    Home.offsets.fill(0);
+    Home.parting.fill(0);
+    Home.ripples.fill(-1)
 }
 
 test.describe('AgentOS.util.HomeFieldRenderer', () => {
@@ -655,24 +708,32 @@ test.describe('AgentOS.util.HomeFieldRenderer', () => {
             time      : 0
         });
 
+        const quiet = [{x: 40, y: 80, width: 300, height: 40, fontSize: 20}],
+              owner = makeOwner({
+                  drawn    : seeded.drawn,
+                  field    : DEFAULT_FIELD,
+                  glow     : null,
+                  markXY   : synced.markXY,
+                  moteCount: seeded.moteCount,
+                  motes    : seeded.motes,
+                  pairCounts,
+                  pairs,
+                  quiet,
+                  ripples,
+                  team     : synced.team,
+                  theme    : 'dark',
+                  time     : 0
+              });
+
         HomeFieldRenderer.drawFrame({
             canvasSize,
             ctx,
-            drawn     : seeded.drawn,
-            field     : DEFAULT_FIELD,
             fieldStyle: DEFAULT_STYLE,
-            glow      : null,
             haze,
-            markXY    : synced.markXY,
-            moteCount : seeded.moteCount,
-            motes     : seeded.motes,
-            pairCounts,
-            pairs,
-            quiet     : [{x: 40, y: 80, width: 300, height: 40, fontSize: 20}],
-            ripples,
+            owner,
+            quiet,
             team      : synced.team,
-            theme     : 'dark',
-            time      : 0
+            theme     : 'dark'
         });
 
         const setTransform = ctx.calls.findIndex(call => call.name === 'setTransform'),
@@ -690,5 +751,148 @@ test.describe('AgentOS.util.HomeFieldRenderer', () => {
         expect(lastMarkArc).toBeGreaterThan(hazeUnder);
         expect(ctx.globalAlpha).toBe(1);
         expect(ctx.globalCompositeOperation).toBe('source-over')
+    })
+});
+
+test.describe('AgentOS.canvas.Home — paint-pass overwrite seam (#1344)', () => {
+    test.afterEach(() => {
+        resetHome()
+    });
+
+    test('preserves the five Home paint-method signatures and dispatches drawLinks overwrite with original 3 args while keeping default path identical', () => {
+        expect(Object.hasOwn(HomeProto, 'drawLinks')).toBe(true);
+        expect(Object.hasOwn(HomeProto, 'drawMarks')).toBe(true);
+        expect(Object.hasOwn(HomeProto, 'drawMotes')).toBe(true);
+        expect(Object.hasOwn(HomeProto, 'drawQuiet')).toBe(true);
+        expect(Object.hasOwn(HomeProto, 'drawRipples')).toBe(true);
+        expect(HomeProto.drawLinks.length).toBe(3);
+        expect(HomeProto.drawMarks.length).toBe(3);
+        expect(HomeProto.drawMotes.length).toBe(3);
+        expect(HomeProto.drawQuiet.length).toBe(1);
+        expect(HomeProto.drawRipples.length).toBe(2);
+
+        const setupCtx = createRecordingContext();
+
+        resetHome();
+        Home.theme   = 'dark';
+        Home.context = setupCtx;
+        Home.updateSize({width: 900, height: 600, devicePixelRatio: 1});
+        Home.setTeam({team: {total: 3, up: 1}});
+        Home.setQuiet({rects: [{x: 40, y: 80, width: 300, height: 40, fontSize: 20}]});
+
+        const defaultCtx = createRecordingContext();
+
+        Home.context = defaultCtx;
+        Home.draw();
+
+        const isDefaultLinkStroke = call =>
+            call.name === 'stroke' &&
+            call.state.lineWidth === 0.7 &&
+            call.state.strokeStyle === PALETTES.dark.inkDim;
+
+        expect(defaultCtx.calls.filter(isDefaultLinkStroke).length).toBeGreaterThan(0);
+
+        const originalDrawLinks = HomeProto.drawLinks,
+              overwriteCtx      = createRecordingContext(),
+              intercepted       = [];
+
+        HomeProto.drawLinks = function(ctx, palette, style) {
+            intercepted.push({argCount: arguments.length, args: [ctx, palette, style], receiver: this});
+            ctx.lineWidth   = 3;
+            ctx.strokeStyle = '#ff00ff';
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(10, 10);
+            ctx.stroke()
+        };
+
+        try {
+            Home.context = overwriteCtx;
+            Home.draw()
+        } finally {
+            HomeProto.drawLinks = originalDrawLinks
+        }
+
+        expect(intercepted).toHaveLength(1);
+        expect(intercepted[0].receiver).toBe(Home);
+        expect(intercepted[0].argCount).toBe(3);
+        expect(intercepted[0].args[0]).toBe(overwriteCtx);
+        expect(intercepted[0].args[1]).toBe(PALETTES.dark);
+        expect(intercepted[0].args[2]).toBe(Home.fieldStyle.dark);
+
+        // Overwrite suppressed default link buckets and painted its own custom stroke
+        expect(overwriteCtx.calls.filter(isDefaultLinkStroke)).toHaveLength(0);
+        expect(overwriteCtx.calls.filter(call => call.name === 'stroke' && call.state.lineWidth === 3 && call.state.strokeStyle === '#ff00ff')).toHaveLength(1);
+
+        // Remaining passes (motes, quiet erase, haze, marks) still ran
+        expect(overwriteCtx.calls.filter(call => call.name === 'fill').length).toBeGreaterThan(0);
+        expect(overwriteCtx.calls.some(call => call.name === 'set:globalCompositeOperation' && call.value === 'destination-out')).toBe(true);
+        expect(overwriteCtx.calls.some(call => call.name === 'set:globalCompositeOperation' && call.value === 'destination-over')).toBe(true);
+
+        // Restored default path produces an identical frame command sequence
+        const restoredCtx = createRecordingContext();
+
+        Home.context = restoredCtx;
+        Home.draw();
+
+        expect(restoredCtx.calls).toEqual(defaultCtx.calls)
+    });
+
+    test('dispatches all five Home paint hooks in order with exact original arguments and respects quiet/team guards', () => {
+        const setupCtx = createRecordingContext();
+
+        resetHome();
+        Home.theme   = 'dark';
+        Home.context = setupCtx;
+        Home.updateSize({width: 900, height: 600, devicePixelRatio: 1});
+        Home.setTeam({team: {total: 3, up: 1}});
+        Home.setQuiet({rects: [{x: 40, y: 80, width: 300, height: 40, fontSize: 20}]});
+        Home.ripples[0] = 200;
+        Home.ripples[1] = 200;
+        Home.ripples[2] = 0.25;
+
+        const hookNames = ['drawLinks', 'drawMotes', 'drawRipples', 'drawQuiet', 'drawMarks'],
+              originals = Object.fromEntries(hookNames.map(name => [name, HomeProto[name]])),
+              calls     = [];
+
+        for (const name of hookNames) {
+            HomeProto[name] = function(...args) {
+                calls.push({args, name, receiver: this});
+                return originals[name].apply(this, args)
+            }
+        }
+
+        const frameCtx = createRecordingContext(),
+              emptyCtx = createRecordingContext();
+
+        try {
+            Home.context = frameCtx;
+            Home.draw();
+
+            expect(calls.map(entry => entry.name)).toEqual(['drawLinks', 'drawMotes', 'drawRipples', 'drawQuiet', 'drawMarks']);
+
+            for (const entry of calls) {
+                expect(entry.receiver).toBe(Home)
+            }
+
+            expect(calls[0].args).toEqual([frameCtx, PALETTES.dark, Home.fieldStyle.dark]);
+            expect(calls[1].args).toEqual([frameCtx, PALETTES.dark, Home.fieldStyle.dark]);
+            expect(calls[2].args).toEqual([frameCtx, PALETTES.dark]);
+            expect(calls[3].args).toEqual([frameCtx]);
+            expect(calls[4].args).toEqual([frameCtx, PALETTES.dark, Home.fieldStyle.dark]);
+
+            // When quiet is empty and team is null, drawQuiet and drawMarks are skipped
+            Home.setQuiet({rects: []});
+            Home.setTeam({team: null});
+            calls.length = 0;
+            Home.context = emptyCtx;
+            Home.draw();
+
+            expect(calls.map(entry => entry.name)).toEqual(['drawLinks', 'drawMotes', 'drawRipples'])
+        } finally {
+            for (const name of hookNames) {
+                HomeProto[name] = originals[name]
+            }
+        }
     })
 });

@@ -249,23 +249,113 @@ class Home extends Base {
         HomeFieldRenderer.drawFrame({
             canvasSize: me.canvasSize,
             ctx       : me.context,
+            fieldStyle: me.fieldStyle,
+            haze      : me.gradients.haze,
+            owner     : me,
+            quiet     : me.quiet,
+            team      : me.team,
+            theme     : me.theme
+        });
+        me.frames++
+    }
+
+    /**
+     * @summary Links the motes that pass close, on the same layer or a neighbouring one, fading with distance: the
+     * pairs gather into alpha buckets first, so a frame strokes once per bucket.
+     * @param {OffscreenCanvasRenderingContext2D} ctx
+     * @param {Object} palette
+     * @param {Object} style
+     */
+    drawLinks(ctx, palette, style) {
+        let me = this;
+
+        HomeFieldRenderer.drawLinks({
+            ctx,
             drawn     : me.drawn,
             field     : me.field,
-            fieldStyle: me.fieldStyle,
-            glow      : me.glow,
-            haze      : me.gradients.haze,
-            markXY    : me.markXY,
             moteCount : me.moteCount,
             motes     : me.motes,
             pairCounts: me.pairCounts,
             pairs     : me.pairs,
-            quiet     : me.quiet,
-            ripples   : me.ripples,
-            team      : me.team,
-            theme     : me.theme,
-            time      : me.time
-        });
-        me.frames++
+            palette,
+            style
+        })
+    }
+
+    /**
+     * @summary The team's marks: each lit mark reaches into the motes within its reach, glows and holds a solid
+     * core; the others are hollow rings of the same size, so the eye counts every rostered agent.
+     * @param {OffscreenCanvasRenderingContext2D} ctx
+     * @param {Object} palette
+     * @param {Object} style
+     */
+    drawMarks(ctx, palette, style) {
+        let me = this;
+
+        HomeFieldRenderer.drawMarks({
+            ctx,
+            drawn    : me.drawn,
+            field    : me.field,
+            glow     : me.glow,
+            markXY   : me.markXY,
+            moteCount: me.moteCount,
+            palette,
+            style,
+            team     : me.team,
+            theme    : me.theme,
+            time     : me.time
+        })
+    }
+
+    /**
+     * @summary The motes, one path per layer: the far layers small and dim, the near one larger, in the full ink.
+     * @param {OffscreenCanvasRenderingContext2D} ctx
+     * @param {Object} palette
+     * @param {Object} style
+     */
+    drawMotes(ctx, palette, style) {
+        let me = this;
+
+        HomeFieldRenderer.drawMotes({
+            ctx,
+            drawn    : me.drawn,
+            field    : me.field,
+            moteCount: me.moteCount,
+            palette,
+            style
+        })
+    }
+
+    /**
+     * @summary Erases the field under the quiet rects, so no mote, link or ripple sits in a line's letters or its
+     * leading. Each rect grows by half its feather and blurs by a quarter of it: the erase is full at the line's box
+     * and gone one feather beyond it, so a large line breathes as much as a small one, in its own measure.
+     * @param {OffscreenCanvasRenderingContext2D} ctx
+     */
+    drawQuiet(ctx) {
+        let me = this;
+
+        HomeFieldRenderer.drawQuiet({
+            ctx,
+            field: me.field,
+            quiet: me.quiet
+        })
+    }
+
+    /**
+     * @summary Each live ripple as a ring that widens and fades.
+     * @param {OffscreenCanvasRenderingContext2D} ctx
+     * @param {Object} palette
+     */
+    drawRipples(ctx, palette) {
+        let me = this;
+
+        HomeFieldRenderer.drawRipples({
+            ctx,
+            field  : me.field,
+            palette,
+            ripples: me.ripples
+        })
     }
 
     /**

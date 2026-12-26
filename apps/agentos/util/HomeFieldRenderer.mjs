@@ -198,28 +198,20 @@ class HomeFieldRenderer extends Base {
     }
 
     /**
-     * @summary Renders one complete Home field frame: clears at device pixel ratio, draws links, motes, ripples,
-     * quiet-zone erasures, background haze, and foreground team marks, then resets composite state.
-     * @param {Object}                                 data            Complete frame rendering payload
-     * @param {Object}                                 data.canvasSize `{width, height, devicePixelRatio}`
-     * @param {OffscreenCanvasRenderingContext2D}      data.ctx        Target 2D context
-     * @param {Float32Array}                           data.drawn      Displaced mote coordinates `(x, y)`
-     * @param {Object}                                 data.field      Field geometry config
-     * @param {Object}                                 data.fieldStyle Per-theme alpha and glow table
-     * @param {OffscreenCanvas|null}                   data.glow       Cached lit-mark glow sprite
-     * @param {CanvasGradient|null}                    data.haze       Cached radial haze gradient
-     * @param {Float32Array|null}                      data.markXY     Mark coordinates `(x, y)`
-     * @param {Number}                                 data.moteCount  Active mote count
-     * @param {Float32Array}                           data.motes      Packed mote state buffer
-     * @param {Uint16Array}                            data.pairCounts Reusable per-bucket pair counters
-     * @param {Uint16Array}                            data.pairs      Reusable link pair scratch buffer
-     * @param {Object[]}                               data.quiet      Quiet exclusion rects
-     * @param {Float32Array}                           data.ripples    Active ripple buffer
-     * @param {Object|null}                            data.team       Team summary `{total, up}` or `null`
-     * @param {String}                                 data.theme      Active skin (`'dark'` or `'light'`)
-     * @param {Number}                                 data.time       Elapsed simulation time in seconds
+     * @summary Renders one complete Home field frame: clears at device pixel ratio, dispatches links, motes, ripples,
+     * quiet-zone erasures, background haze, and foreground team marks through the owning renderer's paint hooks, then
+     * resets composite state.
+     * @param {Object}                            data            Complete frame rendering payload
+     * @param {Object}                            data.canvasSize `{width, height, devicePixelRatio}`
+     * @param {OffscreenCanvasRenderingContext2D} data.ctx        Target 2D context
+     * @param {Object}                            data.fieldStyle Per-theme alpha and glow table
+     * @param {CanvasGradient|null}               data.haze       Cached radial haze gradient
+     * @param {Object}                            data.owner      Owning renderer exposing `drawLinks`, `drawMotes`, `drawRipples`, `drawQuiet`, and `drawMarks`
+     * @param {Object[]}                          data.quiet      Quiet exclusion rects
+     * @param {Object|null}                       data.team       Team summary `{total, up}` or `null`
+     * @param {String}                            data.theme      Active skin (`'dark'` or `'light'`)
      */
-    drawFrame({canvasSize, ctx, drawn, field, fieldStyle, glow, haze, markXY, moteCount, motes, pairCounts, pairs, quiet, ripples, team, theme, time}) {
+    drawFrame({canvasSize, ctx, fieldStyle, haze, owner, quiet, team, theme}) {
         let me               = this,
             {palette, style} = me.resolveTheme({fieldStyle, theme}),
             ratio            = canvasSize.devicePixelRatio || 1;
@@ -227,12 +219,12 @@ class HomeFieldRenderer extends Base {
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         ctx.clearRect(0, 0, canvasSize.width, canvasSize.height);
 
-        me.drawLinks({ctx, drawn, field, moteCount, motes, pairCounts, pairs, palette, style});
-        me.drawMotes({ctx, drawn, field, moteCount, palette, style});
-        me.drawRipples({ctx, field, palette, ripples});
-        quiet.length && me.drawQuiet({ctx, field, quiet});
+        owner.drawLinks(ctx, palette, style);
+        owner.drawMotes(ctx, palette, style);
+        owner.drawRipples(ctx, palette);
+        quiet.length && owner.drawQuiet(ctx);
         haze && me.drawHaze({canvasSize, ctx, haze});
-        team && me.drawMarks({ctx, drawn, field, glow, markXY, moteCount, palette, style, team, theme, time});
+        team && owner.drawMarks(ctx, palette, style);
 
         ctx.globalAlpha              = 1;
         ctx.globalCompositeOperation = 'source-over'
