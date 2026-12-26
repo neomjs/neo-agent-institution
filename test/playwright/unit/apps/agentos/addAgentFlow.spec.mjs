@@ -10,7 +10,8 @@ import {test, expect} from '@playwright/test';
 import Neo            from '../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core      from '../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import Instance       from '../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
-import AddAgentForm   from '../../../../../apps/agentos/view/fleet/instances/AddAgentForm.mjs';
+import AddAgentForm           from '../../../../../apps/agentos/view/fleet/instances/AddAgentForm.mjs';
+import AddAgentFormController from '../../../../../apps/agentos/view/fleet/instances/AddAgentFormController.mjs';
 import FleetGrid      from '../../../../../apps/agentos/view/fleet/roster/Container.mjs';
 import FleetInstances from '../../../../../apps/agentos/store/FleetInstances.mjs';
 
@@ -1537,5 +1538,149 @@ test.describe('AgentOS.view.fleet.instances.AddAgentForm — plane admission rea
         expect(unresolved.line).toBe('cannot own seats yet · register-forge');
         expect(unresolved.resolutionState).toBe('uninitialized');
         expect(unresolved.reason).toBe(UNINITIALIZED_REASON)
+    });
+});
+
+test.describe('AgentOS.view.fleet.instances.AddAgentFormController — MVC wiring & delegation (#1330)', () => {
+    test('AddAgentForm attaches AddAgentFormController and resolves child button and field handlers through it', async () => {
+        const
+            calls = [],
+            form  = Neo.create(AddAgentForm, {
+                appName       : 'AgentOSAddAgentFlowTest',
+                bridgeResolver: () => ({
+                    defineAgent          : async payload => { calls.push(payload); return cleanReadback() },
+                    fleetMemoryCandidates: memoryRead(CANDIDATES)
+                })
+            }),
+            controller = form.getController();
+
+        expect(controller).toBeInstanceOf(AddAgentFormController);
+        expect(form.controller).toBe(controller);
+        expect(controller.component).toBe(form);
+
+        // Child chip handlers resolve through the component controller (no view-level `up.` hop)
+        const gitlabChip = form.getReference('forge-row').items.find(item => item.forge === 'gitlab');
+        expect(gitlabChip.handler).toBe('onForgeChipClick');
+        gitlabChip.callHandler({component: gitlabChip});
+        expect(form.forge).toBe('gitlab');
+        expect(form.getReference('field-forge-host').hidden).toBe(false);
+
+        const claudeChip = form.getReference('product-row').items.find(item => item.product === 'claude');
+        expect(claudeChip.handler).toBe('onProductChipClick');
+        claudeChip.callHandler({component: claudeChip});
+        expect(form.harnessType).toBe('claude-code');
+
+        const appChip = form.getReference('runs-as-row').items.find(item => item.runsAs === 'app');
+        expect(appChip.handler).toBe('onRunsAsChipClick');
+        appChip.callHandler({component: appChip});
+        expect(form.harnessType).toBe('claude-desktop');
+
+        // Memory list itemClick and username change route directly to the controller
+        await controller.readMemory();
+        const list = form.getReference('memory-list');
+        list.fire('itemClick', {record: list.store.getAt(1)});
+        expect(form.memoryChoice).toBe(CANDIDATES[0].source);
+        expect(controller.memoryChoicePicked).toBe(true);
+
+        // Submit button handler routes directly to the controller
+        const submitButton = form.getReference('submit-button');
+        expect(submitButton.handler).toBe('onSubmitClick');
+        (await form.getField('githubUsername')).value = 'neo-kimi-phoebe';
+        (await form.getField('credential')).value     = CREDENTIAL;
+        form.getReference('field-forge-host').value   = 'https://gitlab.example.com';
+        form.getReference('field-repo').value         = 'group/project';
+
+        await submitButton.callHandler({component: submitButton});
+        await expect.poll(() => form.flowStatus.state).toBe('readback-confirmed');
+        expect(calls).toHaveLength(1);
+
+        form.destroy();
+        expect(controller.isDestroyed).toBe(true)
+    });
+
+    test('direct-call delegators on AddAgentForm forward cleanly to AddAgentFormController and teardown detaches listeners', async () => {
+        const
+            store = Neo.create(FleetInstances, {data: [{
+                profileId        : 'p1',
+                label            : 'Primary OS',
+                canonicalEndpoint: 'https://primary.example.test'
+            }]}),
+            form = Neo.create(AddAgentForm, {
+                appName       : 'AgentOSAddAgentFlowTest',
+                boundProfileId: 'p1',
+                instanceStore : store,
+                bridgeResolver: () => ({
+                    defineAgent          : async () => cleanReadback(),
+                    fleetMemoryCandidates: NO_MEMORY
+                })
+            }),
+            controller = form.controller,
+            invoked    = [],
+            spy        = (name, returnValue) => {
+                const original = controller[name].bind(controller);
+                controller[name] = (...args) => {
+                    invoked.push([name, args]);
+                    return returnValue !== undefined ? returnValue : original(...args)
+                }
+            };
+
+        spy('onForgeChipClick');
+        spy('onProductChipClick');
+        spy('onRunsAsChipClick');
+        spy('onMemoryCandidateClick');
+        spy('onMemoryRetryClick', undefined);
+        spy('onUsernameChange');
+        spy('readMemory', Promise.resolve('mem-sentinel'));
+        spy('readPlaneAdmission', Promise.resolve('plane-sentinel'));
+        spy('onSubmitClick', Promise.resolve('submit-sentinel'));
+        spy('readGitIdentity', Promise.resolve('git-read-sentinel'));
+        spy('onDeclareGitIdentity', Promise.resolve('git-declare-sentinel'));
+
+        form.onForgeChipClick({component: {forge: 'gitlab'}});
+        form.onProductChipClick({component: {product: 'claude'}});
+        form.onRunsAsChipClick({component: {runsAs: 'app'}});
+        form.onMemoryCandidateClick({record: {source: 'none'}});
+        form.onMemoryRetryClick();
+        form.onUsernameChange({value: 'neo-kimi-phoebe'});
+
+        expect(await form.readMemory()).toBe('mem-sentinel');
+        expect(await form.readPlaneAdmission()).toBe('plane-sentinel');
+        expect(await form.onSubmitClick()).toBe('submit-sentinel');
+        expect(await form.readGitIdentity()).toBe('git-read-sentinel');
+        expect(await form.onDeclareGitIdentity({gitName: 'Ada', gitEmail: 'ada@example.com'})).toBe('git-declare-sentinel');
+
+        expect(invoked.map(([name]) => name)).toEqual([
+            'onForgeChipClick',
+            'onProductChipClick',
+            'onRunsAsChipClick',
+            'onMemoryCandidateClick',
+            'onMemoryRetryClick',
+            'readMemory',
+            'onUsernameChange',
+            'readMemory',
+            'readPlaneAdmission',
+            'onSubmitClick',
+            'readGitIdentity',
+            'onDeclareGitIdentity'
+        ]);
+
+        // memoryRead getter mirrors controller.memoryRead
+        const sentinelPromise = Promise.resolve();
+        controller.memoryRead = sentinelPromise;
+        expect(form.memoryRead).toBe(sentinelPromise);
+
+        // destroy detaches instanceStore listeners and clears controller state
+        const destination = form.getReference('destination-line');
+        expect(destination.text).toBe('Agent OS: Primary OS');
+        expect(controller.boundInstanceStore).toBe(store);
+
+        form.destroy();
+
+        expect(controller.isDestroyed).toBe(true);
+        expect(form.memoryRead).toBeNull();
+        store.get('p1').set({label: 'Changed After Destroy'});
+        expect(destination.text).toBe('Agent OS: Primary OS');
+
+        store.destroy()
     });
 });
