@@ -12,6 +12,7 @@ import {
     SETUP_MODULE_PATHS,
     createSetupBroker,
     loadSetupModules,
+    registerSetupChannels,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
 import {deriveCopySpecs, stageOwners} from '../../../../harness/pack.mjs';
@@ -194,6 +195,35 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
     test('the roots follow the CLI\'s environment names, with the host state root\'s defaults', () => {
         expect(resolveSetupRoots({env: {}, homeDir: '/Users/op'})).toEqual({setupRoot: '/Users/op/.neo-ai/setup', stateRoot: '/Users/op/.neo-ai'});
         expect(resolveSetupRoots({env: {NEO_HOST_STATE_ROOT: '/srv/state', NEO_HOST_SETUP_RECORD_ROOT: '/srv/records'}, homeDir: '/Users/op'})).toEqual({setupRoot: '/srv/records', stateRoot: '/srv/state'})
+    });
+
+    test('a step that ran and a fresh evaluation tell the shell to look at the host again, after the card has its reply', async () => {
+        const
+            calls    = [],
+            handlers = {},
+            broker   = Object.fromEntries(Object.keys(SETUP_CHANNELS).map(name => [name, async (event, request) => {
+                calls.push(name);
+                return {name, request}
+            }]));
+
+        registerSetupChannels({
+            getBroker      : async () => broker,
+            handle         : (channel, handler) => handlers[channel] = handler,
+            isTrustedSender: event => event.sender === TRUSTED,
+            onHostRead     : () => {calls.push('host')}
+        });
+
+        expect(Object.keys(handlers).sort()).toEqual(Object.values(SETUP_CHANNELS).sort());
+
+        for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
+            calls.length = 0;
+            expect(await handlers[channel]({sender: TRUSTED}, {a: 1})).toEqual({name, request: {a: 1}});
+            expect(calls, name).toEqual(['effect', 'evaluate'].includes(name) ? [name, 'host'] : [name]);
+
+            calls.length = 0;
+            await expect(handlers[channel]({sender: 'other'}, {})).rejects.toThrow(`${channel}: untrusted sender`);
+            expect(calls, `${name}: an untrusted sender reaches nothing`).toEqual([])
+        }
     });
 
     test('every handler refuses an untrusted sender by throwing, a browser boot and a boot without a Brain root by name', async () => {

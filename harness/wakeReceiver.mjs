@@ -1,5 +1,6 @@
-import fs   from 'node:fs';
-import path from 'node:path';
+import fs                  from 'node:fs';
+import path                from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 
 /**
  * @module harness/wakeReceiver
@@ -625,4 +626,65 @@ export function wakeReceiverEnv(receiver) {
         ? {NEO_WAKE_RECEIVER_BASE: receiver.base, NEO_WAKE_RECEIVER_MANIFEST: receiver.manifest,
             NEO_WAKE_RECEIVER_STATE_DIR: stateDirectory(receiver.stateDir) || ''}
         : {NEO_WAKE_RECEIVER_BASE: '', NEO_WAKE_RECEIVER_MANIFEST: '', NEO_WAKE_RECEIVER_STATE_DIR: ''}
+}
+
+/**
+ * @summary Keeps the receiver the running Fleet child was started with, and restarts that child when the host
+ * declares another one. The first run installs the receiver after the shell has booted, so a declaration read
+ * only at boot would leave its Fleet unable to wake a seat until somebody restarts the app.
+ *
+ * Every child gets the declaration as it stands at its own spawn. A new reason alone is no change: only the
+ * three values the child receives count.
+ * @param {Object}   options
+ * @param {Function} options.booted       `async () => {}`: waits for a boot that is still running. The child it is
+ *     about to start reads the declaration itself, so afterwards there may be nothing left to do.
+ * @param {Function} options.onSettled    `receiver => {}`: called at the start and for each changed receiver.
+ * @param {Function} options.restartFleet `async work => {}`: stops the owned Fleet child, runs `work`, starts it again.
+ * @param {Function} options.settle       `() => receiver`: a {@link settleWakeReceiver} result as of now.
+ * @returns {{env: Function, refresh: Function}} `env()` is the environment fragment for the child about to start.
+ *     `refresh()` resolves to whether the child was restarted, and calls that overlap share one run.
+ */
+export function createWakeReceiverCustody({booted, onSettled, restartFleet, settle}) {
+    let again   = false,
+        current = null,
+        pending = null;
+
+    const
+        differs = next => !current || !isDeepStrictEqual(wakeReceiverEnv(next), wakeReceiverEnv(current)),
+        adopt   = () => {
+            const
+                next    = settle(),
+                changed = differs(next);
+
+            current = next;
+            changed && onSettled(next)
+        },
+        run     = async () => {
+            let restarted = false;
+
+            do {
+                again = false;
+                await booted();
+
+                if (differs(settle())) {
+                    await restartFleet(adopt);
+                    restarted = true
+                }
+            } while (again);
+
+            return restarted
+        };
+
+    adopt();
+
+    return {
+        env() {
+            adopt();
+            return wakeReceiverEnv(current)
+        },
+        refresh() {
+            again = true;
+            return pending ??= run().finally(() => pending = null)
+        }
+    }
 }

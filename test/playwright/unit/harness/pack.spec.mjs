@@ -443,8 +443,11 @@ test.describe('harness pack stage', () => {
         expect(() => assertPackagedMainModulesDeclared({builderConfig, modules})).not.toThrow();
         expect(mainSource).toContain('loadFleetRuntimeContracts({productRoot, runtimeRoot: agentosRuntimeRoot})');
         // the settled wake receiver is logged with its origin, and reaches the Fleet child, its only consumer
-        expect(mainSource).toContain('console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(wakeReceiver)}`)');
-        expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverEnv\(wakeReceiver\), NEO_FLEET_BEARER: fleetBearerToken/)
+        expect(mainSource).toContain('receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`)');
+        expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverCustody\?\.env\(\), NEO_FLEET_BEARER: fleetBearerToken/);
+        // a receiver the setup installs later restarts that child alone, once the running boot has settled
+        expect(mainSource).toMatch(/createWakeReceiverCustody\(\{\s+booted\s+: \(\) => brainBootPromise,[^]*?restartFleet: quiesceOwnedFleet,/);
+        expect(mainSource).toMatch(/registerSetupChannels\(\{[^]*?onHostRead\s+: \(\) => wakeReceiverCustody\?\.refresh\(\)/)
     });
 
     test('only the installed product boot switches on open-work wakes for its Fleet', async () => {
