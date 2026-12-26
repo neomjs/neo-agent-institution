@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    896c8467eafe899a193ed851d038548659de85b3
+    9e8c4c6885b00751f370a0f85593cc5280dc86ba
 
 apps/agentos/CARD-CONTRACT.md
     f2c5b97a8a32db9a7180316c8483a7d6776caaf4
@@ -1005,22 +1005,22 @@ test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-cur
     06b62d9b788eea4a70754f0662e282fd0394fbc8
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-degraded-dark-chromium-darwin.png
-    4f20955718a848803e8195486b64d700079382a6
+    ccb1a71173ada2cd6f5cd5ab0ac6f5ca429e78a3
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-degraded-light-chromium-darwin.png
-    402f75d6b1be65c8a0a2bda2bbde2e928d855e0d
+    c4d55271fbe0e129ad33588fc9ba098a27c7e2aa
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-unavailable-dark-chromium-darwin.png
-    f6f31806a42b99feadc1e0bf3ab9d70a0d84f3e9
+    55ac612f8ce21bd12e80cf972c50f9db8b71a6aa
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-unavailable-light-chromium-darwin.png
-    923b7ab66ba02d99047c4fb8e87894afb9f5b589
+    ef79be1875e8413e559933289bf6fc56d9e3b1de
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-withheld-dark-chromium-darwin.png
-    7ea0905111d7973cebe4fca5224aa9dbaa53f537
+    321038ec07fc1f170647a621fd97f3fe889fd066
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-withheld-light-chromium-darwin.png
-    72b8f1f4236e0c0dec71cd12e79d2b1365c6cb10
+    20de1ad10e01ceeeab41eea4e4422aaf10f219e9
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs
     c293952476a80a7bf22c130871004b6c48e53805
