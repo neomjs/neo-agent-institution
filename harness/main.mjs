@@ -1480,7 +1480,7 @@ async function bootProductBrain() {
     wakeReceiverCustody = packagedMode ? createWakeReceiverCustody({
         booted      : () => brainBootPromise,
         onSettled   : receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`),
-        restartFleet: quiesceOwnedFleet,
+        restartFleet: restartOwnedFleet,
         settle      : () => settleWakeReceiver({
             env      : process.env,
             planeBase: paths.fleetPlaneBase,
@@ -1873,6 +1873,17 @@ async function quiesceOwnedFleet(work) {
             fleetEventStream?.reconnect()
         }
     }
+}
+
+/**
+ * @summary Restarts the shell's owned Fleet child and awaits wire readiness.
+ * @returns {Promise<Boolean>} False when the shell owns none: it attached to a Fleet that runs elsewhere, or its boot failed.
+ */
+async function restartOwnedFleet() {
+    if (!brainState.children.some(entry => entry.label === 'fleet')) return false;
+
+    await quiesceOwnedFleet(() => {});
+    return true
 }
 
 /**

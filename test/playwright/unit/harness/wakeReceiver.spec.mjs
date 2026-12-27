@@ -318,33 +318,37 @@ test.describe('harness/wakeReceiver — the running Fleet follows a receiver tha
     const ARMED = {NEO_WAKE_RECEIVER_BASE: SETTLED.base, NEO_WAKE_RECEIVER_MANIFEST: SETTLED.manifest, NEO_WAKE_RECEIVER_STATE_DIR: SETTLED.stateDir};
 
     /**
-     * @summary A shell with one owned Fleet child: `host.receiver` is what the host declares now, `children` the
-     * environment each child was started with.
+     * @summary A shell whose restart keeps the order of the real one: stop the child, start the next one with its
+     * environment, wait until it answers. `host.receiver` is what the host declares now, `children` the environment
+     * each child was started with. `owned: false` is a shell without a Fleet child of its own.
      */
-    function createShell({booted = async () => {}, receiver = DECLINED, restart = null, started = null} = {}) {
+    function createShell({booted = async () => {}, owned = true, ready = null, receiver = DECLINED, stop = null} = {}) {
         const
             children = [],
-            host     = {receiver},
+            host     = {owned, receiver},
             settled  = [],
+            start    = () => children.push(custody.env()),
             custody  = createWakeReceiverCustody({
                 booted,
                 onSettled   : value => settled.push(value.origin + ':' + Boolean(value.base)),
-                restartFleet: async work => {
-                    await restart?.();
-                    await work();
-                    children.push(custody.env());
-                    started?.()
+                restartFleet: async () => {
+                    if (!host.owned) return false;
+
+                    await stop?.();
+                    start();
+                    await ready?.();
+                    return true
                 },
                 settle: () => host.receiver
             });
 
-        return {children, custody, host, settled}
+        return {children, custody, host, settled, start}
     }
 
     test('a receiver installed after the boot reaches the Fleet by one restart, all three values together', async () => {
-        const {children, custody, host, settled} = createShell();
+        const {children, custody, host, settled, start} = createShell();
 
-        children.push(custody.env());
+        start();
         expect(children[0].NEO_WAKE_RECEIVER_BASE).toBe('');
 
         host.receiver = SETTLED;
@@ -359,14 +363,14 @@ test.describe('harness/wakeReceiver — the running Fleet follows a receiver tha
     test('a child that starts later reads the declaration itself, so no restart follows', async () => {
         let boot;
 
-        const {children, custody, host} = createShell({booted: () => new Promise(resolve => boot = resolve)});
+        const {children, custody, host, start} = createShell({booted: () => new Promise(resolve => boot = resolve)});
 
         host.receiver = SETTLED;
 
         const refreshed = custody.refresh();
 
         // the boot that is still running starts its child now
-        children.push(custody.env());
+        start();
         boot();
 
         expect(await refreshed).toBe(false);
@@ -384,7 +388,7 @@ test.describe('harness/wakeReceiver — the running Fleet follows a receiver tha
     test('overlapping calls share one restart, and a change that lands behind it gets its own', async () => {
         const
             NEXT                      = {...SETTLED, base: 'http://host.docker.internal:3299'},
-            {children, custody, host} = createShell({started: () => {
+            {children, custody, host} = createShell({ready: () => {
                 // the host moves its receiver just after the first new child has read it
                 if (children.length === 1) {
                     host.receiver = NEXT;
@@ -401,18 +405,37 @@ test.describe('harness/wakeReceiver — the running Fleet follows a receiver tha
         expect(children.map(env => env.NEO_WAKE_RECEIVER_BASE)).toEqual([SETTLED.base, NEXT.base])
     });
 
-    test('a failed restart reaches the caller, and the next look tries again', async () => {
-        let fail = true;
+    for (const step of ['stop', 'ready']) {
+        test(`a restart that fails at "${step}" reaches the caller, and the next look tries again`, async () => {
+            let fail = true;
 
-        const {children, custody, host} = createShell({restart: async () => {
-            if (fail) throw new Error('the Fleet did not stop')
-        }});
+            const {children, custody, host} = createShell({[step]: async () => {
+                if (fail) throw new Error(`the Fleet failed at ${step}`)
+            }});
+
+            host.receiver = SETTLED;
+            await expect(custody.refresh()).rejects.toThrow(`the Fleet failed at ${step}`);
+
+            fail = false;
+            expect(await custody.refresh()).toBe(true);
+            expect(children.at(-1)).toEqual(ARMED);
+            expect(await custody.refresh(), 'and then it is settled').toBe(false)
+        })
+    }
+
+    test('a shell without a Fleet child of its own restarts nothing and reports nothing, until a boot starts one', async () => {
+        const {children, custody, host, settled, start} = createShell({owned: false});
 
         host.receiver = SETTLED;
-        await expect(custody.refresh()).rejects.toThrow('the Fleet did not stop');
+        expect(await custody.refresh()).toBe(false);
+        expect(await custody.refresh()).toBe(false);
+        expect(children).toEqual([]);
+        expect(settled).toEqual(['launch-agent:false']);
 
-        fail = false;
-        expect(await custody.refresh()).toBe(true);
-        expect(children).toEqual([ARMED])
+        host.owned = true;
+        start();
+        expect(children).toEqual([ARMED]);
+        expect(settled).toEqual(['launch-agent:false', 'launch-agent:true']);
+        expect(await custody.refresh()).toBe(false)
     })
 });

@@ -446,7 +446,8 @@ test.describe('harness pack stage', () => {
         expect(mainSource).toContain('receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`)');
         expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverCustody\?\.env\(\), NEO_FLEET_BEARER: fleetBearerToken/);
         // a receiver the setup installs later restarts that child alone, once the running boot has settled
-        expect(mainSource).toMatch(/createWakeReceiverCustody\(\{\s+booted\s+: \(\) => brainBootPromise,[^]*?restartFleet: quiesceOwnedFleet,/);
+        expect(mainSource).toMatch(/createWakeReceiverCustody\(\{\s+booted\s+: \(\) => brainBootPromise,[^]*?restartFleet: restartOwnedFleet,/);
+        expect(mainSource).toMatch(/async function restartOwnedFleet\(\) \{\s+if \(!brainState\.children\.some\(entry => entry\.label === 'fleet'\)\) return false;\s+await quiesceOwnedFleet\(\(\) => \{\}\);\s+return true\s+\}/);
         expect(mainSource).toMatch(/registerSetupChannels\(\{[^]*?onHostRead\s+: \(\) => wakeReceiverCustody\?\.refresh\(\)/)
     });
 
