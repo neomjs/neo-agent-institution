@@ -54,17 +54,22 @@ class SetupAsks extends Base {
 
     /**
      * @summary A row's question-side word for one preset, from the placement step's verdicts: which
-     * list the preset sits in and the recipe's reason for it.
-     * @param {Object|null} placement The placement step's `{recommended, possible, refused}`
+     * list the preset sits in and the recipe's reason for it. An unverified row carries the host's
+     * own cause and next step in place of a reason.
+     * @param {Object|null} placement The placement step's `{recommended, possible, unverified, refused}`
      * @param {String} presetId
      * @returns {{verdict: String, reason: String, margins: Object|null}} `margins` is the row's `{host, guest}`
      */
     static presetVerdict(placement, presetId) {
-        for (const verdict of ['recommended', 'possible', 'refused']) {
+        for (const verdict of ['recommended', 'possible', 'unverified', 'refused']) {
             const row = placement?.[verdict]?.find(entry => entry.id === presetId);
 
             if (row) {
-                return {verdict, reason: row.reason ?? '', margins: row.margins ?? null}
+                return {
+                    verdict,
+                    reason : verdict === 'unverified' ? `${row.cause}; next: ${row.nextStep}` : row.reason ?? '',
+                    margins: row.margins ?? null
+                }
             }
         }
 
@@ -98,7 +103,7 @@ class SetupAsks extends Base {
      * recommended preset in the recipe's words, or that nothing is and each choice says why. The card
      * adds the label; the verdict and its reason are the recipe's own, so the card recommends nothing
      * the recipe does not.
-     * @param {Object|null} placement The placement step's `{recommended, possible, refused}`
+     * @param {Object|null} placement The placement step's `{recommended, possible, unverified, refused}`
      * @param {Object[]|null} presets The preset table
      * @returns {String}
      */
@@ -108,13 +113,16 @@ class SetupAsks extends Base {
         const
             label       = id => presets?.find(row => row.id === id)?.label ?? id,
             recommended = placement.recommended?.[0],
-            possible    = placement.possible?.[0];
+            possible    = placement.possible?.[0],
+            unverified  = placement.unverified?.[0];
 
         if (recommended) return `This machine, ${label(recommended.id)} — ${recommended.reason}`;
 
-        return possible
-            ? `Nothing fits this machine outright; ${label(possible.id)} is possible — ${possible.reason}. Choose under Other choices.`
-            : 'Nothing fits this machine yet — each choice says why under Other choices.'
+        if (possible) return `Nothing fits this machine outright; ${label(possible.id)} is possible — ${possible.reason}. Choose under Other choices.`;
+
+        if (unverified) return `This machine, ${label(unverified.id)}, not verified yet: ${unverified.cause}. Next: ${unverified.nextStep}.`;
+
+        return 'Nothing fits this machine yet — each choice says why under Other choices.'
     }
 
     /**
@@ -174,6 +182,7 @@ class SetupAsks extends Base {
             label          = id => presets?.find(row => row.id === id)?.label ?? id,
             chosen         = preset?.answer ?? null,
             recommended    = placement?.recommended?.[0] ?? null,
+            unverified     = placement?.unverified?.[0] ?? null,
             keyNeeded      = Boolean(key) && key.status !== 'ok' && !key.waitsFor,
             wakeSupported  = Boolean(wake) && wake.capability?.supported !== false,
             wakeNeeded     = Boolean(chosen) && !keyNeeded && Boolean(wake) && wake.status !== 'ok' && !wake.waitsFor,
@@ -190,6 +199,7 @@ class SetupAsks extends Base {
             line             : chosen ? `This machine, ${label(chosen)}${keySuffix}${wakeSuffix}` : SetupAsks.recommendationText(placement, presets),
             placement,
             recommended,
+            readAgainHidden  : !(unverified && !recommended && !placement?.possible?.[0] && !chosen),
             useHidden        : !recommended || chosen === recommended.id,
             useText          : recommended ? `Use ${label(recommended.id)}` : 'Use this',
             wakeDeclineHidden: !(wakeNeeded || wakeFlipAnswer === 'declined'),

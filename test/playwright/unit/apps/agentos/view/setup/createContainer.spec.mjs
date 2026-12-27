@@ -289,6 +289,66 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(Object.keys(SetupAsks.START_VERBS).sort()).toEqual(['open memories', 're-check', 're-read', 'retry', 'run', 'which plane?', 'write again', FRESH_RUN].sort())
     });
 
+    test('an unverified placement: the line names the choice and the host\'s own cause and next step; Read again shows only while it decides the line and asks the setup once', async () => {
+        const
+            unverified = {
+                recommended: [],
+                possible   : [],
+                unverified : [{id: 'hosted', kind: 'unverified', margins: {host: null, guest: null}, reason: 'the host budget is incomplete (unobserved: vmInfo)', cause: 'Docker is not installed', nextStep: 'install Docker Desktop, then re-read'}],
+                refused    : []
+            },
+            evaluation = coldEvaluation();
+
+        put(evaluation, {...evaluation.steps.find(step => step.id === 'placement'), placement: unverified});
+
+        const calls = stubShell({
+            setupEvaluate: {ok: true, evaluation: structuredClone(evaluation)},
+            setupProbe   : {ok: true, probe: PROBE},
+            setupPresets : {ok: true, presets: PRESETS}
+        });
+
+        const {host, door} = createDoor();
+
+        await settle();
+
+        expect(door.getReference('placement-line').text).toBe('This machine, Hosted inference (Gemini), not verified yet: Docker is not installed. Next: install Docker Desktop, then re-read.');
+        expect(door.getReference('read-again-button').hidden).toBe(false);
+        expect(door.getReference('other-choices-toggle').hidden).toBe(false);
+        expect(SetupAsks.presetVerdict(unverified, 'hosted')).toEqual({verdict: 'unverified', reason: 'Docker is not installed; next: install Docker Desktop, then re-read', margins: {host: null, guest: null}});
+
+        // one press asks the setup once, as the placement row's re-read chip does
+        const evaluates = () => calls.filter(([name]) => name === 'setupEvaluate').length;
+        const before    = evaluates();
+
+        await door.onReadAgainClick();
+        expect(evaluates()).toBe(before + 1);
+
+        // an unverified choice still decides the line beside a refusal: Read again stays
+        const besideRefusal = coldEvaluation();
+
+        put(besideRefusal, {...besideRefusal.steps.find(step => step.id === 'placement'), placement: {...unverified, refused: [{id: 'local-full', reason: 'short'}]}});
+        door.evaluation = besideRefusal;
+        expect(door.getReference('read-again-button').hidden).toBe(false);
+
+        // Read again hides once a recommendation, a possible choice, a refusal, or a chosen preset decides the line
+        for (const [placement, chosen] of [
+            [PLACEMENT, null],
+            [{recommended: [], possible: [{id: 'hosted', reason: 'no recorded quality floor: a candidate, never recommended by default'}], unverified: unverified.unverified, refused: []}, null],
+            [{recommended: [], possible: [], refused: [{id: 'local-full', reason: 'short'}]}, null],
+            [unverified, 'hosted']
+        ]) {
+            const next = coldEvaluation();
+
+            put(next, {...next.steps.find(step => step.id === 'placement'), placement});
+            chosen && put(next, row('preset', 'question', 'ok', 'consented', {answer: chosen}));
+            door.evaluation = next;
+
+            expect(door.getReference('read-again-button').hidden, `hidden for ${JSON.stringify(placement)} chosen=${chosen}`).toBe(true)
+        }
+
+        host.destroy()
+    });
+
     test('start: with both answers in, the Start block owns the first row that is not ok and waits for nothing; its button sends that row\'s own request; a costly write is said in the block first', async () => {
         let evaluation = consented();
 
