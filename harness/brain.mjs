@@ -359,17 +359,19 @@ export function planeProbeCause(answer, storedIdentity) {
 }
 
 /**
- * @summary The cause a plane probe's answer names while the shell runs, or `null` when the stored PAT
- * is not what failed. Only the credential's own answers count: a plane that does not answer, or answers
- * as no plane, is a transport fact mid-session, and Reconnect is the action that fits it.
+ * @summary The cause a plane probe's answer names while the shell runs, or `null` when the answer says
+ * nothing about the Agent OS. A refused PAT, another account, and a plane that does not answer all name
+ * their cause; a plane that answers as no plane, or names no identity, stays `null`.
  * @param {Object|null} answer `{verdict, identity}` from `probePlaneCredential`, or `null` when it threw.
  * @param {String|null} storedIdentity The identity the stored plane record was saved with.
- * @returns {String|null} `plane-credential-refused`, `plane-identity-changed`, or `null`.
+ * @returns {String|null} `plane-credential-refused`, `plane-identity-changed`, `plane-unreachable`, or `null`.
  */
 export function runtimePlaneCause(answer, storedIdentity) {
     const cause = planeProbeCause(answer, storedIdentity);
 
-    return cause === 'plane-credential-refused' || cause === 'plane-identity-changed' ? cause : null
+    return cause === 'plane-credential-refused' || cause === 'plane-identity-changed' || cause === 'plane-unreachable'
+        ? cause
+        : null
 }
 
 /**

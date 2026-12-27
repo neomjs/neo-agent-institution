@@ -360,6 +360,30 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             expect(verdict.text).toBe('fleet failed')
         });
 
+        test('an Agent OS that stops answering names itself over last-known data, and Reconnect stays the action', () => {
+            const verdict = derive('plane-unreachable');
+
+            expect(verdict).toMatchObject({
+                action: null,
+                hidden: false,
+                kind  : 'degraded',
+                lead  : "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.",
+                text  : 'agent os not answering'
+            });
+            expect(verdict.title.startsWith(verdict.lead)).toBe(true);
+            expect(verdict.ariaLabel).toBe(verdict.title)
+        });
+
+        test('with live data the Agent OS sentence stays hidden', () => {
+            expect(derive('plane-unreachable', live)).toEqual(HIDDEN_LIVE)
+        });
+
+        test('over a cold roster the Agent OS sentence does not claim last-known data', () => {
+            const cold = {state: 'cold'};
+
+            expect(derive('plane-unreachable', cold)).toEqual(derive(null, cold))
+        });
+
         test('a boot refusal still outranks it', () => {
             expect(SpineBanner.deriveSpineBanner({
                 daemon: {cause: 'plane-unreachable', reason: 'http://127.0.0.1:9', state: 'degraded'},
@@ -791,7 +815,9 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
 
             for (const [cause, sentence] of Object.entries(words)) {
                 expect(SpineBanner.deriveSpineBanner({daemon: {cause, reason: CAUSE}, grid: {state: 'cold'}, stream: {state: 'cold'}}).lead.startsWith(sentence), cause).toBe(true);
-                expect(SpineBanner.deriveSpineBanner({grid: {state: 'cold'}, plane: {cause}, stream: {state: 'cold'}}).lead.startsWith(sentence), `${cause} at runtime`).toBe(true)
+                if (cause !== 'plane-unreachable') {
+                    expect(SpineBanner.deriveSpineBanner({grid: {state: 'cold'}, plane: {cause}, stream: {state: 'cold'}}).lead.startsWith(sentence), `${cause} at runtime`).toBe(true)
+                }
             }
 
             // the shell refuses a PAT for another account, so Connect fixes this with one of the operator's own
