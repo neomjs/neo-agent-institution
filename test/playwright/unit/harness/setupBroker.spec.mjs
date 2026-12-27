@@ -372,6 +372,31 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
         expect(record.consents).toEqual([{stepId: 'plane-credential', answer: kept.path, consentedAt: '2026-10-02T10:00:00.000Z'}])
     });
 
+    test('the provider key\'s window is told the consented preset\'s provider, and a forge token in the key\'s place is refused with nothing kept (#1361)', async () => {
+        const
+            intents             = [],
+            values              = ['github_pat_neverReal', 'ghp_neverReal', 'glpat-neverReal', 'key-neverReal'],
+            {modules}           = fakeModules(),
+            {broker, setupRoot} = createBroker({modules, prompt: async ({intent}) => { intents.push(intent); return values.shift() }}),
+            keyPath             = path.join(setupRoot, 'credentials', 'provider-key');
+
+        modules.recipe.RECIPE_STEPS = [...modules.recipe.RECIPE_STEPS, {id: 'provider-key', kind: 'question', answer: 'file'}];
+        modules.presets             = {presets: [{id: 'hosted', env: {NEO_MODEL_PROVIDER: 'gemini'}}, {id: 'local-small'}]};
+
+        const {evaluation} = await broker.answer(trusted, {stepId: 'preset', answer: 'hosted'});
+
+        for (const kind of ['fine-grained', 'classic', 'GitLab']) {
+            expect(await broker.credential(trusted, {stepId: 'provider-key'}), kind).toEqual({ok: false, reason: 'that is a GitHub or GitLab token, not the API key', stepId: 'provider-key'})
+        }
+
+        expect(existsSync(keyPath), 'no file').toBe(false);
+        expect(JSON.parse(readFileSync(path.join(setupRoot, `${evaluation.runId}.json`), 'utf8')).consents.map(row => row.stepId), 'no consent').toEqual(['preset']);
+
+        expect((await broker.credential(trusted, {stepId: 'provider-key'})).ok).toBe(true);
+        expect(readFileSync(keyPath, 'utf8')).toBe('key-neverReal');
+        expect(intents).toEqual(Array(4).fill({provider: 'gemini', stepId: 'provider-key'}))
+    });
+
     test('two credential windows answered together: the second value is not written until the first consent is accepted, and each consent refers to its own value', async () => {
         const
             values             = ['ghp_firstValueNeverReal', 'ghp_secondValueNeverReal'],

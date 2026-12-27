@@ -168,6 +168,37 @@ test.describe('harness/credentialPrompt — the shell\'s one credential window',
         }
     });
 
+    test('the setup asks for each of its two secrets in that secret\'s own words (#1361)', () => {
+        const
+            open = intent => {
+                const
+                    {win} = openPrompt({intent, method: 'setup-credential'}),
+                    html  = decodeURIComponent(win.url.replace('data:text/html;charset=utf-8,', ''));
+
+                return {html, text: html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' '), title: win.options.title}
+            },
+            token   = open({provider: 'gemini', stepId: 'plane-credential'}),
+            key     = open({provider: 'gemini', stepId: 'provider-key'}),
+            unknown = open({provider: null, stepId: 'provider-key'});
+
+        expect(token.title).toBe('Enter your GitHub token');
+        expect(token.html).toContain('<h1>Enter your GitHub token</h1>');
+        expect(token.html).toContain('<label for="credential">GitHub token</label>');
+        expect(token.text).toContain('It lets your agents read and write your repositories, and it signs you in here.');
+        expect(token.text).toContain('Save token');
+        expect(token.text, 'the words of a team that already runs').not.toMatch(/\bPAT\b|GitLab|plane|Gemini/);
+
+        expect(key.title).toBe('Enter your Gemini API key');
+        expect(key.html).toContain('<h1>Enter your Gemini API key</h1>');
+        expect(key.html).toContain('<label for="credential">Gemini API key</label>');
+        expect(key.text).toContain('Create one at aistudio.google.com/apikey. Your GitHub token doesn\'t work here.');
+        expect(key.text).toContain('Save key');
+        expect(key.text).not.toMatch(/\bPAT\b|GitLab|plane/);
+
+        expect(unknown.title, 'an unknown provider is never given a name or a page').toBe('Enter your provider API key');
+        expect(unknown.text).not.toMatch(/Gemini|Create one at/)
+    });
+
     test('replaceSeatCredential renders distinct title and copy for forge vs forge-and-bound-plane scopes (#902)', () => {
         const
             forgeWin = openPrompt({
