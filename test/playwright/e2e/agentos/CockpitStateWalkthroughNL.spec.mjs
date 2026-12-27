@@ -71,8 +71,8 @@ const
             switcher: expect.stringMatching(/ — degraded: PR lanes unavailable · mailbox available$/)
         },
         degraded: {
-            banner  : banner('degraded', 'agent os degraded', 'Agent OS degraded — showing the cockpit over a partial organism',
-                'Agent OS degraded — showing the cockpit over a partial organism · the wake daemon stopped answering'),
+            banner  : banner('degraded', 'agent os degraded', 'Agent OS degraded — the wake daemon stopped answering',
+                'Agent OS degraded — the wake daemon stopped answering'),
             roster  : empty,
             activity: {head: 'partial — PR lanes unavailable', sources: rows, note: null},
             switcher: expect.stringMatching(/ — degraded: PR lanes unavailable · mailbox available$/)
