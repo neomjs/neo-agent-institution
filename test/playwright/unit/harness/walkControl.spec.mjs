@@ -15,6 +15,7 @@ import {
 import {
     assertWalkTarget,
     cleanupHeldRun,
+    keepWindowHidden,
     readWalkManifest,
     remapFixtureToken,
     requestPlane,
@@ -71,14 +72,55 @@ test.describe('harness walk control', () => {
     });
 
     test('hold acts only in the fixture-plane arm; set anywhere else it refuses with its reason', () => {
-        expect(resolveSmokeHold({env: {}, smokePlaneMode: true}), 'unset').toEqual({hold: false, refusal: null});
-        expect(resolveSmokeHold({env: {NEO_HARNESS_SMOKE_HOLD: '1'}, smokePlaneMode: true})).toEqual({hold: true, refusal: null});
+        expect(resolveSmokeHold({env: {}, smokePlaneMode: true}), 'unset').toEqual({hidden: false, hold: false, refusal: null});
+        expect(resolveSmokeHold({env: {NEO_HARNESS_SMOKE_HOLD: '1'}, smokePlaneMode: true})).toEqual({hidden: false, hold: true, refusal: null});
 
         const refused = resolveSmokeHold({env: {NEO_HARNESS_SMOKE_HOLD: '1'}, smokePlaneMode: false});
 
         expect(refused.hold).toBe(false);
         expect(refused.refusal).toContain('NEO_HARNESS_SMOKE_PLANE=1');
         expect(refused.refusal).toContain('attach to or take over')
+    });
+
+    test('hidden acts only on a held run; on any other start it refuses, so no harness runs unseen', () => {
+        const hidden = {NEO_HARNESS_SMOKE_HIDDEN: '1'},
+              held   = {...hidden, NEO_HARNESS_SMOKE_HOLD: '1'};
+
+        expect(resolveSmokeHold({env: held, smokePlaneMode: true})).toEqual({hidden: true, hold: true, refusal: null});
+        expect(resolveSmokeHold({env: held, smokePlaneMode: false}), 'the hold refuses first')
+            .toEqual({hidden: false, hold: false, refusal: expect.stringContaining('NEO_HARNESS_SMOKE_PLANE=1')});
+
+        for (const smokePlaneMode of [false, true]) {
+            expect(resolveSmokeHold({env: hidden, smokePlaneMode}))
+                .toEqual({hidden: false, hold: false, refusal: expect.stringContaining('hides only a held run (NEO_HARNESS_SMOKE_HOLD=1)')})
+        }
+    });
+
+    test('a hidden run\'s window stays off the screen whoever asks for it, still closes, and is reported if the platform shows it', () => {
+        const
+            raising = ['focus', 'maximize', 'restore', 'show', 'showInactive'],
+            reached = [],
+            shown   = [],
+            win     = Object.assign(new EventEmitter(), Object.fromEntries([...raising, 'close'].map(name => [name, () => reached.push(name)])));
+
+        keepWindowHidden(win, target => shown.push(target));
+        [...raising, 'close'].forEach(name => win[name]());
+
+        expect(reached).toEqual(['close']);
+        expect(shown).toEqual([]);
+
+        win.emit('show');
+        expect(shown).toEqual([win])
+    });
+
+    test('main creates no window that a hidden run would show', () => {
+        const
+            mainSource = fs.readFileSync(new URL('../../../../harness/main.mjs', import.meta.url), 'utf8'),
+            created    = [...mainSource.matchAll(/new BrowserWindow\(\{([^]*?)\}\)/g)].map(match => match[1]);
+
+        expect(created.length).toBeGreaterThan(0);
+        created.forEach(options => expect(options).toMatch(/\.\.\.hiddenWindow|show: false/));
+        expect(mainSource, 'the popups').toContain('overrideBrowserWindowOptions: {...hiddenWindow, ')
     });
 
     test('the script acts only on the smoke\'s own fixture plane: another plane id, root or registry is refused', () => {

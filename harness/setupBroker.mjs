@@ -87,18 +87,25 @@ const FORGE_TOKEN = /^(gh[pousr]_|github_pat_|glpat-)/;
 const setupModules = new Map();
 
 /**
- * @summary The host state roots the CLI uses, from the same environment names: the state root
- * (`~/.neo-ai`) and the setup-record root under it.
+ * @summary The home folder the setup works in and the host state roots the CLI uses, from the same
+ * environment names: the state root (`~/.neo-ai`) and the setup-record root under it. A diagnostic run
+ * gets a home of its own under its smoke root, and no exported name leads out of it: its answers, its
+ * token and its launch agent would otherwise land in the installation of the person who runs it.
  * @param {Object} options
  * @param {Object} options.env
  * @param {String} [options.homeDir=os.homedir()]
- * @returns {{setupRoot: String, stateRoot: String}}
+ * @param {String|null} [options.smokeRoot=null] The root a diagnostic run owns, or `null` in a product boot.
+ * @returns {{homeDir: String, setupRoot: String, stateRoot: String}}
  */
-export function resolveSetupRoots({env, homeDir = os.homedir()}) {
-    const stateRoot = path.resolve(env.NEO_HOST_STATE_ROOT || path.join(homeDir, '.neo-ai'));
+export function resolveSetupRoots({env, homeDir = os.homedir(), smokeRoot = null}) {
+    const
+        home      = smokeRoot ? path.join(smokeRoot, 'home') : homeDir,
+        exported  = smokeRoot ? {} : env,
+        stateRoot = path.resolve(exported.NEO_HOST_STATE_ROOT || path.join(home, '.neo-ai'));
 
     return {
-        setupRoot: path.resolve(env.NEO_HOST_SETUP_RECORD_ROOT || path.join(stateRoot, 'setup')),
+        homeDir  : home,
+        setupRoot: path.resolve(exported.NEO_HOST_SETUP_RECORD_ROOT || path.join(stateRoot, 'setup')),
         stateRoot
     }
 }
