@@ -871,6 +871,42 @@ test.describe('Fleet roster — the animated store-driven list: sorters rank, fi
         grid.destroy()
     });
 
+    test('a cold roster claims nothing — no nominal mark, no counts, and a bare title until the first answer', () => {
+        const
+            store = makeStore(roster(['ok', 'idle', 'off'])),
+            grid  = Neo.create(FleetGrid, {appName, adapterState: 'cold', store}),
+            bar   = grid.getReference('fleet-health');
+
+        expect(bar.cls).not.toContain('fm-health-nominal');
+        expect(bar.cls).not.toContain('fm-health-attention');
+        expect(bar.items.every(swatch => swatch.count === null)).toBe(true);
+        expect(grid.getReference('fleet-title').text).toBe('Fleet');
+
+        // the first answer restores the mark, the numbers and the title
+        grid.adapterState = 'live';
+
+        expect(bar.cls).toContain('fm-health-nominal');
+        expect(swatchOf(bar, 'off').count).toBe(3);
+        expect(grid.getReference('fleet-title').text).toBe('Fleet · 3 agents');
+
+        // stale keeps the last known numbers
+        grid.adapterState = 'stale';
+
+        expect(swatchOf(bar, 'off').count).toBe(3);
+        expect(grid.getReference('fleet-title').text).toBe('Fleet · 3 agents');
+
+        // a daemon fault or degraded presence still colours the mark while cold
+        grid.adapterState = 'cold';
+        grid.daemonFault  = true;
+        expect(bar.cls).toContain('fm-health-attention');
+
+        grid.daemonFault = false;
+        grid.presenceCapability = {source: 'fleet:presenceState', state: 'degraded', confidence: 'none', reason: 'x'};
+        expect(bar.cls).toContain('fm-health-attention');
+
+        grid.destroy()
+    });
+
     test('the bootstrap CTA renders ONLY at roster count 0, fires addAgentRequest, and vanishes with the first agent', async () => {
         const
             fired = [],

@@ -576,7 +576,7 @@ apps/agentos/view/fleet/goldenpath/ObservatoryWellsContainer.mjs
     d76233700867a9e57b44fda85b709c129cc55998
 
 apps/agentos/view/fleet/health/Container.mjs
-    44035971468e7f6f3d4f55de3afe52436c55d6c7
+    0a1f8d1b4d430c24824a565519ed96ecd99ec982
 
 apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56
@@ -666,10 +666,10 @@ apps/agentos/view/fleet/roster/AwaitingMergeMenuList.mjs
     5c3499cd781df301ddc8350970af30cd749dc7b3
 
 apps/agentos/view/fleet/roster/Container.mjs
-    fc77975b4fcb0963409ac1734832788f15003f39
+    f7dc82c41369ae17c0811fce7b6b178f55bed70f
 
 apps/agentos/view/fleet/roster/Controller.mjs
-    2e6c627c5ac60b5ee9b3a7852f47d746e7e323c6
+    dcef507ee97913c4182cb4134b5f19eaaa8e2eb3
 
 apps/agentos/view/fleet/roster/HarnessGenerationList.mjs
     1648b20faac43852d85f620e39a0ea78aa934bc3
@@ -1137,7 +1137,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-plane-
     48136c7e12cf2a9e0e4e3eb1abcf5fe3a6434bb2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-cold.png
-    8a546b4e9fa860aaa49b997f1c306ae62e0f2978
+    20931f0e64281a1b2487e66cbb5c14ee289dbfc3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-default-shell.png
     15bbee31e1fd8a65cadf55638c403a56326f8507
@@ -1149,7 +1149,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty
     5d73e33c36b0c8b62e828da0a5af52568bb18eca
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-intermediate-720.png
-    8acdb9eeb540b59e0b65dc6a956151d3729f5801
+    28d24395e077e241cf7b63af7e727f1707f08a81
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-review-1280.png
     166c6efcbb8be700b6839e3a0df6f445b8ea00ed

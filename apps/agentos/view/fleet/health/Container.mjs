@@ -301,13 +301,13 @@ class HealthBar extends Container {
             const count = counts[swatch.state] ?? 0;
 
             swatch.set({
-                count,
+                count: me.attentionInputs?.answered === false ? null : count,
                 ...(swatch.state === 'sleeping' ? {hidden: count === 0} : {})
             })
         });
 
         me.toggleCls('fm-health-attention', alert);
-        me.toggleCls('fm-health-nominal', !alert)
+        me.toggleCls('fm-health-nominal', me.attentionInputs?.answered !== false && !alert)
     }
 }
 
