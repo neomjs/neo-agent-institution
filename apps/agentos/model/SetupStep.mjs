@@ -71,7 +71,7 @@ class SetupStep extends Model {
             convert     : value => typeof value === 'string' ? value : null,
             defaultValue: null
         }, {
-            // the placement step's verdicts: `{recommended, possible, refused, headroomBytes}`
+            // the placement step's verdicts: `{recommended, possible, unverified, refused, headroomBytes}`
             name        : 'placement',
             type        : 'Object',
             convert     : value => value && typeof value === 'object' ? value : null,

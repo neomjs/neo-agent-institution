@@ -5,6 +5,8 @@ export {
     test
 } from '../../node_modules/neo.mjs/test/playwright/fixtures.mjs';
 
+import {readdirSync}                                                         from 'node:fs';
+import path                                                                  from 'node:path';
 import {sampleActivity, sampleDefinitions, sampleExternalPeers, sampleRoster} from './fixture/fleetSample.mjs';
 
 /**
@@ -206,7 +208,8 @@ export async function landFleetExternalPeers(page, sample = sampleExternalPeers)
 /**
  * @summary Lands the tests' sample fleet (`test/playwright/fixture/fleetSample.mjs`): eleven roster
  * cards and six activity events, as live answers. A spec that reads cards or events calls this after
- * the cockpit is visible; it resolves once the first card renders.
+ * the cockpit is visible; it resolves once the first card renders. GitHub avatar requests are
+ * served locally for the whole context, including activity images. Missing fixtures abort.
  * @param {Object} page The Playwright page.
  * @param {Object} [options]
  * @param {Boolean} [options.roster=true] Land the roster.
@@ -214,6 +217,19 @@ export async function landFleetExternalPeers(page, sample = sampleExternalPeers)
  * @returns {Promise<void>}
  */
 export async function landFleetSample(page, {roster = true, activity = true} = {}) {
+    const
+        directory = path.join(import.meta.dirname, 'fixture/avatars'),
+        avatars   = new Map(readdirSync(directory)
+            .filter(file => /\.(png|jpg)$/.test(file))
+            .map(file => [`/${path.parse(file).name}.png`, path.join(directory, file)]));
+
+    await page.context().route(/^https:\/\/github\.com\/[^/?]+\.png(?:\?|$)/, route => {
+        const file = avatars.get(new URL(route.request().url()).pathname);
+
+        // Playwright infers the MIME type from the local extension, even for JPEGs behind .png URLs.
+        return file ? route.fulfill({path: file}) : route.abort()
+    });
+
     await landFleet(page, {
         ...(roster   && {roster  : {rows  : sampleRoster}}),
         ...(activity && {activity: {events: sampleActivity}})

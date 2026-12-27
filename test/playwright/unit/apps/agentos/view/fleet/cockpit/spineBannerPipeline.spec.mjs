@@ -379,7 +379,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
             const calls = [],
                   host  = makeControllerFake(FleetCockpitController, {
                       component     : {getStateProvider: () => ({getData: key => key === 'spineBanner' ? {action} : undefined}), windowId: 'window-7'},
-                      getParent     : () => ({showPlaneSetup: () => calls.push('showPlaneSetup')}),
+                      getParent     : () => ({showPlaneSetup: options => calls.push(['showPlaneSetup', options])}),
                       reconnectFleet: () => calls.push('reconnectFleet')
                   });
 
@@ -393,8 +393,8 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
             globalThis.Neo.main = originalMain
         });
 
-        test('Connect opens the plane card, Retry asks the shell first, and every other verdict reconnects', async () => {
-            expect(await run('connect-plane')).toEqual(['showPlaneSetup']);
+        test('Connect opens the plane card on its Connect door, Retry asks the shell first, and every other verdict reconnects', async () => {
+            expect(await run('connect-plane')).toEqual([['showPlaneSetup', {door: 'connect'}]]);
             expect(await run('retry-plane')).toEqual([['retryPlane', {windowId: 'window-7'}], 'reconnectFleet']);
             expect(await run(null), 'CONTROL: every other verdict reconnects').toEqual(['reconnectFleet'])
         });

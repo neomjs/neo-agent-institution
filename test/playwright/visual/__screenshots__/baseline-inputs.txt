@@ -135,7 +135,7 @@ apps/agentos/model/SessionTurn.mjs
     0d28c6cae46d823db0ca5badcb516a18a04eb65d
 
 apps/agentos/model/SetupStep.mjs
-    3417e42896d34d691523ea5efd4222aabf6cb5a6
+    776b620460e5f659ef9964c1f8c98c3d1c12c359
 
 apps/agentos/model/WakeRouteSeat.mjs
     02132c9f2c3a8f1d3885ed0b1ad7147e102881a5
@@ -384,13 +384,13 @@ apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
 
 apps/agentos/util/SetupAsks.mjs
-    ea5628217b65c9c9faf4ef75017a8e022e19732f
+    4e5f23ad0a466321c2117b2d3bb9d929ca6ab084
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f
 
 apps/agentos/util/SpineAction.mjs
-    ff9fc70ac251297a94fb6cf2d8c7cbdd47112647
+    8f63343daf118af6eb4e18ced4c3b00b8ab42f46
 
 apps/agentos/util/SpineBanner.mjs
     09753839201391ed4111a93f0f415121e70a2aee
@@ -414,7 +414,7 @@ apps/agentos/view/Viewport.mjs
     24bcc4296208444654f82b5a9e9ebe82af4a9c9c
 
 apps/agentos/view/ViewportController.mjs
-    3d671aa113d892b52c84e856679179d4cccb58a2
+    ca43c4bce87639bafec025652ef2aff4dc32375f
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -723,13 +723,13 @@ apps/agentos/view/home/Container.mjs
     171779faa814c63e04f3b9a1761dabb4c86fee9d
 
 apps/agentos/view/setup/ConnectContainer.mjs
-    8b8927356a891a9534384c870287d179af187a67
+    c34f840252fbeccf3220951e71e1e58f97571e83
 
 apps/agentos/view/setup/CreateContainer.mjs
-    e31ece052637063383bcd4fac43193e25608ce94
+    37adac7a458a77cad69014b26814fbe7d79848d8
 
 apps/agentos/view/setup/CreateController.mjs
-    bf8c8a5264a07296f169d8668b22756770581fac
+    adbf4ae16d5ca5aa952ab5eeada89fd5bacea881
 
 apps/agentos/view/setup/Panel.mjs
     cc93139f9e13dd29f9014e741fb6343af2d0cba7
@@ -1077,7 +1077,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     7efe9494bcba4891a28cf8b803a139a20479d0df
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    2ebcd434f676857a0cd956e7853c48de4bac6e1d
+    0f373b73fc31ebffde08858e63ef3ced81f17646
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
@@ -1233,10 +1233,10 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-sk
     5015093b1f57c67b1cdaed31ba080ba4e27313be
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards-light.png
-    f8cc99636fb0bd83e954063ffb40245dd8f7582b
+    dc1dc2e527b8f2acb5afb65794f03a4621b8bdb4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards.png
-    712c1ef34173ecb35d7973ca59c48678de74ed08
+    7f0dd8dfcdcf01efe3517073bb1bc6497f198220
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-awaiting-merge-light.png
     e80ebbc6e8828f4b425b7eedd7c51d996e65fe6c

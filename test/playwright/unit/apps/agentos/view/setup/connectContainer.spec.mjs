@@ -10,6 +10,7 @@ import Neo            from '../../../../../../../node_modules/neo.mjs/src/Neo.mj
 import * as core      from '../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import                     '../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
 import BaseContainer  from '../../../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import StateProvider  from '../../../../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 import ConnectContainer    from '../../../../../../../apps/agentos/view/setup/ConnectContainer.mjs';
 import PlaneVerdict   from '../../../../../../../apps/agentos/util/PlaneVerdict.mjs';
 
@@ -39,6 +40,37 @@ function createDoor() {
 test.describe('AgentOS.view.setup.ConnectContainer — the setup card\'s connect-to-a-plane door', () => {
     test.afterEach(() => {
         delete Neo.main?.addon?.ShellPlane
+    });
+
+    test('the address field follows the shell binding: the connected plane, else the default (#1364)', () => {
+        const host = Neo.create(BaseContainer, {
+            stateProvider: {
+                module: StateProvider,
+                data  : {shellPlaneBase: 'https://team.example:8443'}
+            },
+            items: [{module: ConnectContainer, reference: 'connect-door'}]
+        });
+
+        try {
+            const
+                door  = host.getReference('connect-door'),
+                field = door.getReference('plane-base-field');
+
+            expect(field.value).toBe('https://team.example:8443');
+
+            // an empty binding keeps today's address
+            host.getStateProvider().setData({shellPlaneBase: null});
+            expect(field.value).toBe('http://127.0.0.1:3102');
+
+            // what someone typed stays until the app is connected somewhere else
+            field.value = 'http://127.0.0.1:49152';
+            expect(field.value).toBe('http://127.0.0.1:49152');
+
+            host.getStateProvider().setData({shellPlaneBase: 'https://other.example:9000'});
+            expect(field.value).toBe('https://other.example:9000')
+        } finally {
+            host.destroy()
+        }
     });
 
     test('a refusal renders its line and re-enables Connect; the request carries only the plane base', async () => {

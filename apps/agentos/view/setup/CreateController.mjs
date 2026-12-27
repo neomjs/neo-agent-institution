@@ -275,6 +275,15 @@ class CreateController extends ComponentController {
     }
 
     /**
+     * @summary Re-reads the placement from the Where block's Read again button, as the placement row's
+     * re-read chip does.
+     * @returns {Promise<void>}
+     */
+    onReadAgainClick() {
+        return this.onStepClick({action: 're-read', record: this.component.store?.get('placement')})
+    }
+
+    /**
      * @summary Dispatches the Start block's active step action.
      * @returns {Promise<void>}
      */

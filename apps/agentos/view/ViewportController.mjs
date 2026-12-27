@@ -128,7 +128,7 @@ class ViewportController extends Controller {
      * @summary The shell switcher's `attachplane` intent → the plane-setup card.
      */
     onAttachPlane() {
-        this.showPlaneSetup()
+        this.showPlaneSetup({door: 'connect'})
     }
 
     /**
@@ -505,7 +505,18 @@ class ViewportController extends Controller {
             door && (card.activeDoor = door);
             card.hidden = false
         } else {
-            await this.mountPlaneSetup({door, force: true})
+            await this.mountPlaneSetup({door, force: true});
+            card = this.getReference('plane-setup')
+        }
+
+        if (door === 'connect') {
+            const field = card?.getReference?.('connect-door')?.getReference?.('plane-base-field');
+
+            if (field) {
+                // the door's DOM lands with the render; focus once it is there
+                !Neo.config.unitTestMode && await card.promiseUpdate().catch(() => null);
+                field.focus()
+            }
         }
     }
 
