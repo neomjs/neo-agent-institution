@@ -78,6 +78,12 @@ export const SETUP_MODULE_PATHS = Object.freeze({
  */
 export const CONFIG_SOURCE_PATH = 'ai/configBase.mjs';
 
+/**
+ * How a GitHub or GitLab token begins.
+ * @type {RegExp}
+ */
+const FORGE_TOKEN = /^(gh[pousr]_|github_pat_|glpat-)/;
+
 const setupModules = new Map();
 
 /**
@@ -745,9 +751,9 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             if (!admitted.modules) return admitted;
 
             const
-                {hostEffects, recipe} = admitted.modules,
-                stepId                = request?.stepId,
-                step                  = recipe.RECIPE_STEPS.find(row => row.id === stepId);
+                {hostEffects, presets, recipe} = admitted.modules,
+                stepId                         = request?.stepId,
+                step                           = recipe.RECIPE_STEPS.find(row => row.id === stepId);
 
             if (!step || step.answer !== 'file') {
                 return refuse(`'${stepId}' is not a credential question of this recipe`, {stepId})
@@ -759,18 +765,27 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
 
             try {
                 expected = await serialize(async () => {
-                    const {record, target} = await resolveRun(admitted.modules, null);
+                    const
+                        {record, target} = await resolveRun(admitted.modules, null),
+                        presetId         = record.consents.find(consent => consent.stepId === 'preset')?.answer,
+                        preset           = presets.presets.find(row => row.id === presetId);
 
-                    return {runId: record.runId, target: JSON.stringify(target)}
+                    return {provider: preset?.env?.NEO_MODEL_PROVIDER ?? null, runId: record.runId, target: JSON.stringify(target)}
                 })
             } catch (error) {
                 return refuse(`the run could not be resolved: ${error.message}`, {stepId})
             }
 
-            const value = await promptCredential({event, method: 'setup-credential'});
+            const value = await promptCredential({event, intent: {provider: expected.provider, stepId}, method: 'setup-credential'});
 
             if (!value) {
                 return refuse('canceled', {stepId})
+            }
+
+            // the clipboard still holds the token of the question before: kept as the key, the first
+            // model call would send it to the provider
+            if (stepId === 'provider-key' && FORGE_TOKEN.test(value)) {
+                return refuse('that is a GitHub or GitLab token, not the API key', {stepId})
             }
 
             try {

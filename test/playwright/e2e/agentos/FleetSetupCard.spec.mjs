@@ -144,7 +144,7 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(row('write-secrets'), 'write-secrets re-reads ok').toHaveClass(/is-ok/);
         await expect(row('write-secrets').locator('.fm-setup-step-reason')).toHaveText('observed; matches the accepted receipt');
 
-        expect(await page.evaluate(() => document.body.innerHTML.includes('ghp_') || document.body.innerHTML.includes('glpat-')), 'no credential string in the DOM').toBe(false);
+        expect(await page.evaluate(() => /ghp_|glpat-|fixture-key/.test(document.body.innerHTML)), 'no credential string in the DOM').toBe(false);
         expect(hostChanges(run.world.commands), 'nothing that changes the host was asked yet').toEqual([]);
 
         // the env file names the plane the profile declares: the card sent no target, the broker bound it

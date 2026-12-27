@@ -82,6 +82,15 @@ const HINT_TEXT = {
 };
 
 /**
+ * The model providers whose key the setup asks for, keyed by the consented preset's
+ * `NEO_MODEL_PROVIDER`: the name people know, and the page that issues the key.
+ * @type {Object}
+ */
+const KEY_PROVIDERS = {
+    gemini: {name: 'Gemini', page: 'aistudio.google.com/apikey'}
+};
+
+/**
  * @summary The credential a submit may settle with: trimmed, non-empty and within the cap, or `null`,
  * which keeps the window open.
  * @param {*} value What the window's preload sent.
@@ -112,6 +121,31 @@ function formatPlaneTarget(plane) {
 }
 
 /**
+ * @summary The setup's two secrets, each in its own words: the GitHub token of a team that is just being
+ * created, and the key of the model provider. One text for both would put one secret in the other's place.
+ * @param {Object|null} intent `{stepId, provider}`
+ * @returns {{heading: String, hint: String, label: String, submit: String, title: String}}
+ */
+function describeSetupCredential(intent) {
+    const
+        kept     = 'The app keeps it in a file that only you can read.',
+        provider = KEY_PROVIDERS[intent?.provider],
+        isKey    = intent?.stepId === 'provider-key',
+        label    = isKey ? `${provider?.name ?? 'provider'} API key` : 'GitHub token',
+        heading  = `Enter your ${label}`;
+
+    return {
+        heading,
+        hint  : isKey
+            ? `${provider ? `Create one at ${provider.page}. ` : ''}Your GitHub token doesn't work here. ${kept}`
+            : `It lets your agents read and write your repositories, and it signs you in here. ${kept}`,
+        label,
+        submit: isKey ? 'Save key' : 'Save token',
+        title : heading
+    }
+}
+
+/**
  * @summary Resolves the heading, field label, hint and submit verb for a credential prompt request.
  * @param {Object} [options={}]
  * @param {Object|null} [options.intent=null]
@@ -120,6 +154,8 @@ function formatPlaneTarget(plane) {
  * @returns {{heading: String, hint: String, label: String, submit: String, title: String}}
  */
 export function describeCredentialPrompt({intent = null, method = 'plane-attach', plane = null} = {}) {
+    if (method === 'setup-credential') return describeSetupCredential(intent);
+
     const
         submit = SUBMIT_TEXT[method] || SUBMIT_TEXT['plane-attach'],
         agent  = typeof intent?.githubUsername === 'string' ? intent.githubUsername.trim() : '',

@@ -253,7 +253,8 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
             isTrustedSender : event => event === TRUSTED,
             loadModules     : async () => modules,
             packaged        : true,
-            promptCredential: async () => 'ghp_fixtureValueNeverReal0123456789',
+            // each window gets its own secret: a forge token in the key's place is refused
+            promptCredential: async ({intent}) => intent.stepId === 'provider-key' ? 'fixture-key-never-real' : 'ghp_fixtureValueNeverReal0123456789',
             setupRoot,
             stateRoot,
             now,

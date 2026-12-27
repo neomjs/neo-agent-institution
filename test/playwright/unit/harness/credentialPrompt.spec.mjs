@@ -7,6 +7,7 @@ import {
     acceptSubmittedCredential,
     createCredentialPrompt,
     CREDENTIAL_LABEL,
+    describeCredentialPrompt,
     MAX_CREDENTIAL_LENGTH,
     PROMPT_CHANNELS,
     PROMPT_SIZE,
@@ -166,6 +167,41 @@ test.describe('harness/credentialPrompt — the shell\'s one credential window',
         for (const method of ['connectTenant', 'plane-attach']) {
             expect(loaded(method), method).toContain('<p>Use the one your team\'s plane signs in with. Only this app\'s main process receives it.</p>')
         }
+    });
+
+    test('the setup asks for each of its two secrets in that secret\'s own words (#1361)', () => {
+        const
+            words   = intent => describeCredentialPrompt({intent, method: 'setup-credential'}),
+            token   = words({provider: 'gemini', stepId: 'plane-credential'}),
+            key     = words({provider: 'gemini', stepId: 'provider-key'}),
+            unknown = words({provider: null, stepId: 'provider-key'}),
+            {win}   = openPrompt({intent: {provider: 'gemini', stepId: 'provider-key'}, method: 'setup-credential'});
+
+        expect(token).toEqual({
+            heading: 'Enter your GitHub token',
+            hint   : 'It lets your agents read and write your repositories, and it signs you in here. The app keeps it in a file that only you can read.',
+            label  : 'GitHub token',
+            submit : 'Save token',
+            title  : 'Enter your GitHub token'
+        });
+        expect(key).toEqual({
+            heading: 'Enter your Gemini API key',
+            hint   : 'Create one at aistudio.google.com/apikey. Your GitHub token doesn\'t work here. The app keeps it in a file that only you can read.',
+            label  : 'Gemini API key',
+            submit : 'Save key',
+            title  : 'Enter your Gemini API key'
+        });
+
+        // the words of a team that already runs reach neither of them
+        for (const text of [token, key]) {
+            expect(Object.values(text).join(' ')).not.toMatch(/\bPAT\b|GitLab|plane/)
+        }
+
+        expect(unknown.label, 'an unknown provider is never given a name or a page').toBe('provider API key');
+        expect(unknown.hint).not.toContain('Create one at');
+
+        expect(win.options.title).toBe(key.title);
+        expect(decodeURIComponent(win.url.replace('data:text/html;charset=utf-8,', ''))).toBe(renderCredentialPromptDocument(key))
     });
 
     test('replaceSeatCredential renders distinct title and copy for forge vs forge-and-bound-plane scopes (#902)', () => {
