@@ -179,7 +179,7 @@ test.describe('harness/credentialPrompt — the shell\'s one credential window',
 
         expect(token).toEqual({
             heading: 'Enter your GitHub token',
-            hint   : 'It lets your agents read and write your repositories, and it signs you in here. The app keeps it in a file that only you can read.',
+            hint   : 'It only tells your Agent OS who you are, so it needs no permissions. The app keeps it in a file that only you can read.',
             label  : 'GitHub token',
             submit : 'Save token',
             title  : 'Enter your GitHub token'

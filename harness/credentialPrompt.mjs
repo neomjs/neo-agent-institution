@@ -138,7 +138,7 @@ function describeSetupCredential(intent) {
         heading,
         hint  : isKey
             ? `${provider ? `Create one at ${provider.page}. ` : ''}Your GitHub token doesn't work here. ${kept}`
-            : `It lets your agents read and write your repositories, and it signs you in here. ${kept}`,
+            : `It only tells your Agent OS who you are, so it needs no permissions. ${kept}`,
         label,
         submit: isKey ? 'Save key' : 'Save token',
         title : heading

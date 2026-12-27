@@ -196,7 +196,7 @@ class StepList extends BaseList {
             {cls: ['fm-setup-step-glyph'],   text: mark.glyph, 'aria-hidden': 'true'},
             {cls: ['fm-setup-step-status'],  text: mark.word},
             {cls: ['fm-setup-step-id'],      text: record.id, title: record.summary ?? null},
-            {cls: ['fm-setup-step-reason'],  text: record.reason ?? ''},
+            {cls: ['fm-setup-step-reason'],  text: [record.reason, record.answer, record.consentedAt].filter(Boolean).join(' · ')},
             {cls: ['fm-setup-step-actions'], cn: chips},
             ...(me.confirmingId === record.id ? [{cls: ['fm-setup-step-confirm'], role: 'status', text: CONFIRM_LINES[me.confirmingAction] ?? CONFIRM_LINES['write again']}] : [])
         ]

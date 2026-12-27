@@ -15,6 +15,7 @@ import HomeView            from './home/Container.mjs';
 import InstanceSwitcher    from './fleet/instances/SwitcherButton.mjs';
 import NightshiftButton    from './NightshiftButton.mjs';
 import ObservatoryPane     from './fleet/goldenpath/ObservatoryContainer.mjs';
+import SetupAsks           from '../util/SetupAsks.mjs';
 import StateProvider       from '../../../node_modules/neo.mjs/src/state/Provider.mjs';
 import SystemView          from './system/Container.mjs';
 import TabContainer        from '../../../node_modules/neo.mjs/src/tab/Container.mjs';
@@ -127,7 +128,7 @@ class Viewport extends BaseViewport {
                 // Create door from its step rows alone (never from the record) and declared HERE so
                 // the chrome's progress line binds it; leaf-complete by construction, every leaf
                 // null until a recipe evaluation lands
-                setupProgress: {blocking: null, next: null, ok: null, total: null},
+                setupProgress: {blocking: null, blockingStep: null, next: null, ok: null, started: false, total: null},
                 setupRun     : {dataRoot: null, decisions: null, manualActions: null, planeId: null, preset: null, recipeVersion: null, runId: null},
                 // the Golden Path envelope, same shape of ownership: the cockpit's Golden Path read
                 // writes it, the cockpit's reading panes bind it
@@ -215,21 +216,14 @@ class Viewport extends BaseViewport {
                 }
             }, {
                 // the recipe's projected progress IS the shell spec's visible, honest progress line:
-                // `n of m observed ok · next: <step>`, from the step rows only; absent before a run
+                // nothing until the first step has run, then the done count or the step that needs the
+                // operator, from the step rows only
                 ntype    : 'component',
                 cls      : ['agent-setup-progress'],
                 reference: 'setup-progress',
                 bind     : {
-                    hidden: data => data.setupProgress.total === null,
-                    text  : data => {
-                        const {blocking, next, ok, total} = data.setupProgress;
-
-                        if (total === null) return '';
-
-                        const tail = blocking ? `${blocking} needs attention` : next ? `next: ${next}` : 'complete';
-
-                        return `${ok} of ${total} observed ok · ${tail}`
-                    }
+                    hidden: data => data.setupProgress.total === null || !data.setupProgress.started,
+                    text  : data => SetupAsks.progressText(data.setupProgress)
                 }
             }, '->', {
                 module   : NightshiftButton,

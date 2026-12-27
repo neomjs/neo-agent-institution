@@ -2170,7 +2170,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await expect(card.locator('.fm-setup-ask-token')).toHaveClass(/is-open/);
         await expect(card.locator('.fm-setup-ask-where')).toHaveClass(/is-next/);
         await expect(card.locator('.fm-setup-steps'), 'the ledger is folded').toHaveCount(0);
-        await expect(page.locator('.agent-setup-progress')).toHaveText(`${expected.filter(status => status === 'ok').length} of ${expected.length} observed ok · next: preset`);
+        await expect(page.locator('.agent-setup-progress')).toBeHidden();
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(300);
 

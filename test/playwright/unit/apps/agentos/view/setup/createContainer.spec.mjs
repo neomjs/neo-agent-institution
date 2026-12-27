@@ -143,7 +143,7 @@ function createDoor() {
     const host = Neo.create(BaseContainer, {
         windowId     : 7,
         stateProvider: {module: StateProvider, data: {
-            setupProgress: {blocking: null, next: null, ok: null, total: null},
+            setupProgress: {blocking: null, blockingStep: null, next: null, ok: null, started: false, total: null},
             setupRun     : {dataRoot: null, decisions: null, manualActions: null, planeId: null, preset: null, recipeVersion: null, runId: null}
         }},
         items        : [{module: CreateContainer, reference: 'create-door'}]
@@ -158,7 +158,7 @@ function createDoor() {
         host,
         door    : host.getReference('create-door'),
         provider,
-        progress: () => block('setupProgress', ['ok', 'total', 'next', 'blocking']),
+        progress: () => block('setupProgress', ['ok', 'total', 'next', 'blocking', 'blockingStep', 'started']),
         run     : () => block('setupRun', ['runId', 'recipeVersion', 'preset', 'planeId', 'dataRoot', 'decisions', 'manualActions'])
     }
 }
@@ -182,7 +182,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.store.items.map(step => `${step.id}:${step.status}`)).toEqual(COLD.steps.map(step => `${step.id}:${step.status}`));
         expect(door.store.items.map(step => `${step.id}:${step.status}`)).toEqual(expect.arrayContaining(['placement:ok', 'preset:pending', 'advanced:ok', 'compose-up:pending', 'verify:pending', 'done:unknown']));
         expect(door.store.get('served-plane').reason, 'the reason is the recipe\'s text verbatim').toBe('connect ECONNREFUSED 127.0.0.1:3102');
-        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null});
+        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null, blockingStep: null, started: false});
         // nothing decided yet: the advanced fold is a default, never a decision; the plane is the run's own
         // binding, there from the first evaluation because the broker binds the profile's
         expect(COLD.target.planeId, 'the cold run names its plane').toBeTruthy();
@@ -199,7 +199,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         expect(door.store.get('write-env').status).toBe('unknown');
         expect(door.store.get('write-env').receipt).toBe('accepted');
-        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null});
+        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null, blockingStep: null, started: true});
 
         host.destroy()
     });
@@ -227,6 +227,9 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.getReference('ask-where').cls).toContain('is-next');
         expect(door.getReference('token-change').hidden).toBe(true);
         expect(door.getReference('credential-button').text).toBe('Enter your token');
+        expect(door.getReference('credential-line').text).toBe('It tells your Agent OS who you are, and it needs no permissions. Your agents get their own tokens later.');
+        expect(door.getReference('token-create-link')).toMatchObject({hidden: false, text: 'Create one on GitHub'});
+        expect(door.getReference('token-create-link').vdom).toMatchObject({tag: 'a', href: SetupAsks.TOKEN_CREATE_URL, target: '_blank', rel: 'noopener noreferrer'});
         expect(door.getReference('start-button').hidden).toBe(true);
 
         // where it runs: the recipe's recommendation in its own words, the budgets as the help, the choices folded
@@ -257,8 +260,12 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         await door.onCredentialClick();
 
         expect(calls.filter(([name]) => name === 'setupCredential')).toEqual([['setupCredential', {stepId: 'plane-credential', windowId: 7}]]);
-        expect(door.getReference('credential-line').text).toBe('consented · /Users/op/.neo-ai/setup/credentials/plane-credential · 2026-10-02T10:22:00.000Z');
+        expect(door.getReference('credential-line').text).toBe('Kept in a file that only you can read.');
+        expect(door.getReference('token-create-link').hidden, 'the link leaves once the token is kept').toBe(true);
         expect(JSON.stringify(door.store.items.map(step => step.toJSON?.() ?? step))).not.toMatch(/ghp_|glpat-/);
+        // the path and the time stay in Details, never on the front
+        expect(door.getReference('step-list').createItemContent(door.store.get('plane-credential'))[3].text)
+            .toBe('consented · /Users/op/.neo-ai/setup/credentials/plane-credential · 2026-10-02T10:22:00.000Z');
 
         // the token answered: its block collapses to its line with Change, the next question opens
         expect(SetupAsks.describeAsks(door.store)).toMatchObject({token: 'answered', where: 'open', start: 'next'});
@@ -367,8 +374,8 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(SetupAsks.describeAsks(door.store).startRow.id).toBe('write-secrets');
         expect(door.getReference('ask-start').cls).toContain('is-open');
         expect(door.getReference('placement-line').text).toBe(`This machine, ${PRESETS[1].label} · desktop wakes enabled`);
-        expect(door.getReference('start-line').text).toBe(`${door.store.get('write-secrets').summary} · 6 of ${COLD.steps.length}`);
-        expect(door.getReference('start-help').text).toBe(`pending · ${door.store.get('write-secrets').reason}`);
+        expect(door.getReference('start-line').text).toBe(`Step 7 of ${COLD.steps.length}. When it is done: the secret files exist, owner-only.`);
+        expect(door.getReference('start-help').text, 'the line below the button disappears before a step').toBe('');
         expect(door.getReference('start-button')).toMatchObject({hidden: false, text: 'Run next step'});
 
         await door.onStartClick();
@@ -437,7 +444,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(SetupAsks.describeAsks(door.store).where, 'not answered until the key is kept').not.toBe('answered');
         expect(actionsFor(door.store.get('provider-key')), 'the hosted preset requires a key: the row gets its window').toEqual(['open window']);
         expect(run().preset).toBe('hosted');
-        expect(progress()).toEqual({ok: 3, total: COLD.steps.length, next: 'plane-credential', blocking: null});
+        expect(progress()).toEqual({ok: 3, total: COLD.steps.length, next: 'plane-credential', blocking: null, blockingStep: null, started: true});
 
         await door.onPresetClick({component: {presetId: 'nope'}});
 
@@ -462,9 +469,9 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         expect(actionsFor(door.store.get('write-env'))).toEqual(['re-check']);
         expect(actionsFor(door.store.get('write-secrets')), 'an ok effect offers no replay').toEqual([]);
-        expect(progress()).toEqual({ok: 3, total: COLD.steps.length, next: 'preset', blocking: 'write-env'});
+        expect(progress()).toEqual({ok: 3, total: COLD.steps.length, next: 'preset', blocking: 'write-env', blockingStep: 8, started: true});
         expect(run()).toMatchObject({planeId: 'outside-plane', dataRoot: '/Users/op/.neo-ai/plane'});
-        expect(door.getReference('lede').text).toContain(`Resumed from the run record (${COLD.runId}, bound to outside-plane at /Users/op/.neo-ai/plane)`);
+        expect(door.getReference('lede').text).toBe('Picked up where you stopped. What is done stays done.');
 
         // re-check is a fresh evaluation, never an effect call
         await door.onStepClick({record: door.store.get('write-env')});
@@ -535,7 +542,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.getReference('status-line').text).toBe('write-secrets could not run: the preset \'hosted\' declares an env key the profile does not consume');
         expect(door.manualActions).toBe(0);
         expect(door.store.get('write-secrets').status).toBe('pending');
-        expect(progress()).toEqual({ok: 6, total: COLD.steps.length, next: 'write-secrets', blocking: null});
+        expect(progress()).toEqual({ok: 6, total: COLD.steps.length, next: 'write-secrets', blocking: null, blockingStep: null, started: true});
 
         host.destroy()
     });
@@ -702,7 +709,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(run().runId).toBe(evaluation.runId);
         expect(door.store.get('write-secrets').status, 'the fresh run asks again').toBe('pending');
         expect(door.store.get('preset').status).toBe('pending');
-        expect(door.getReference('lede').text).toBe(`Fresh run ${evaluation.runId} — the run ${retiredRunId} stays on disk as history. Nothing was deleted; a step whose result the host shows reads ok, the others ask again.`);
+        expect(door.getReference('lede').text).toBe('Fresh run — the previous run stays on disk as history. Nothing was deleted; a step whose result the host shows reads ok, the others ask again.');
         expect(list.confirmingId).toBe(null);
         expect(list.freshRunIds, 'the old run\'s re-checks do not carry over').toBe(null);
         expect(door.getReference('fresh-run').hidden, 'the card-level exit stays folded while rows are live').toBe(true);
@@ -710,7 +717,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         // the lede is the fresh run's while its evaluation is held; a re-read of the same run keeps it
         await door.reevaluate('unused');
-        expect(door.getReference('lede').text).toContain(`Fresh run ${evaluation.runId}`);
+        expect(door.getReference('lede').text).toContain('Fresh run — the previous run stays on disk as history');
 
         host.destroy()
     });
@@ -750,7 +757,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.store.getCount()).toBe(COLD.steps.length);
         expect(door.getReference('fresh-run').hidden).toBe(true);
         expect(door.getReference('status-line').text).toBe('');
-        expect(door.getReference('lede').text).toContain(`Fresh run ${COLD.runId} — the run run-damaged stays on disk as history`);
+        expect(door.getReference('lede').text).toContain('Fresh run — the previous run stays on disk as history');
         expect(run().runId).toBe(COLD.runId);
 
         // the held rows turned unknown by a later refused read: the offer returns beside them
@@ -807,7 +814,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         expect(door.getReference('quiet-line').hidden).toBe(false);
         expect(door.getReference('quiet-line').text).toBe('a query was answered and a first memory persisted · local-small · 1024-dim · the set-up card stays in the rail');
-        expect(progress()).toEqual({ok: COLD.steps.length, total: COLD.steps.length, next: null, blocking: null});
+        expect(progress()).toEqual({ok: COLD.steps.length, total: COLD.steps.length, next: null, blocking: null, blockingStep: null, started: true});
         // the four non-optional consents and every effect the recipe runs, each a recorded decision
         expect(run()).toMatchObject({preset: 'local-small', decisions: 4 + COLD.steps.filter(step => step.kind === 'effect').length, manualActions: 0});
 
@@ -856,13 +863,13 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         const {host, door, progress} = createDoor();
 
         await settle();
-        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null});
+        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null, blockingStep: null, started: false});
 
         // an ACTION refusal: the status line speaks, the observation stands
         await door.onPresetClick({component: {presetId: 'hosted'}});
         expect(door.getReference('status-line').text).toBe('The preset \'hosted\' was refused: refused by the fixture');
         expect(door.store.get('placement').status).toBe('ok');
-        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null});
+        expect(progress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null, blockingStep: null, started: false});
 
         // an OBSERVATION failure: no row stays green from the previous read
         evaluateFails = true;
@@ -871,7 +878,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.getReference('status-line').text).toBe('The recipe could not be re-evaluated: the recipe modules did not load: ENOENT');
         expect(door.store.items.every(step => step.status === 'unknown')).toBe(true);
         expect(door.store.get('placement').reason).toBe('The recipe could not be re-evaluated: the recipe modules did not load: ENOENT');
-        expect(progress()).toEqual({ok: 0, total: COLD.steps.length, next: 'placement', blocking: null});
+        expect(progress()).toEqual({ok: 0, total: COLD.steps.length, next: 'placement', blocking: null, blockingStep: null, started: false});
         expect(door.getReference('quiet-line').hidden).toBe(true);
 
         host.destroy()
@@ -907,7 +914,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         await slowRead;
 
         expect(door.store.get('preset').answer, 'the older read does not win').toBe('hosted');
-        expect(progress()).toEqual({ok: 3, total: COLD.steps.length, next: 'plane-credential', blocking: null});
+        expect(progress()).toEqual({ok: 3, total: COLD.steps.length, next: 'plane-credential', blocking: null, blockingStep: null, started: true});
 
         host.destroy()
     });
@@ -916,9 +923,9 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         const store = Neo.create(SetupSteps, {});
 
         expect(store.projectEvaluation(coldEvaluation())).toBe(COLD.steps.length);
-        expect(store.describeProgress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null});
+        expect(store.describeProgress()).toEqual({ok: 2, total: COLD.steps.length, next: 'preset', blocking: null, blockingStep: null, started: false});
         expect(store.projectEvaluation(null), 'no steps clears the list').toBe(0);
-        expect(store.describeProgress()).toEqual({ok: 0, total: 0, next: null, blocking: null});
+        expect(store.describeProgress()).toEqual({ok: 0, total: 0, next: null, blocking: null, blockingStep: null, started: false});
         expect(SetupAsks.presetVerdict(PLACEMENT, 'local-full')).toMatchObject({verdict: 'refused', reason: 'the host budget falls 5.9 GiB short'});
         expect(SetupAsks.presetVerdict(PLACEMENT, 'hosted')).toMatchObject({verdict: 'recommended', margins: PLACEMENT.recommended[0].margins});
         // an adverse placement, constructed: a candidate without a recorded floor reads possible, with its reason
@@ -958,6 +965,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.getReference('wake-enable-button').hidden).toBe(false);
         expect(door.getReference('wake-decline-button').hidden).toBe(false);
         expect(door.getReference('wake-line').hidden).toBe(false);
+        expect(door.getReference('wake-line').text).toBe('May the Agent OS wake your agents when there is work for them? It installs a small background service on this Mac. You can change this later.');
         expect(actionsFor(door.store.get('desktop-wake'))).toEqual(['enable', 'decline']);
 
         await door.onWakeEnableClick();
@@ -1007,6 +1015,72 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         door.onChangeClick({component: {askId: 'where'}});
         expect(door.getReference('wake-enable-button').hidden).toBe(true);
         expect(door.getReference('wake-decline-button').hidden).toBe(true);
+
+        host.destroy()
+    });
+
+    test('the setup says in plain words what it wants and what comes next (#1368): every sentence of the second table, no id, path, timestamp or command on the front, and the token link asks for no permission', async () => {
+        const
+            failed   = coldEvaluation(),
+            failedRow = row('compose-up', 'effect', 'failed', 'Command failed: docker compose -p neo-local-canonical --env-file /Users/op/.neo-ai/config/plane.env up -d --wait\nError response from daemon: port is already allocated', {effectId: 'compose-up', receipt: 'failed', summary: 'the compose project is running'});
+
+        // the cold lede and the token block before the token is entered
+        stubShell({setupEvaluate: {ok: true, evaluation: coldEvaluation()}, setupProbe: {ok: true, probe: PROBE}, setupPresets: {ok: true, presets: PRESETS}});
+
+        const {host, door, progress} = createDoor();
+
+        await settle();
+
+        expect(door.getReference('lede').text).toBe('You need a GitHub token and Docker. A few questions, then one step at a time. Nothing is written until you say so.');
+        expect(door.getReference('credential-line').text).toBe('It tells your Agent OS who you are, and it needs no permissions. Your agents get their own tokens later.');
+        expect(door.getReference('token-create-link').text).toBe('Create one on GitHub');
+
+        // the link opens GitHub's form with the name and the longest duration, and asks for no permission
+        const link = new URL(door.getReference('token-create-link').vdom.href);
+
+        expect(link.origin + link.pathname).toBe('https://github.com/settings/personal-access-tokens/new');
+        expect(link.searchParams.get('name')).toBe('Neo Agent OS');
+        expect(link.searchParams.get('expires_in')).toBe('366');
+        expect([...link.searchParams.keys()].filter(key => /permission|scope/i.test(key)), 'the link asks for no permission').toEqual([]);
+        expect(door.getReference('token-create-link').vdom.target).toBe('_blank');
+
+        // the chrome's line is absent until the first step has run
+        expect(SetupAsks.progressText(progress())).toBe('');
+        expect(SetupAsks.progressText({blocking: null, blockingStep: null, ok: 9, started: true, total: 15})).toBe('Setup: 9 of 15 steps done');
+        expect(SetupAsks.progressText({blocking: 'compose-up', blockingStep: 10, ok: 9, started: true, total: 15})).toBe('Setup: step 10 of 15 needs you');
+
+        // the wake-ups sentence
+        const wakeStore = Neo.create(SetupSteps, {});
+
+        wakeStore.projectEvaluation({steps: [
+            row('preset', 'question', 'ok', 'consented', {answer: 'local-small'}),
+            row('desktop-wake', 'question', 'pending', 'unanswered', {answer: null, capability: {supported: true}})
+        ]});
+        expect(SetupAsks.describeWhere(wakeStore, PRESETS).wakeText).toBe('May the Agent OS wake your agents when there is work for them? It installs a small background service on this Mac. You can change this later.');
+        wakeStore.destroy();
+
+        // the Start block before a step: the goal is a goal, and the line below the button disappears
+        expect(SetupAsks.describeStart({progress: {ok: 6, total: 15}, start: 'open', startRow: door.store.get('write-secrets')}).line)
+            .toBe('Step 7 of 15. When it is done: the secret files exist, owner-only.');
+        expect(SetupAsks.describeStart({progress: {ok: 6, total: 15}, start: 'open', startRow: door.store.get('write-secrets')}).help).toBe('');
+
+        // the Start block after a failed step: only the last line of the error, the whole command stays in Details
+        failed.steps = failed.steps.map(step => ['placement', 'preset', 'plane-credential', 'provider-key', 'advanced', 'desktop-wake', 'write-secrets', 'write-env'].includes(step.id)
+            ? {...step, status: 'ok'}
+            : step);
+        put(failed, failedRow);
+        door.evaluation = failed;
+
+        const failedStep = door.store.items.indexOf(door.store.get('compose-up')) + 1;
+
+        expect(SetupAsks.describeAsks(door.store).startRow.id).toBe('compose-up');
+        expect(door.getReference('start-line').text).toBe(`Step ${failedStep} of 15 didn't work. When it is done: the compose project is running.`);
+        expect(door.getReference('start-help').text).toBe('Error response from daemon: port is already allocated');
+        expect(door.getReference('start-help').text).not.toContain('docker compose');
+        expect(door.store.get('compose-up').reason, 'the whole command stays in Details').toContain('docker compose -p neo-local-canonical');
+
+        // the first line after the first step
+        expect(SetupAsks.ledeText({runId: 'r1', steps: [{kind: 'effect', receipt: 'accepted'}]}, null, 'cold')).toBe('Picked up where you stopped. What is done stays done.');
 
         host.destroy()
     })

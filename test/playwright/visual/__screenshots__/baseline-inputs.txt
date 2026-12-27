@@ -222,7 +222,7 @@ apps/agentos/store/SeatRepositories.mjs
     3bb2013ec2e8d4c58cf28b490d7a7dd1702bb4d3
 
 apps/agentos/store/SetupSteps.mjs
-    d69846fa4524f96008b95498cc29c45a979a9281
+    4f0d393bc6e6af341702cb69cb00bfab7983511c
 
 apps/agentos/store/ViewerWakeFeed.mjs
     2416a3352de08dc4fa72d503913c6450a6f8dab6
@@ -384,7 +384,7 @@ apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
 
 apps/agentos/util/SetupAsks.mjs
-    4e5f23ad0a466321c2117b2d3bb9d929ca6ab084
+    ab87bac1cf66161c2b5b3888ec0a3670d9391c0a
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f
@@ -411,7 +411,7 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    24bcc4296208444654f82b5a9e9ebe82af4a9c9c
+    2f0b2017ed39570df7017da3048485d2390a2d1f
 
 apps/agentos/view/ViewportController.mjs
     ca43c4bce87639bafec025652ef2aff4dc32375f
@@ -726,7 +726,7 @@ apps/agentos/view/setup/ConnectContainer.mjs
     c34f840252fbeccf3220951e71e1e58f97571e83
 
 apps/agentos/view/setup/CreateContainer.mjs
-    37adac7a458a77cad69014b26814fbe7d79848d8
+    585e415e4765d69bd53e2470138036ca3bc4a61e
 
 apps/agentos/view/setup/CreateController.mjs
     adbf4ae16d5ca5aa952ab5eeada89fd5bacea881
@@ -738,7 +738,7 @@ apps/agentos/view/setup/PresetCardsContainer.mjs
     62afe91df0e43ed0767364ba2e0acecc530005fb
 
 apps/agentos/view/setup/StepList.mjs
-    b3a65365396eed60358b5af6a00352b6e3f94799
+    c1a367bb976ef4bab53c0bdb0932616d701a45e1
 
 apps/agentos/view/system/Container.mjs
     1b9e9cd89c265fa4aa0690d3e37a515a1b1aeb68
@@ -921,7 +921,7 @@ resources/css/src/apps/agentos/home/Container.css
     8cd342191539ac4796d0d4f5769e1a98e0ec79af
 
 resources/css/src/apps/agentos/setup/CreateContainer.css
-    7aa817a5b822566979159465af1a9c41938b683c
+    f5c45fb902a9eb18230f3c60ba4e3e3bc9857481
 
 resources/css/src/apps/agentos/setup/Panel.css
     ca1ddfbb7207da541bcca10016cad921e90f60e4
@@ -1077,7 +1077,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     7efe9494bcba4891a28cf8b803a139a20479d0df
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    0f373b73fc31ebffde08858e63ef3ced81f17646
+    0eccdf966b164a2da22b1fea3d989c81d00571d4
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
