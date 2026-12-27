@@ -5,7 +5,19 @@ export {
     test
 } from '../../node_modules/neo.mjs/test/playwright/fixtures.mjs';
 
+import {readdirSync}   from 'node:fs';
+import path            from 'node:path';
+import {fileURLToPath} from 'node:url';
+
 import {sampleActivity, sampleDefinitions, sampleExternalPeers, sampleRoster} from './fixture/fleetSample.mjs';
+
+const avatarDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fixture/avatars');
+
+/**
+ * The sample fleet's avatars, keyed by GitHub login: `fixture/avatars/<login>.png` or `.jpg`.
+ * @type {Map<String, String>}
+ */
+const avatarFiles = new Map(readdirSync(avatarDir).map(name => [path.parse(name).name, path.join(avatarDir, name)]));
 
 /**
  * @summary What an arm that closes a window on purpose names with `workerErrors.expect`: the components
@@ -214,6 +226,13 @@ export async function landFleetExternalPeers(page, sample = sampleExternalPeers)
  * @returns {Promise<void>}
  */
 export async function landFleetSample(page, {roster = true, activity = true} = {}) {
+    await page.context().route(/^https:\/\/github\.com\/[^/]+\.png(?:\?.*)?$/, route => {
+        const login = new URL(route.request().url()).pathname.slice(1, -'.png'.length);
+        const file  = avatarFiles.get(login);
+
+        return file ? route.fulfill({path: file}) : route.abort()
+    });
+
     await landFleet(page, {
         ...(roster   && {roster  : {rows  : sampleRoster}}),
         ...(activity && {activity: {events: sampleActivity}})

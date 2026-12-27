@@ -59,6 +59,54 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
         await expect(page.locator('.fm-card-strip:visible')).toHaveCount(0)
     });
 
+    test('the sample fleet avatars load from fixtures, not GitHub (#635)', async ({page}) => {
+        const githubRequests = [];
+
+        // registered before the fixture route: Playwright matches the newest route first, so the
+        // fixture answers the avatars and every other GitHub request lands here and is aborted
+        await page.context().route('https://github.com/**', route => {
+            githubRequests.push(route.request().url());
+            return route.abort()
+        });
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+        await landFleetSample(page);
+
+        await expect.poll(async () => page.evaluate(() => {
+            const imgs = [...document.querySelectorAll('.fm-fleet-cards .fm-agent-card img.fm-card-avatar')];
+            return imgs.length === 11 && imgs.every(img => img.complete && img.naturalWidth > 0)
+        }), {message: 'all eleven sample cards show a loaded avatar', timeout: 15000, intervals: [250]}).toBe(true);
+
+        expect(githubRequests, 'no avatar request reached GitHub').toEqual([])
+    });
+
+    test('a sample avatar login without a fixture file fails locally, never reaching the network (#635)', async ({page}) => {
+        const githubRequests = [];
+
+        await page.context().route('https://github.com/**', route => {
+            githubRequests.push(route.request().url());
+            return route.abort()
+        });
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+        await landFleetSample(page, {roster: false});
+        await landFleetRoster(page, [{
+            ...sampleRoster[0],
+            agentId       : 'neo-no-such-login',
+            githubUsername: 'neo-no-such-login',
+            avatarUrl     : 'https://github.com/neo-no-such-login.png?size=80'
+        }]);
+
+        await expect.poll(async () => page.evaluate(() => {
+            const img = document.querySelector('.fm-fleet-cards .fm-agent-card img.fm-card-avatar');
+            return Boolean(img && img.complete && img.naturalWidth === 0)
+        }), {message: 'the unfixtured avatar fails to load', timeout: 15000, intervals: [250]}).toBe(true);
+
+        expect(githubRequests, 'the unfixtured login never reached the network').toEqual([])
+    });
+
     test('the product bar spaces its controls on the 8px step, wide and narrow, in both themes', async ({page}) => {
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.agent-nightshift-button')).toBeVisible({timeout: 60000});

@@ -52,10 +52,9 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await landFleetSample(page);
         await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
         await page.evaluate(() => document.fonts.ready);
-        // The one non-deterministic layer of the fixture render: card avatars are LIVE GitHub
-        // image fetches, and a capture that races them locks placeholder circles into the pixels.
-        // Wait for every present image to settle (load OR error), bounded so a dead fetch can
-        // never wedge the suite.
+        // Card avatars are served from fixtures by `landFleetSample`, so the fixture render is
+        // deterministic; the wait below still guards every other image (load OR error), bounded
+        // so a dead fetch can never wedge the suite.
         await page.evaluate(() => Promise.all(
             [...document.images]
                 .filter(img => !img.complete)
