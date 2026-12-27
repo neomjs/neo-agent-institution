@@ -92,20 +92,20 @@ function reasonFor(surfaces, state) {
 const DAEMON_FAULT_STATES = Object.freeze(['degraded', 'stopped']);
 
 /**
- * Reasons that name an endpoint, an error class, a config leaf or a command stay off the visible
- * line; the generic fallback speaks instead and the raw reason stays on the title.
+ * A reason the visible line may show: plain words, such as `fleet: exit code 1`. An address, a path, a class
+ * name and a setting need a dot, a slash, a colon without a space or a capital inside a word. None of those match.
  * @type {RegExp}
  */
-const TECHNICAL_REASON = /\d{1,3}(\.\d{1,3}){3}:\d+|localhost:\d+|npm run|TypeError|fleet\.planeBase/;
+const PLAIN_REASON = /^(?!.*[a-z][A-Z])(?:[\p{L}\d' ,()-]|: )+$/u;
 
 /**
- * @summary Returns the reason when it reads as operator words, or `null` when it is technical.
+ * @summary Returns the reason when it reads as plain words, or `null` when it is technical.
  * @param {String|null} reason
  * @returns {String|null}
  * @private
  */
 function visibleReason(reason) {
-    return reason && !TECHNICAL_REASON.test(reason) ? reason : null
+    return reason && PLAIN_REASON.test(reason) ? reason : null
 }
 
 /**

@@ -444,12 +444,26 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
         });
 
         test('a technical daemon reason stays on the title, and the visible sentence keeps the fallback', () => {
-            const technical = '[fleet] plane mode refused (http://127.0.0.1:3102): TypeError — fix fleet.planeBase',
-                  verdict   = SpineBanner.deriveSpineBanner({...live, daemon: {state: 'stopped', reason: technical}});
+            const technical = [
+                      '[fleet] plane mode refused (http://127.0.0.1:3102): TypeError — fix fleet.planeBase',
+                      'https://plane.example:443 refused',
+                      'ReferenceError: x is not defined',
+                      'fleet: error spawn /usr/local/bin/node ENOENT'
+                  ],
+                  plain = 'fleet: exit code 1';
 
-            expect(verdict.lead).toBe('Agent OS stopped — check the tray state and the daemon log');
-            expect(verdict.title).toBe(`${verdict.lead} · ${technical}`);
-            expect(verdict.ariaLabel).toBe(verdict.title)
+            for (const reason of technical) {
+                const verdict = SpineBanner.deriveSpineBanner({...live, daemon: {state: 'stopped', reason}});
+
+                expect(verdict.lead, reason).toBe('Agent OS stopped — check the tray state and the daemon log');
+                expect(verdict.title, reason).toBe(`${verdict.lead} · ${reason}`);
+                expect(verdict.ariaLabel, reason).toBe(verdict.title)
+            }
+
+            const shown = SpineBanner.deriveSpineBanner({...live, daemon: {state: 'stopped', reason: plain}});
+
+            expect(shown.lead).toBe(`Agent OS stopped — ${plain}`);
+            expect(shown.title).toBe(shown.lead)
         });
 
         test('⭐ daemon silence renders NOTHING and does not claim health', () => {
