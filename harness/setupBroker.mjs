@@ -30,6 +30,33 @@ export const SETUP_CHANNELS = Object.freeze({
 });
 
 /**
+ * @summary Registers the setup channels. A step that ran and a fresh evaluation can leave the host with something
+ * new, so `onHostRead` is told after those two. The card has its reply by then and never waits for what follows.
+ * @param {Object}   options
+ * @param {Function} options.getBroker       `async () => broker`, a {@link createSetupBroker} result.
+ * @param {Function} options.handle          `(channel, handler) => {}`, the main process's IPC registration.
+ * @param {Function} options.isTrustedSender `event => Boolean`.
+ * @param {Function} options.onHostRead      Called without arguments. It handles its own failures.
+ */
+export function registerSetupChannels({getBroker, handle, isTrustedSender, onHostRead}) {
+    for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
+        handle(channel, async (event, request) => {
+            if (!isTrustedSender(event)) {
+                throw new Error(`${channel}: untrusted sender`)
+            }
+
+            const reply = await (await getBroker())[name](event, request);
+
+            if (name === 'effect' || name === 'evaluate') {
+                onHostRead()
+            }
+
+            return reply
+        })
+    }
+}
+
+/**
  * The Brain modules the broker reaches through the runtime root, relative to it.
  * @type {Object}
  */

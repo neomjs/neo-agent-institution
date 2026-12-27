@@ -131,12 +131,12 @@ import {findFleetWriters, runSeatMoveStep, seatMoveBootHold, settleSeatRootMove}
 import {SEAT_RENAME_CHANNELS, createSeatRenameBroker, createSeatRenameRuntime}                     from './seatRenameBroker.mjs';
 import {SEAT_ROOT_CHANNELS, createSeatRootBroker, createSeatRootRuntime}                           from './seatRootBroker.mjs';
 import {probeDocker}                                                                                from './dockerProbe.mjs';
-import {CONFIG_SOURCE_PATH, SETUP_CHANNELS, buildPackagedSetupRuntime, createSetupBroker, loadSetupModules, resolveSetupRoots} from './setupBroker.mjs';
+import {CONFIG_SOURCE_PATH, buildPackagedSetupRuntime, createSetupBroker, loadSetupModules, registerSetupChannels, resolveSetupRoots} from './setupBroker.mjs';
 import {
     WAKE_RECEIVER_CUSTODY_FILE,
     WAKE_RECEIVER_LAUNCH_AGENT,
-    settleWakeReceiver,
-    wakeReceiverEnv
+    createWakeReceiverCustody,
+    settleWakeReceiver
 } from './wakeReceiver.mjs';
 
 const
@@ -216,6 +216,8 @@ let
     runtimeMaintenance     = null,
     slowBootTimer          = null,
     fleetBearerToken       = null,
+    // The wake receiver the owned Fleet child runs with. Null outside a packaged app.
+    wakeReceiverCustody    = null,
     resolveHarnessAsset,
     // The shell's transport-boot fact for the cockpit banner — attached to every brain-health
     // answer so the renderer can name WHICH shell case is live instead of guessing "offline".
@@ -1475,15 +1477,16 @@ async function bootProductBrain() {
 
     // The host receiver the Fleet publishes its seats' wake routes to, settled against the plane the paths
     // resolved. Only the Fleet consumes it, so it joins the Fleet child's env alone (wakeReceiver.mjs).
-    const wakeReceiver = packagedMode ? settleWakeReceiver({
-        env      : process.env,
-        planeBase: paths.fleetPlaneBase,
-        plistPath: path.join(app.getPath('home'), 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT)
+    wakeReceiverCustody = packagedMode ? createWakeReceiverCustody({
+        booted      : () => brainBootPromise,
+        onSettled   : receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`),
+        restartFleet: restartOwnedFleet,
+        settle      : () => settleWakeReceiver({
+            env      : process.env,
+            planeBase: paths.fleetPlaneBase,
+            plistPath: path.join(app.getPath('home'), 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT)
+        })
     }) : null;
-
-    if (wakeReceiver) {
-        console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(wakeReceiver)}`)
-    }
 
     const
         live      = await detectLiveBrain({
@@ -1584,7 +1587,7 @@ async function bootProductBrain() {
                         args             : launcherRuntime.launchArgs,
                         credentialPipe   : launchedPlane !== null,
                         verificationProof: launcherRuntime.verificationProof,
-                        env              : {...packagedEnv, ...wakeReceiverEnv(wakeReceiver), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
+                        env              : {...packagedEnv, ...wakeReceiverCustody?.env(), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
                         onLog            : line => {fleetLastLine = line; brainLog(line)},
                         repoRoot         : agentosRuntimeRoot
                     })),
@@ -1870,6 +1873,17 @@ async function quiesceOwnedFleet(work) {
             fleetEventStream?.reconnect()
         }
     }
+}
+
+/**
+ * @summary Restarts the shell's owned Fleet child and awaits wire readiness.
+ * @returns {Promise<Boolean>} False when the shell owns none: it attached to a Fleet that runs elsewhere, or its boot failed.
+ */
+async function restartOwnedFleet() {
+    if (!brainState.children.some(entry => entry.label === 'fleet')) return false;
+
+    await quiesceOwnedFleet(() => {});
+    return true
 }
 
 /**
@@ -2467,15 +2481,13 @@ app.whenReady().then(async () => {
         })
     });
 
-    for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
-        ipcMain.handle(channel, async (event, request) => {
-            if (!isTrustedIpcSender(event)) {
-                throw new Error(`${channel}: untrusted sender`)
-            }
-
-            return (await getSetupBroker())[name](event, request)
-        })
-    }
+    registerSetupChannels({
+        getBroker      : getSetupBroker,
+        handle         : (channel, handler) => ipcMain.handle(channel, handler),
+        isTrustedSender: isTrustedIpcSender,
+        onHostRead     : () => wakeReceiverCustody?.refresh().catch(error =>
+            console.warn(`HARNESS_WAKE_RECEIVER_REFRESH_FAILED ${error.message}`))
+    });
 
     // Register before boot: `status` reads `userData` directly without waiting on runtime verification,
     // so a held transition remains readable immediately from System while `plan`/`consent` join the runtime.
