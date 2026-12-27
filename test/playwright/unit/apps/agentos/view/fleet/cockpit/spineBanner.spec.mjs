@@ -374,6 +374,16 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             expect(verdict.ariaLabel).toBe(verdict.title)
         });
 
+        test('with live data the Agent OS sentence stays hidden', () => {
+            expect(derive('plane-unreachable', live)).toEqual(HIDDEN_LIVE)
+        });
+
+        test('over a cold roster the Agent OS sentence does not claim last-known data', () => {
+            const cold = {state: 'cold'};
+
+            expect(derive('plane-unreachable', cold)).toEqual(derive(null, cold))
+        });
+
         test('a boot refusal still outranks it', () => {
             expect(SpineBanner.deriveSpineBanner({
                 daemon: {cause: 'plane-unreachable', reason: 'http://127.0.0.1:9', state: 'degraded'},

@@ -397,13 +397,7 @@ class SpineBanner extends Base {
         }
 
         // Runtime credential refusals require operator Connect, so they wear the cold tone even over last-known rows.
-        if (Object.hasOwn(PLANE_REFUSALS, plane?.cause ?? '')) {
-            // A plane that stops answering while the shell runs is not a credential fault: the last-known
-            // data is still on screen and the Fleet Manager reconnects by itself, so the button stays Reconnect.
-            if (plane.cause === 'plane-unreachable') {
-                return verdict('degraded', 'agent os not answering', "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.")
-            }
-
+        if (plane?.cause !== 'plane-unreachable' && Object.hasOwn(PLANE_REFUSALS, plane?.cause ?? '')) {
             const {action, lead, text} = PLANE_REFUSALS[plane.cause];
 
             return verdict('cold', text, lead, null, action)
@@ -470,6 +464,12 @@ class SpineBanner extends Base {
                       (reason ? typeof surface.reason === 'string' && surface.reason.trim() === reason : true)),
                   connection = reason && deciding?.connection?.state === 'connecting' ? null :
                       SpineBanner.connectionVerdict(deciding, 'degraded', deciding === grid ? 'fleet' : 'feed', 'showing last-known data');
+
+            // A plane that stops answering while the shell runs is not a credential fault: the last-known
+            // data is still on screen and the Fleet Manager reconnects by itself, so the button stays Reconnect.
+            if (plane?.cause === 'plane-unreachable') {
+                return verdict('degraded', 'agent os not answering', "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.", reason)
+            }
 
             if (connection) return connection;
 

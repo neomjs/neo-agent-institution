@@ -1022,8 +1022,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
                 startedAt  : tCut
             });
 
-            // the shell's next answer clears the cause, and the recovered note is what remains
-            provider.data.planeCause = null;
+            // the recovered note is what remains as soon as the data is live again
             expect(verdictOf(provider.data).text).toBe('plane recovered')
         } finally {
             Date.now = originalNow
