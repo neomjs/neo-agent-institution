@@ -43,6 +43,42 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
         await expect(page.locator('.agent-panel-accounts .fm-accounts-empty')).toContainText('The Fleet has not answered yet')
     });
 
+    test('all eleven sample fleet avatars load with GitHub blocked', async ({page}) => {
+        await page.context().route('https://github.com/**', route => route.abort());
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+        await landFleetSample(page);
+
+        const avatars = page.locator('.fm-agent-card img.fm-card-avatar');
+
+        await expect(avatars).toHaveCount(11);
+        await expect.poll(() => avatars.evaluateAll(images => images.filter(image => image.naturalWidth > 0).length)).toBe(11)
+    });
+
+    test('a missing sample fleet avatar fails before reaching GitHub', async ({page}) => {
+        const
+            escaped = [],
+            url     = 'https://github.com/neo-missing-fixture.png?size=80';
+
+        await page.context().route('https://github.com/**', route => {
+            escaped.push(route.request().url());
+            return route.abort()
+        });
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+        await landFleetSample(page);
+
+        const loaded = await page.evaluate(async src => {
+            const image = new Image();
+
+            image.src = src;
+            return image.decode().then(() => true, () => false)
+        }, url);
+
+        expect(loaded).toBe(false);
+        expect(escaped).not.toContain(url)
+    });
+
     test('the sample fleet renders calm — zero per-card source alarms (#17210)', async ({page}) => {
         await page.goto('/apps/agentos/index.html');
 
