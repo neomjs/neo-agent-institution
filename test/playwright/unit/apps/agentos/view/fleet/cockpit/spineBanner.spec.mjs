@@ -7,6 +7,7 @@ import Neo                                        from '../../../../../../../../
 import * as core                                  from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import FleetAdmission                             from '../../../../../../../../apps/agentos/util/FleetAdmission.mjs';
 import PlaneVerdict                               from '../../../../../../../../apps/agentos/util/PlaneVerdict.mjs';
+import SpineAction                                from '../../../../../../../../apps/agentos/util/SpineAction.mjs';
 import SpineBanner                                from '../../../../../../../../apps/agentos/util/SpineBanner.mjs';
 import {bootFailureCause, RETRYABLE_BOOT_REFUSALS} from '../../../../../../../../harness/brain.mjs';
 
@@ -358,6 +359,17 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             expect(verdict.action).toBe(null);
             expect(verdict.kind).toBe('degraded');
             expect(verdict.text).toBe('fleet failed')
+        });
+
+        test('the status line\'s Connect opens the plane card on its Connect door (#1364)', async () => {
+            const calls = [];
+
+            await SpineAction.run({
+                component: {getStateProvider: () => ({getData: key => key === 'spineBanner' ? {action: 'connect-plane'} : undefined})},
+                getParent: () => ({showPlaneSetup: options => calls.push(options)})
+            });
+
+            expect(calls).toEqual([{door: 'connect'}])
         });
 
         test('an Agent OS that stops answering names itself over last-known data, and Reconnect stays the action', () => {

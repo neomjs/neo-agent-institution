@@ -40,7 +40,7 @@ class SpineAction extends Base {
         }
 
         if (action === 'connect-plane') {
-            owner.getParent()?.showPlaneSetup?.()
+            owner.getParent()?.showPlaneSetup?.({door: 'connect'})
         } else {
             Boolean(provider?.getData('planeOutageNote')?.recoveredAt) &&
                 provider?.setData?.({planeOutageNote: FleetAdmission.blankOutageNote()});
