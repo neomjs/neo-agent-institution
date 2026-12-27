@@ -1233,10 +1233,10 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-sk
     5015093b1f57c67b1cdaed31ba080ba4e27313be
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards-light.png
-    f8cc99636fb0bd83e954063ffb40245dd8f7582b
+    dc1dc2e527b8f2acb5afb65794f03a4621b8bdb4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards.png
-    712c1ef34173ecb35d7973ca59c48678de74ed08
+    7f0dd8dfcdcf01efe3517073bb1bc6497f198220
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-awaiting-merge-light.png
     e80ebbc6e8828f4b425b7eedd7c51d996e65fe6c
