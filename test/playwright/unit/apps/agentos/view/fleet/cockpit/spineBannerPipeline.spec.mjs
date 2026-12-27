@@ -987,6 +987,49 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
         }
     });
 
+    test('a short plane outage still ends in the plane recovered note while the Agent OS is named unreachable', async () => {
+        const
+            {host, provider} = makeLivenessHost(),
+            originalNow      = Date.now,
+            t0               = Date.parse('2026-10-31T21:58:03.000Z'),
+            tCut             = Date.parse('2026-10-31T21:59:03.000Z'),
+            tRecovered       = tCut + 30_000;
+        let now = t0;
+
+        Date.now = () => now;
+        provider.data.planeCause = 'plane-unreachable';
+
+        try {
+            await withBridge(async () => ({
+                capability: {slots: {a2a: {state: 'wired'}, 'pr-lane': {state: 'wired'}}, state: 'wired'},
+                counts: [],
+                events: []
+            }), host);
+
+            now = tCut;
+            await withBridge(async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:8080') }, host);
+
+            now = tRecovered;
+            await withBridge(async () => ({
+                capability: {slots: {a2a: {state: 'wired'}, 'pr-lane': {state: 'wired'}}, state: 'wired'},
+                counts: [],
+                events: []
+            }), host);
+
+            expect(provider.data.planeOutageNote).toEqual({
+                reason     : 'connect ECONNREFUSED 127.0.0.1:8080',
+                recoveredAt: tRecovered,
+                startedAt  : tCut
+            });
+
+            // the shell's next answer clears the cause, and the recovered note is what remains
+            provider.data.planeCause = null;
+            expect(verdictOf(provider.data).text).toBe('plane recovered')
+        } finally {
+            Date.now = originalNow
+        }
+    });
+
     /**
      * The seam on the REAL provider. `setData` drills an object into leaf paths and stops the bubble
      * at a parent whose value is not an object; the provider fake assigns whole objects, so the suite above

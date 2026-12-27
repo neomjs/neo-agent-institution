@@ -353,7 +353,7 @@ class SpineBanner extends Base {
      *     `'running'|'degraded'|'stopped'`, with the diagnosis pointer as its reason. Optional — a caller
      *     that has not pulled daemon truth passes nothing rather than guessing `running`.
      * @param {{cause: ?String}} [options.plane] The shell's answer, while it runs, on the PAT it launched
-     *     with (`plane-credential-refused`, `plane-identity-changed`); optional.
+     *     with (`plane-credential-refused`, `plane-identity-changed`, `plane-unreachable`); optional.
      * @param {Object|null} [options.outage] A recovered short plane outage (`<= 60 s`) between reads
      *     `{startedAt, recoveredAt, reason, locale?, timeZone?, now?}`; optional.
      * @param {Object|null} [options.transport] The shell transport-boot fact (see {@link coldFallbackFor}).
@@ -398,6 +398,12 @@ class SpineBanner extends Base {
 
         // Runtime credential refusals require operator Connect, so they wear the cold tone even over last-known rows.
         if (Object.hasOwn(PLANE_REFUSALS, plane?.cause ?? '')) {
+            // A plane that stops answering while the shell runs is not a credential fault: the last-known
+            // data is still on screen and the Fleet Manager reconnects by itself, so the button stays Reconnect.
+            if (plane.cause === 'plane-unreachable') {
+                return verdict('degraded', 'agent os not answering', "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.")
+            }
+
             const {action, lead, text} = PLANE_REFUSALS[plane.cause];
 
             return verdict('cold', text, lead, null, action)

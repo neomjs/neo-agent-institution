@@ -463,11 +463,11 @@ test.describe('harness brain lifecycle', () => {
         expect(planeProbeCause(null, '@ada'), 'a probe that threw tells nothing apart').toBe('plane-refused')
     });
 
-    test('while the shell runs, only the credential\'s own answers name a cause', () => {
+    test('while the shell runs, a refused token, another account, and an unreachable Agent OS name a cause', () => {
         expect(runtimePlaneCause({verdict: 'rejected', identity: null}, '@ada')).toBe('plane-credential-refused');
         expect(runtimePlaneCause({verdict: 'accepted', identity: '@grace'}, '@ada')).toBe('plane-identity-changed');
         expect(runtimePlaneCause({verdict: 'accepted', identity: '@ada'}, '@ada'), 'the PAT still holds').toBe(null);
-        expect(runtimePlaneCause({verdict: 'unreachable', identity: null}, '@ada'), 'a plane restarting mid-session').toBe(null);
+        expect(runtimePlaneCause({verdict: 'unreachable', identity: null}, '@ada'), 'a plane restarting mid-session').toBe('plane-unreachable');
         expect(runtimePlaneCause({verdict: 'not-a-plane', identity: null}, '@ada')).toBe(null);
         expect(runtimePlaneCause({verdict: 'no-identity', identity: null}, '@ada')).toBe(null);
         expect(runtimePlaneCause(null, '@ada'), 'a probe that threw').toBe(null)

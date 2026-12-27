@@ -712,11 +712,11 @@ test.describe('harness/planeConfig — verifyPlane(), the broker asking about th
         expect(await verifier({host: fakePlane({identity: '@someone-else'})}).verify({})).toEqual({cause: 'plane-identity-changed'})
     });
 
-    test('an unchanged PAT, a plane that does not answer, or no plane at all names nothing', async () => {
+    test('an unchanged PAT, a plane that does not answer, or no plane at all names what the shell can tell apart', async () => {
         const silent = {fetchFn: async () => { throw new TypeError('fetch failed') }};
 
         expect(await verifier().verify({})).toEqual({cause: null});
-        expect(await verifier({host: silent}).verify({})).toEqual({cause: null});
+        expect(await verifier({host: silent}).verify({})).toEqual({cause: 'plane-unreachable'});
         expect(await verifier({host: stranger(404)}).verify({})).toEqual({cause: null})
     });
 
