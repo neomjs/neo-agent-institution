@@ -176,7 +176,7 @@ class FleetGrid extends Container {
             reference: 'fleet-head',
 
             items: [
-                {module: Component, cls: ['fm-fleet-title'], reference: 'fleet-title', flex: 'none', text: 'Fleet · 0 agents'},
+                {module: Component, cls: ['fm-fleet-title'], reference: 'fleet-title', flex: 'none', text: 'Fleet'},
                 {module: Component, cls: ['fm-fleet-stale'], reference: 'fleet-stale', flex: 'none', text: ''},
                 {
                     // the presence-capability chip: NAMES the axis degradation so absent bands stop
@@ -529,6 +529,7 @@ class FleetGrid extends Container {
      */
     pushAttentionInputs() {
         this.getReference('fleet-health').attentionInputs = {
+            answered        : this.adapterState !== 'cold',
             daemonFault     : this.daemonFault === true,
             presenceDegraded: this.presenceCapability?.state === 'degraded'
         }
@@ -571,7 +572,8 @@ class FleetGrid extends Container {
         me.getReference('fleet-head').cls = ['fm-fleet-head', `is-${adapterState}`];
         me.getReference('harness-generations').adapterState = adapterState;
 
-        me.getController().syncEmptyCta()
+        me.pushAttentionInputs();
+        me.getController().syncRosterDerived()
     }
 
     /**

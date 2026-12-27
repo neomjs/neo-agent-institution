@@ -38,14 +38,14 @@ const
     CENSUS = {
         cold: {
             banner  : banner('cold', 'fleet offline', 'Fleet server offline', 'Fleet server offline — start it from the neo-agent-brain checkout'),
-            roster  : {...empty, marker: 'not answered yet', emptyCta: null},
+            roster  : {...empty, title: 'Fleet', marker: 'not answered yet', emptyCta: null},
             activity: {head: 'not answered yet', sources: null, note: null},
             switcher: expect.stringMatching(/ — not connected$/)
         },
         unreachable: {
             banner  : banner('cold', 'fleet unreachable', 'Roster connection unavailable — no fleet data yet',
                 reason('Roster connection unavailable — no fleet data yet', lost)),
-            roster  : {...empty, marker: 'not answered yet', emptyCta: null},
+            roster  : {...empty, title: 'Fleet', marker: 'not answered yet', emptyCta: null},
             activity: {head: 'not answered yet', sources: null, note: null},
             switcher: expect.stringMatching(/ — not connected$/)
         },

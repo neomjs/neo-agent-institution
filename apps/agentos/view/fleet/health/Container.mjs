@@ -79,11 +79,12 @@ export function hasAttention(counts) {
  * @param {Object} options
  * @param {Object} [options.counts] The {@link #healthCounts} result.
  * @param {Object[]} [options.rows=[]] Roster rows carrying `sources` field bags.
+ * @param {Boolean} [options.answered=true] Whether the roster has answered at all.
  * @param {Boolean} [options.daemonFault=false] Brain daemon in a fault state.
  * @param {Boolean} [options.presenceDegraded=false] Presence capability envelope degraded.
  * @returns {Boolean}
  */
-export function deriveAttention({counts, rows = [], daemonFault = false, presenceDegraded = false} = {}) {
+export function deriveAttention({answered = true, counts, rows = [], daemonFault = false, presenceDegraded = false} = {}) {
     if (hasAttention(counts) || daemonFault || presenceDegraded) {
         return true
     }
@@ -301,13 +302,13 @@ class HealthBar extends Container {
             const count = counts[swatch.state] ?? 0;
 
             swatch.set({
-                count,
+                count: me.attentionInputs?.answered === false ? null : count,
                 ...(swatch.state === 'sleeping' ? {hidden: count === 0} : {})
             })
         });
 
         me.toggleCls('fm-health-attention', alert);
-        me.toggleCls('fm-health-nominal', !alert)
+        me.toggleCls('fm-health-nominal', me.attentionInputs?.answered !== false && !alert)
     }
 }
 

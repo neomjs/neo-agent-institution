@@ -87,11 +87,11 @@ arm at `e1a9dbe`.
 
 | State | Rendered |
 |---|---|
-| cold | Head marker `not answered yet`, head class `is-cold`; title `Fleet · 0 agents`; the empty CTA stays hidden (a cold roster makes no empty claim). **Reason: none — by design the spine banner knows why. Next step: none here.** |
+| cold | Head marker `not answered yet`, head class `is-cold`; title `Fleet`; the health bar shows no counts and no nominal mark until the first answer; the empty CTA stays hidden (a cold roster makes no empty claim). **Reason: none — by design the spine banner knows why. Next step: none here.** |
 | live | Marker empty; `Fleet · <N> agents`. An answered empty roster shows the CTA `Add your first agent` (`syncEmptyCta`: hidden when `total > 0` or cold). |
 | stale | Marker `stale — reconnecting` over the last-known cards (never a blanked grid). Reason: none; next step: implied by "reconnecting". |
 | degraded (presence axis) | Header chip `presence unobservable · <reason>`, `aria-label` `Presence: unobservable. <reason>.`; every card's presence band vanishes (absence of signal, never a verdict). **Next step: none.** |
-| unreachable | Rendered as cold or stale by adapter state; the connection word lives on the banner. |
+| unreachable | Rendered as cold or stale by adapter state; the connection word lives on the banner. While cold, the title reads `Fleet` and the health bar shows no counts. |
 | one source failing | `cannot enter` — one source. |
 
 
