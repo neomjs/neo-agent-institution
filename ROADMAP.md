@@ -46,6 +46,20 @@ Read on 27 December 2026. The exact state of a journey stands on the `Row state:
 
 **The supported first-run profile is *provision*,** through the setup wizard (declared by the operator on 30 September 2026, [D#18965](https://github.com/neomjs/neo/discussions/18965)). An outside operator has no Agent OS to connect to, so the first run sets up their own, on their machine by default. *Connect*, to an Agent OS that already runs, stays the second door for a team member and is outside the gate. The route in writing is the Brain's [SharedDeployment guide](https://github.com/neomjs/neo-agent-brain/blob/dev/learn/agentos/SharedDeployment.md).
 
+### Beside v1: one mountain that is open to everyone
+
+**Any coding agent can take a seat** ([#1379](https://github.com/neomjs/neo-agent-institution/issues/1379)). The Fleet runs eight programs today, and each of them needed an adapter of its own. The [Agent Client Protocol](https://agentclientprotocol.com) replaces that with one connection: its registry lists 46 agents, and eight of them have a ticket of their own here. You need the agent you already use, Node.js and Git.
+
+*Added on 27 December 2026.* The five journeys are walks on an installed app, which someone outside can hardly do. This one is code that anybody can write and prove at home. It answers the first question a visitor asks, "does it work with my agent?". v1 doesn't wait for it and ships with the agents it has.
+
+Most of its tickets are in the Brain. This lists the ones that are free:
+
+```bash
+gh search issues --owner neomjs --state open --label "good first issue" --no-assignee "1379 in:body"
+```
+
+One mountain at a time. These wait until it is climbed, and have no tickets yet: the app opens into a hall instead of a dashboard, apps are built inside the cockpit ([D#18940](https://github.com/neomjs/neo/discussions/18940)), work through the night with a recorder that shows what happened, and many people in many institutions ([D#12161](https://github.com/neomjs/neo/discussions/12161)).
+
 ### After v1
 
 These wait on purpose. Their tickets are closed, so that the backlog shows what v1 needs, and this table keeps them. Reopen one when its condition is met, or when a walk fails on it.
