@@ -427,6 +427,31 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             }
         });
 
+        test('the visible sentence names the daemon reason, or the fallback when there is none', () => {
+            for (const state of ['degraded', 'stopped']) {
+                const label = state === 'stopped' ? 'stopped' : 'degraded',
+                      withReason = SpineBanner.deriveSpineBanner({...live, daemon: {state, reason: 'the wake daemon stopped answering'}}),
+                      without    = SpineBanner.deriveSpineBanner({...live, daemon: {state}});
+
+                expect(withReason.lead, state).toBe(`Agent OS ${label} — the wake daemon stopped answering`);
+                expect(withReason.title, state).toBe(withReason.lead);
+                expect(withReason.ariaLabel, state).toBe(withReason.lead);
+
+                expect(without.lead, state).toBe(`Agent OS ${label} — check the tray state and the daemon log`);
+                expect(without.title, state).toBe(without.lead);
+                expect(without.ariaLabel, state).toBe(without.lead)
+            }
+        });
+
+        test('a technical daemon reason stays on the title, and the visible sentence keeps the fallback', () => {
+            const technical = '[fleet] plane mode refused (http://127.0.0.1:3102): TypeError — fix fleet.planeBase',
+                  verdict   = SpineBanner.deriveSpineBanner({...live, daemon: {state: 'stopped', reason: technical}});
+
+            expect(verdict.lead).toBe('Agent OS stopped — check the tray state and the daemon log');
+            expect(verdict.title).toBe(`${verdict.lead} · ${technical}`);
+            expect(verdict.ariaLabel).toBe(verdict.title)
+        });
+
         test('⭐ daemon silence renders NOTHING and does not claim health', () => {
             // Absence is UNKNOWN, not nominal. Inventing a degradation from missing information is a
             // false alarm; claiming health from it is the fabrication. Both are wrong, so it stays

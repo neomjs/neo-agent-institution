@@ -92,6 +92,23 @@ function reasonFor(surfaces, state) {
 const DAEMON_FAULT_STATES = Object.freeze(['degraded', 'stopped']);
 
 /**
+ * Reasons that name an endpoint, an error class, a config leaf or a command stay off the visible
+ * line; the generic fallback speaks instead and the raw reason stays on the title.
+ * @type {RegExp}
+ */
+const TECHNICAL_REASON = /\d{1,3}(\.\d{1,3}){3}:\d+|localhost:\d+|npm run|TypeError|fleet\.planeBase/;
+
+/**
+ * @summary Returns the reason when it reads as operator words, or `null` when it is technical.
+ * @param {String|null} reason
+ * @returns {String|null}
+ * @private
+ */
+function visibleReason(reason) {
+    return reason && !TECHNICAL_REASON.test(reason) ? reason : null
+}
+
+/**
  * The refusals the shell tells apart by asking the plane — at boot (`harness/brain.mjs`
  * `typePlaneRefusal`) and, for the credential's own two, while it runs (`verifyPlane()`): each one's
  * pill word, its action, and its title's lead, which is the connect card's sentence for that answer
@@ -434,7 +451,9 @@ class SpineBanner extends Base {
             // look rather than what to run: unlike the fleet server there is no single restart verb
             // that is right for every daemon, and printing a confident wrong command is worse than
             // pointing at the surface that knows which daemon died.
-            return verdict('degraded', `agent os ${label}`, `Agent OS ${label} — showing the cockpit over a partial organism`, reason || 'check the tray state and the daemon log')
+            const visible = visibleReason(reason);
+
+            return verdict('degraded', `agent os ${label}`, `Agent OS ${label} — ${visible || 'check the tray state and the daemon log'}`, visible ? null : reason)
         }
 
         if (states.includes('stale')) {
