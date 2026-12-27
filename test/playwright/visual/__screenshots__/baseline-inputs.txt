@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    9e8c4c6885b00751f370a0f85593cc5280dc86ba
+    79a04cac5b7f5a3f64303ad140878d7a3bdf2dff
 
 apps/agentos/CARD-CONTRACT.md
     f2c5b97a8a32db9a7180316c8483a7d6776caaf4
@@ -1077,7 +1077,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     7efe9494bcba4891a28cf8b803a139a20479d0df
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    fdeab3105bf09d47a5fcad5a04fd9700f01967a3
+    2ebcd434f676857a0cd956e7853c48de4bac6e1d
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
@@ -1089,16 +1089,16 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280
     92981f0d94f869135b6313cf5d94af38cbe8b841
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
-    0c8b7a83811cdadf99278f81ce86689be5935a4f
+    52b7e3b1c59ec84039f822c6bb9a46c64df90627
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1280x800.png
-    a9e602f6446effcd05efee3cf073eb4c94525af0
+    78b2758b7ccf684ef3940893787024d5e31b9531
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1000x640.png
-    7f5fff682e53f169a3f6fa0f4e7d2456ce249b59
+    49ebf59197e73eecb79cc706adc0b9a47c817a0d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1280x800.png
-    ee4aef4bbac6cfb76f25cef34390254274c0b335
+    fd1d97efb28e5fc50cb14f4c63c79f8dfd39fba3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-config-surface.png
     dde4980d253fad2643d3e24acbda6bc0a3cc941f
