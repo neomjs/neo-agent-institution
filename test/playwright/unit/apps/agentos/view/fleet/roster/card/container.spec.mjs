@@ -629,7 +629,8 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(card.record.launchAdmission).toEqual(admission);
         expect(card.record.state).toBe('ok');
         expect(status.hidden).toBe(false);
-        expect(status.text).toContain('New tool connections');
+        expect(status.text).toBe("Restart needed: its tools can't reconnect");
+        expect(status.cls).toContain('is-restart-needed');
         expect(status.vdom.title).toContain('already-running tools may still work');
         expect(restart.disabled).toBe(false);
         expect(restart.vdom.title).toContain('Restart this seat');
@@ -645,7 +646,15 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(card.record.state).toBe('ok');
 
         applySet(card, {launchAdmission: {...admission, state: 'revoked', reason: 'stop-requested', generation: 'generation-a'}});
-        expect(status.text).toContain('New tool connections');
+        expect(status.text).toBe("Restart needed: its tools can't reconnect");
+        expect(status.cls).toContain('is-restart-needed');
+
+        applySet(card, {pendingAction: 'start'});
+        expect(status.cls).not.toContain('is-restart-needed');
+        applySet(card, {pendingAction: null, controlReason: {action: 'start', kind: 'refused', reason: 'bad token', code: 'token-refused'}});
+        expect(status.cls).not.toContain('is-restart-needed');
+        applySet(card, {controlReason: null});
+
         applySet(card, {state: 'off'});
         expect(status.hidden).toBe(true);
         expect(restart.hidden).toBe(true);

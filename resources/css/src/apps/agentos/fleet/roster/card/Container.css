@@ -575,7 +575,8 @@
 
 .fm-agent-card .fm-card-control-status.is-session-wrong,
 .fm-agent-card .fm-card-control-status.is-model-refused,
-.fm-agent-card .fm-card-control-status.is-credential-refused {
+.fm-agent-card .fm-card-control-status.is-credential-refused,
+.fm-agent-card .fm-card-control-status.is-restart-needed {
     color: var(--fm-state-wedged);
 }
 
