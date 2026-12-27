@@ -453,7 +453,7 @@ apps/agentos/view/fleet/cockpit/Controller.mjs
     bd51adaeb0c6c60605cea6bc523816ca7c05a1ff
 
 apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
-    7b4f54fb640975167ec3dc729882d1130d18c08e
+    b3da51e7ae9e9bfd13c42bca7e317c5afc96f6e4
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
     e4fa027a52f60cd50a718ddab0e8f899ecdf5de2
@@ -783,7 +783,7 @@ resources/css/src/apps/agentos/fleet/catchup/Container.css
     f14a122f7aec024acc8a9a2a70f9e2d3ff370b23
 
 resources/css/src/apps/agentos/fleet/cockpit/Container.css
-    6b7657c2ba4cfd1758072107c02606e1dc22a9d9
+    cf28bcaf29050b2266356860b416ccaea23c0a03
 
 resources/css/src/apps/agentos/fleet/cockpit/SpineBannerComponent.css
     78396fee2f02dc6f9be60acb5144170b269178ce
