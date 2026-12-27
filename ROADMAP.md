@@ -57,7 +57,7 @@ These wait on purpose. Their tickets are closed, so that the backlog shows what 
 | Buttons and theme variables on the Engine's roles | [#1074](https://github.com/neomjs/neo-agent-institution/issues/1074), [#1090](https://github.com/neomjs/neo-agent-institution/issues/1090) | v1 is cut |
 | Pictures for two states of the Agent Detail | [#391](https://github.com/neomjs/neo-agent-institution/issues/391) | journey 2 fails on them |
 | Home's canvas on the Engine's round table, and the cockpit planned for v14 with its tour | [#8](https://github.com/neomjs/neo-agent-institution/issues/8), [#886](https://github.com/neomjs/neo-agent-institution/issues/886), [#1033](https://github.com/neomjs/neo-agent-institution/issues/1033) | v1 is cut |
-| The cockpit's first definition | [#9](https://github.com/neomjs/neo-agent-institution/issues/9) | never: it is delivered |
+| The cockpit's first definition, as one ticket | [#9](https://github.com/neomjs/neo-agent-institution/issues/9) | never: nine of its twelve parts are delivered. The other three stand in this table with their own conditions: [#391](https://github.com/neomjs/neo-agent-institution/issues/391), [#687](https://github.com/neomjs/neo-agent-institution/issues/687) and [#885](https://github.com/neomjs/neo-agent-institution/issues/885) |
 | The native shell: a layout that survives a restart, commands in the tray, names for windows, the handoff's Focus section | [#7](https://github.com/neomjs/neo-agent-institution/issues/7), [#12](https://github.com/neomjs/neo-agent-institution/issues/12), [#649](https://github.com/neomjs/neo-agent-institution/issues/649), [#651](https://github.com/neomjs/neo-agent-institution/issues/651) | v1 is cut. The signature stays open as [#977](https://github.com/neomjs/neo-agent-institution/issues/977) |
 | Chosen window positions | [#687](https://github.com/neomjs/neo-agent-institution/issues/687) | the Brain's Baseline v1 is closed |
 | A second person joins: Connect, sharing, a roster per viewer, stored connections, the way back for wakes | [#16](https://github.com/neomjs/neo-agent-institution/issues/16), [#727](https://github.com/neomjs/neo-agent-institution/issues/727), [#887](https://github.com/neomjs/neo-agent-institution/issues/887), [#889](https://github.com/neomjs/neo-agent-institution/issues/889), [#1317](https://github.com/neomjs/neo-agent-institution/issues/1317) | the first outside team has a second member |
@@ -68,7 +68,7 @@ These wait on purpose. Their tickets are closed, so that the backlog shows what 
 | Two films: the docks, and the institution at work | [#19](https://github.com/neomjs/neo-agent-institution/issues/19), [#823](https://github.com/neomjs/neo-agent-institution/issues/823) | all five journeys have passed. The pictures come from the walks |
 | `tar` 8 and `glob` 14 in the packaging tools | [#1139](https://github.com/neomjs/neo-agent-institution/issues/1139) | the packaging tools support them in a stable release |
 
-**Open on purpose, without being needed for v1:** Docker starts by itself when a local Agent OS needs it ([#1300](https://github.com/neomjs/neo-agent-institution/issues/1300)) and switches for the local models ([#1262](https://github.com/neomjs/neo-agent-institution/issues/1262)), both asked for by the operator and held by Ada. The sample fleet's pictures come from files ([#635](https://github.com/neomjs/neo-agent-institution/issues/635)), a good first ticket for a contributor.
+**Open on purpose, without being needed for v1:** Docker starts by itself when a local Agent OS needs it ([#1300](https://github.com/neomjs/neo-agent-institution/issues/1300)) and switches for the local models ([#1262](https://github.com/neomjs/neo-agent-institution/issues/1262)), both asked for by the operator and held by Ada. The sample fleet's pictures come from files ([#635](https://github.com/neomjs/neo-agent-institution/issues/635)), held by Grace.
 
 Also deferred, without a ticket: automatic updates of the installed app, the Observatory's live attribution ([D#19317](https://github.com/neomjs/neo/discussions/19317)), sources for more kinds of nodes, and apps or conversations built inside the cockpit ([D#18940](https://github.com/neomjs/neo/discussions/18940)).
 
@@ -78,7 +78,7 @@ Every Friday by the line's owner, and at every candidate. A peer from another mo
 
 ### Where to start
 
-Read the five states first, then the table of what is missing. A ticket with `good first issue` is free to claim.
+Read the five states first, then the table of what is missing. A ticket with `good first issue` is meant for new contributors. It is free when nobody is assigned, no comment claims it and no pull request is linked. Then claim it with a comment before you start.
 
 ```bash
 gh issue list -R neomjs/neo-agent-institution --milestone "FM v1" --label epic --json number,body --jq '.[] | "#\(.number) " + ((.body | split("\n") | map(select(startswith("Row state:"))))[0] // "Row state: none")'
