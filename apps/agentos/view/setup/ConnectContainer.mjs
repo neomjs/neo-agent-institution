@@ -76,7 +76,9 @@ class ConnectContainer extends Container {
                 flex     : 1,
                 labelText: 'Plane address',
                 reference: 'plane-base-field',
-                value    : 'http://127.0.0.1:3102'
+                value    : 'http://127.0.0.1:3102',
+                // follows the shell's binding; while it is empty the default stands and a typed address stays
+                bind     : {value: data => data.shellPlaneBase || 'http://127.0.0.1:3102'}
             }, {
                 module   : Button,
                 cls      : ['agent-plane-setup-connect'],

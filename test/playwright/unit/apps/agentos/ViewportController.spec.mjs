@@ -270,13 +270,13 @@ test.describe('AgentOS.view.ViewportController — the plane-setup card mounts o
         expect((await mountWith(async () => ({available: false}), controller => controller.showPlaneSetup())).inserted, 'a browser still gets none').toEqual([])
     });
 
-    test('the shell switcher\'s attach intent opens the card (#241)', () => {
-        let shown = 0;
+    test('the shell switcher\'s attach intent opens the card on Connect (#241, #1364)', () => {
+        const calls = [];
 
-        const controller = Object.assign(Object.create(ViewportController.prototype), {showPlaneSetup: () => { shown++ }});
+        const controller = Object.assign(Object.create(ViewportController.prototype), {showPlaneSetup: options => calls.push(options)});
 
         controller.onAttachPlane();
-        expect(shown).toBe(1)
+        expect(calls).toEqual([{door: 'connect'}])
     });
 
     test('under shell custody the switcher mirrors the shell\'s binding: custody at once, then the plane main attached (#241)', async () => {
@@ -455,6 +455,48 @@ test.describe('AgentOS.view.ViewportController — setup card lifecycle across C
             expect(card.hidden).toBe(false);
             expect(card.activeDoor).toBe('connect')
         } finally {
+            cleanup()
+        }
+    });
+
+    test('with the card hidden on Create, the switcher\'s Connect and the banner\'s Connect both open it on Connect and focus the address field (#1364)', async () => {
+        const {card, cockpit, controller, host, cleanup} = await createSetupFlowHost({door: 'create'}),
+              originalFocus = Neo.main.DomAccess.focus,
+              focused       = [];
+
+        Neo.main.DomAccess.focus = data => focused.push(data.id);
+
+        try {
+            const
+                field = card.getReference('connect-door').getReference('plane-base-field');
+
+            expect(card.activeDoor).toBe('create');
+
+            // the field follows the Viewport provider through the card's nesting
+            host.getStateProvider().setData({shellPlaneBase: 'https://team.example:8443'});
+            expect(field.value, 'the connected address prefills the field').toBe('https://team.example:8443');
+            host.getStateProvider().setData({shellPlaneBase: null});
+            expect(field.value, 'without a binding the default stands').toBe('http://127.0.0.1:3102');
+
+            card.hidden = true;
+            controller.onAttachPlane();
+            await Promise.resolve();
+
+            expect(card.hidden, 'the switcher\'s Connect shows the card').toBe(false);
+            expect(card.activeDoor, 'the switcher\'s Connect opens the Connect door').toBe('connect');
+            expect(focused, 'the address field takes the focus').toEqual([field.getInputElId()]);
+
+            card.activeDoor = 'create';
+            card.hidden     = true;
+            focused.length  = 0;
+
+            await cockpit.getController().onSpineAction();
+
+            expect(card.hidden, 'the banner\'s Connect shows the card').toBe(false);
+            expect(card.activeDoor, 'the banner\'s Connect opens the Connect door').toBe('connect');
+            expect(focused, 'the address field takes the focus').toEqual([field.getInputElId()])
+        } finally {
+            Neo.main.DomAccess.focus = originalFocus;
             cleanup()
         }
     })
