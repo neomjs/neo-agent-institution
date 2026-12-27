@@ -133,6 +133,7 @@ class CreateContainer extends Container {
                         {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-key-button'], handler: 'onProviderKeyClick', hidden: true, reference: 'provider-key-button', text: 'Enter the provider key'},
                         {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-wake-enable'], handler: 'onWakeEnableClick', hidden: true, reference: 'wake-enable-button', text: 'Enable desktop wakes'},
                         {module: Button, cls: ['fm-setup-link', 'fm-setup-wake-decline'], handler: 'onWakeDeclineClick', hidden: true, reference: 'wake-decline-button', text: 'Continue without wakes'},
+                        {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-read-again'], handler: 'onReadAgainClick', hidden: true, reference: 'read-again-button', text: 'Read again'},
                         {module: Button, cls: ['fm-setup-link', 'fm-setup-other-choices-toggle'], handler: 'onOtherChoicesClick', reference: 'other-choices-toggle', text: 'Other choices'}
                     ],
                     tail      : [
@@ -356,6 +357,7 @@ class CreateContainer extends Container {
         me.getReference('wake-enable-button').hidden  = whereState.wakeEnableHidden;
         me.getReference('wake-decline-button').hidden = whereState.wakeDeclineHidden;
         me.getReference('wake-line').set({hidden: !whereState.wakeNeeded, text: whereState.wakeText});
+        me.getReference('read-again-button').hidden  = whereState.readAgainHidden;
         me.getReference('other-choices-toggle').text  = me.otherChoicesOpen ? 'Fewer choices' : 'Other choices';
         me.getReference('where-change').hidden        = where !== 'answered';
         presetsCmp.hidden = !me.otherChoicesOpen;
@@ -478,6 +480,14 @@ class CreateContainer extends Container {
      */
     onProjectPastedClick() {
         return this.controller.onProjectPastedClick()
+    }
+
+    /**
+     * @summary Forwards to {@link AgentOS.view.setup.CreateController#onReadAgainClick}.
+     * @returns {Promise<void>}
+     */
+    onReadAgainClick() {
+        return this.controller.onReadAgainClick()
     }
 
     /**
