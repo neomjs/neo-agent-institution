@@ -437,6 +437,16 @@ adoption.
       and the renderer consumer track transport activity (including SSE keep-alive heartbeats) and
       restore standard polling automatically whenever the stream disconnects, goes silent past its
       liveness window, or is unavailable — silence never reads as health.
+    - **Scoped per-seat ACP stream over the same bridge** *(amended 2026-12-28, for
+      neomjs/neo-agent-institution#1385 / neomjs/neo-agent-brain#2851)*: calling
+      `subscribeFleetEvents(listener, {seatId, after, sessionId})` reuses the existing preload key
+      and `FLEET_EVENT_CHANNELS` IPC trio (no new `window.neoShell` key and no second IPC channel)
+      while main opens an independent class-1 authenticated SSE fetch to
+      `GET /fleet/seats/:id/stream?after=<n>` so loud seats never delay `/fleet/events`. Each
+      seat-stream frame (`{kind: 'seat-stream', subscriptionId, seatId, event, id, data, receivedAt}`)
+      is sender-validated, allowlist-projected, secret-censored via `containsSensitiveValue`,
+      delivered only to its subscribing window (never to global `/fleet/events` listeners), and
+      aborted automatically on unsubscribe, renderer destroy/crash, top-frame reload, or app quit.
 13. **External peers are a named read** *(amended 2026-12-12, for
     neomjs/neo-agent-institution#1221)*: the Fleet view shows the agents a tenant's seats exchange
     requests with on other platforms, from the tenant's own declaration. The preload exposes one

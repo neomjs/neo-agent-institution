@@ -41,13 +41,24 @@ export const FLEET_EVENT_TOPICS = Object.freeze([
 export const FLEET_EVENT_STALE_AFTER_MS = 90_000;
 
 const
-    DEFAULT_RETRY_FLOOR_MS = 2_000,
-    MAX_BACKOFF_MS         = 30_000;
+    DEFAULT_RETRY_FLOOR_MS     = 2_000,
+    MAX_BACKOFF_MS             = 30_000,
+    SAFE_SEAT_ID_RE            = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/,
+    SEAT_STREAM_ALLOWED_EVENTS = Object.freeze(new Set([
+        'chunk',
+        'entries',
+        'error',
+        'gap',
+        'heartbeat',
+        'plan',
+        'ready',
+        'tool'
+    ]));
 
 /**
  * @summary Incremental SSE frame parser splitting complete `\n\n` / `\r\n\r\n` events from a trailing partial buffer.
  * @param {String} buffer Raw decoded chunk stream accumulated so far.
- * @returns {{frames: Array<{event: String, data: String|null, retry: Number|null}>, rest: String}}
+ * @returns {{frames: Array<{event: String, data: String|null, id?: String, retry: Number|null}>, rest: String}}
  */
 export function parseSseFrames(buffer) {
     const
@@ -61,6 +72,7 @@ export function parseSseFrames(buffer) {
 
         let
             event     = 'message',
+            id        = null,
             retry     = null,
             dataLines = [];
 
@@ -76,6 +88,8 @@ export function parseSseFrames(buffer) {
                 event = value || 'message'
             } else if (field === 'data') {
                 dataLines.push(value)
+            } else if (field === 'id') {
+                id = value
             } else if (field === 'retry') {
                 const parsed = Number.parseInt(value, 10);
 
@@ -88,6 +102,7 @@ export function parseSseFrames(buffer) {
         frames.push({
             event,
             data : dataLines.length > 0 ? dataLines.join('\n') : null,
+            ...(id !== null ? {id} : {}),
             retry
         })
     }
@@ -166,6 +181,46 @@ export function sanitizeFleetEventFrame(frame, sensitiveValues = []) {
     } else {
         return null
     }
+
+    const protectedValues = normalizeProtectedValues(sensitiveValues);
+
+    try {
+        JSON.stringify(sanitized);
+
+        if (protectedValues.length > 0 && containsSensitiveValue(sanitized, protectedValues)) {
+            return null
+        }
+    } catch {
+        return null
+    }
+
+    return sanitized
+}
+
+/**
+ * @summary Projects one outbound per-seat ACP SSE frame onto the allowlisted envelope and drops
+ * fail-closed (`null`) if any main-owned protected secret appears in keys or values.
+ * @param {*} frame Candidate `{kind: 'seat-stream', subscriptionId, seatId, event, id, data, receivedAt}` frame.
+ * @param {Array<*>} [sensitiveValues=[]] Main-owned protected secret values.
+ * @returns {Object|null}
+ */
+export function sanitizeSeatStreamFrame(frame, sensitiveValues = []) {
+    if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return null;
+    if (frame.kind !== 'seat-stream') return null;
+
+    if (typeof frame.subscriptionId !== 'string' || !frame.subscriptionId.trim()) return null;
+    if (typeof frame.seatId !== 'string' || !SAFE_SEAT_ID_RE.test(frame.seatId)) return null;
+    if (typeof frame.event !== 'string' || !SEAT_STREAM_ALLOWED_EVENTS.has(frame.event)) return null;
+
+    const sanitized = {
+        kind          : 'seat-stream',
+        subscriptionId: frame.subscriptionId.trim(),
+        seatId        : frame.seatId,
+        event         : frame.event,
+        id            : typeof frame.id === 'string' && frame.id ? frame.id : null,
+        data          : frame.data && typeof frame.data === 'object' ? frame.data : null,
+        receivedAt    : Number.isFinite(frame.receivedAt) ? frame.receivedAt : null
+    };
 
     const protectedValues = normalizeProtectedValues(sensitiveValues);
 
@@ -612,41 +667,104 @@ export function createFleetEventStream({
  * @param {Function} options.isTrustedSender Validates an Electron IPC event's `senderFrame`.
  * @param {Function} [options.getProtectedValues] Returns main's active protected secrets for census checks.
  * @param {Function} [options.getState] Returns the stream's current state frame for initial subscribe replies.
+ * @param {Function|null} [options.getEndpoint=null] Returns `{fleetPort, bearerToken}` for per-seat SSE streams.
+ * @param {Function} [options.fetchImpl=globalThis.fetch] Injectable fetch transport for per-seat SSE tests.
+ * @param {Function} [options.now=Date.now] Clock function.
  * @param {Object} [options.logger=console]
- * @returns {{subscribe: Function, unsubscribe: Function, broadcast: Function, dispose: Function, readonly subscriberCount: Number}}
+ * @returns {{subscribe: Function, unsubscribe: Function, broadcast: Function, dispose: Function, readonly subscriberCount: Number, readonly seatStreamCount: Number}}
  */
 export function createFleetEventHub({
     isTrustedSender,
     getProtectedValues = () => [],
     getState           = () => null,
+    getEndpoint        = null,
+    fetchImpl          = globalThis.fetch,
+    now                = Date.now,
     logger             = console
 } = {}) {
     if (typeof isTrustedSender !== 'function') {
         throw new TypeError('createFleetEventHub requires isTrustedSender')
     }
 
-    const subscribers = new Map();
+    const
+        subscribers = new Map(), // sender -> cleanup
+        senderHooks = new Map(), // sender -> lifecycle cleanup shared by global + seat-stream subscriptions
+        seatStreams = new Map(); // `${subscriptionId}` -> {abortController, sender, seatId}
 
-    function detach(sender) {
-        const cleanup = subscribers.get(sender);
+    function detachSeatStreamsForSender(sender) {
+        for (const [subId, entry] of [...seatStreams.entries()]) {
+            if (entry.sender === sender) {
+                seatStreams.delete(subId);
 
-        if (!cleanup) return;
-
-        subscribers.delete(sender);
-
-        try {
-            cleanup()
-        } catch {/* detaching from a destroyed WebContents is best-effort */}
+                try {
+                    entry.abortController.abort()
+                } catch {/* best-effort abort */}
+            }
+        }
     }
 
-    function attach(sender) {
-        if (!sender || subscribers.has(sender) || sender.isDestroyed?.()) return;
+    function detachSeatStream(sender, subscriptionId) {
+        const entry = seatStreams.get(subscriptionId);
+
+        if (!entry || entry.sender !== sender) return false;
+
+        seatStreams.delete(subscriptionId);
+
+        try {
+            entry.abortController.abort()
+        } catch {/* best-effort abort */}
+
+        maybeReleaseSenderHook(sender);
+        return true
+    }
+
+    function hasAnySenderSubscription(sender) {
+        if (subscribers.has(sender)) return true;
+
+        for (const entry of seatStreams.values()) {
+            if (entry.sender === sender) return true
+        }
+
+        return false
+    }
+
+    function maybeReleaseSenderHook(sender) {
+        if (hasAnySenderSubscription(sender)) return;
+
+        const hook = senderHooks.get(sender);
+
+        if (!hook) return;
+
+        senderHooks.delete(sender);
+
+        try {
+            hook()
+        } catch {/* best-effort cleanup */}
+    }
+
+    function detachAllForSender(sender) {
+        subscribers.delete(sender);
+        detachSeatStreamsForSender(sender);
+
+        const hook = senderHooks.get(sender);
+
+        if (hook) {
+            senderHooks.delete(sender);
+
+            try {
+                hook()
+            } catch {/* best-effort cleanup */}
+        }
+    }
+
+    function ensureSenderHook(sender) {
+        if (!sender || senderHooks.has(sender) || sender.isDestroyed?.()) return;
 
         const
-            onGone = () => detach(sender),
+            onGone = () => detachAllForSender(sender),
             onNav  = (_event, _url, isInPlace, isMainFrame) => {
                 if (isMainFrame !== false && isInPlace !== true) {
-                    detach(sender)
+                    detachAllForSender(sender)
                 }
             };
 
@@ -654,22 +772,207 @@ export function createFleetEventHub({
         sender.on?.('render-process-gone', onGone);
         sender.on?.('did-start-navigation', onNav);
 
-        subscribers.set(sender, () => {
+        senderHooks.set(sender, () => {
             sender.removeListener?.('destroyed', onGone);
             sender.removeListener?.('render-process-gone', onGone);
             sender.removeListener?.('did-start-navigation', onNav)
         })
     }
 
+    function detach(sender) {
+        if (!subscribers.delete(sender)) return;
+        maybeReleaseSenderHook(sender)
+    }
+
+    function attach(sender) {
+        if (!sender || subscribers.has(sender) || sender.isDestroyed?.()) return;
+
+        ensureSenderHook(sender);
+        subscribers.set(sender, true)
+    }
+
+    function sendSeatFrame(sender, frame) {
+        if (!sender || sender.isDestroyed?.()) {
+            detachAllForSender(sender);
+            return false
+        }
+
+        const safeFrame = sanitizeSeatStreamFrame(frame, getProtectedValues());
+
+        if (!safeFrame) {
+            logger.warn?.('[fleetEventHub] dropped malformed or secret-bearing seat-stream frame');
+            return false
+        }
+
+        try {
+            sender.send(FLEET_EVENT_CHANNELS.event, safeFrame);
+            return true
+        } catch {
+            detachAllForSender(sender);
+            return false
+        }
+    }
+
+    async function subscribeSeatStream(event, options) {
+        const
+            seatId         = options?.seatId,
+            subscriptionId = typeof options?.subscriptionId === 'string' && options.subscriptionId.trim()
+                ? options.subscriptionId.trim()
+                : null,
+            after          = options?.after === undefined || options?.after === null ? 0 : Number(options.after),
+            sessionId      = typeof options?.sessionId === 'string' && options.sessionId.trim()
+                ? options.sessionId.trim()
+                : null;
+
+        if (!subscriptionId) {
+            return {ok: false, reason: 'seat-stream: subscriptionId is required'}
+        }
+
+        if (typeof seatId !== 'string' || !SAFE_SEAT_ID_RE.test(seatId)) {
+            return {ok: false, reason: 'seat-stream: invalid seatId'}
+        }
+
+        if (!Number.isInteger(after) || after < 0) {
+            return {ok: false, reason: 'seat-stream: after must be a non-negative integer'}
+        }
+
+        if (typeof getEndpoint !== 'function') {
+            return {ok: false, reason: 'seat-stream: fleet transport not configured'}
+        }
+
+        const endpoint = await getEndpoint();
+
+        if (!endpoint || !Number.isInteger(endpoint.fleetPort) || endpoint.fleetPort < 1 || endpoint.fleetPort > 65535 || typeof endpoint.bearerToken !== 'string' || !endpoint.bearerToken) {
+            return {ok: false, reason: 'seat-stream: fleet transport unavailable'}
+        }
+
+        const sender = event.sender;
+
+        if (!sender || sender.isDestroyed?.()) {
+            return {ok: false, reason: 'seat-stream: sender destroyed'}
+        }
+
+        detachSeatStream(sender, subscriptionId);
+
+        const
+            abortController = new AbortController(),
+            query           = new URLSearchParams({after: String(after)});
+
+        if (sessionId) query.set('sessionId', sessionId);
+
+        const url = `http://127.0.0.1:${endpoint.fleetPort}/fleet/seats/${encodeURIComponent(seatId)}/stream?${query.toString()}`;
+
+        let response;
+
+        try {
+            response = await fetchImpl(url, {
+                headers: {
+                    accept       : 'text/event-stream',
+                    Authorization: `Bearer ${endpoint.bearerToken}`
+                },
+                signal: abortController.signal
+            })
+        } catch (error) {
+            return {ok: false, reason: `seat-stream: connect failed (${error?.message ?? error})`}
+        }
+
+        if (!response?.ok || !response.body) {
+            return {
+                ok    : false,
+                reason: `seat-stream: refused (HTTP ${response?.status ?? 0})`,
+                status: response?.status ?? 0
+            }
+        }
+
+        ensureSenderHook(sender);
+        seatStreams.set(subscriptionId, {abortController, seatId, sender});
+
+        const
+            decoder = new TextDecoder(),
+            reader  = response.body.getReader();
+
+        (async () => {
+            let buffer = '';
+
+            try {
+                for (;;) {
+                    const {done, value} = await reader.read();
+
+                    if (done || abortController.signal.aborted || !seatStreams.has(subscriptionId)) break;
+
+                    buffer += decoder.decode(value, {stream: true});
+
+                    const {frames, rest} = parseSseFrames(buffer);
+
+                    buffer = rest;
+
+                    for (const frame of frames) {
+                        if (abortController.signal.aborted || !seatStreams.has(subscriptionId)) break;
+
+                        if (frame.data === null) {
+                            sendSeatFrame(sender, {
+                                data          : null,
+                                event         : 'heartbeat',
+                                id            : null,
+                                kind          : 'seat-stream',
+                                receivedAt    : now(),
+                                seatId,
+                                subscriptionId
+                            });
+                            continue
+                        }
+
+                        let parsedData = null;
+
+                        try {
+                            parsedData = JSON.parse(frame.data)
+                        } catch {
+                            continue
+                        }
+
+                        sendSeatFrame(sender, {
+                            data          : parsedData,
+                            event         : frame.event,
+                            id            : frame.id ?? null,
+                            kind          : 'seat-stream',
+                            receivedAt    : now(),
+                            seatId,
+                            subscriptionId
+                        })
+                    }
+                }
+            } catch {
+                // Aborted or stream ended
+            } finally {
+                if (seatStreams.get(subscriptionId)?.abortController === abortController) {
+                    seatStreams.delete(subscriptionId);
+                    maybeReleaseSenderHook(sender)
+                }
+
+                try {
+                    await reader.cancel()
+                } catch {/* best-effort teardown */}
+            }
+        })();
+
+        return {ok: true, seatId, subscriptionId}
+    }
+
     return {
         /**
-         * @summary Registers a trusted renderer frame for push frames and returns the current sanitized stream state.
+         * @summary Registers a trusted renderer frame for global Fleet push frames or, when
+         * `options.seatId` is provided, opens a scoped class-1 per-seat SSE relay over the same IPC channel.
          * @param {Object} event Electron IPC invoke event.
-         * @returns {{ok: Boolean, reason?: String, state?: Object|null}}
+         * @param {Object} [options] Optional `{subscriptionId, seatId, after, sessionId}` for per-seat streaming.
+         * @returns {Object|Promise<Object>}
          */
-        subscribe(event) {
+        subscribe(event, options) {
             if (!isTrustedSender(event)) {
                 return {ok: false, reason: 'fleet-events: untrusted shell sender'}
+            }
+
+            if (options && typeof options === 'object' && options.seatId !== undefined) {
+                return subscribeSeatStream(event, options)
             }
 
             attach(event.sender);
@@ -683,13 +986,19 @@ export function createFleetEventHub({
         },
 
         /**
-         * @summary Detaches a trusted renderer frame from push frames.
+         * @summary Detaches a trusted renderer frame from global push frames or cancels one scoped seat stream.
          * @param {Object} event Electron IPC invoke event.
+         * @param {Object} [options] Optional `{subscriptionId}` targeting one per-seat stream.
          * @returns {{ok: Boolean, reason?: String}}
          */
-        unsubscribe(event) {
+        unsubscribe(event, options) {
             if (!isTrustedSender(event)) {
                 return {ok: false, reason: 'fleet-events: untrusted shell sender'}
+            }
+
+            if (options && typeof options === 'object' && typeof options.subscriptionId === 'string') {
+                detachSeatStream(event.sender, options.subscriptionId);
+                return {ok: true}
             }
 
             detach(event.sender);
@@ -713,7 +1022,7 @@ export function createFleetEventHub({
 
             for (const sender of [...subscribers.keys()]) {
                 if (sender.isDestroyed?.()) {
-                    detach(sender);
+                    detachAllForSender(sender);
                     continue
                 }
 
@@ -721,18 +1030,30 @@ export function createFleetEventHub({
                     sender.send(FLEET_EVENT_CHANNELS.event, safeFrame);
                     delivered++
                 } catch {
-                    detach(sender)
+                    detachAllForSender(sender)
                 }
             }
 
             return {delivered, dropped: false}
         },
 
-        /** @summary Detaches every subscriber at shutdown. */
+        /** @summary Detaches every global subscriber and aborts every per-seat stream at shutdown. */
         dispose() {
-            for (const sender of [...subscribers.keys()]) {
-                detach(sender)
+            for (const sender of [...senderHooks.keys()]) {
+                detachAllForSender(sender)
             }
+
+            for (const [subId, entry] of [...seatStreams.entries()]) {
+                seatStreams.delete(subId);
+
+                try {
+                    entry.abortController.abort()
+                } catch {/* best-effort abort */}
+            }
+        },
+
+        get seatStreamCount() {
+            return seatStreams.size
         },
 
         get subscriberCount() {

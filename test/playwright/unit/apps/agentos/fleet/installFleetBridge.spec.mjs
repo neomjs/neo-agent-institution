@@ -750,4 +750,92 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
             url            : fleetUrl
         })).toThrow(/mutually exclusive/)
     });
+
+    test('openSeatStream relays per-seat ACP frames over the shell preload bridge and pins browser SSE destination and credentials (#1385)', async () => {
+        // 1. Packaged-shell mode rides the existing subscribeEvents bridge with scoped {seatId, after, sessionId}
+        let capturedListener = null,
+            capturedOptions  = null,
+            shellUnsubCount  = 0;
+
+        const shellBridge = installFleetBridge({
+            credentialIngress: 'shell',
+            send             : async () => null,
+            subscribeEvents  : (listener, options) => {
+                capturedListener = listener;
+                capturedOptions  = options;
+                return () => { shellUnsubCount++ }
+            },
+            target: {}
+        });
+
+        expect(Object.getOwnPropertyDescriptor(shellBridge, 'openSeatStream')).toMatchObject({enumerable: false});
+        expect(() => shellBridge.openSeatStream('seat-a', {url: 'http://evil.invalid'})).toThrow(/refuses option/);
+
+        const shellReceived = [];
+        const shellHandle   = shellBridge.openSeatStream('seat-a', {
+            after    : 9,
+            onEvent  : frame => shellReceived.push(frame),
+            sessionId: 'sess-7'
+        });
+
+        expect(capturedOptions).toEqual({after: 9, seatId: 'seat-a', sessionId: 'sess-7'});
+
+        // Non-seat-stream frames are ignored by openSeatStream; seat-stream frames pass through.
+        capturedListener({kind: 'topic', topic: 'roster'});
+        capturedListener({data: {entries: [{seq: 10}], fromSeq: 10, toSeq: 10}, event: 'entries', id: '10', kind: 'seat-stream', seatId: 'seat-a'});
+        expect(shellReceived).toHaveLength(1);
+        expect(shellReceived[0].data.fromSeq).toBe(10);
+
+        shellHandle.close();
+        expect(shellUnsubCount).toBe(1);
+
+        // 2. Direct-browser mode pins origin, class-1 bearer, and injected fetchImpl
+        const
+            encoder      = new TextEncoder(),
+            browserCalls = [],
+            browserEvents = [];
+
+        const browserBridge = installFleetBridge({
+            bearerToken: testBearer,
+            fetchImpl  : async (url, init) => {
+                browserCalls.push({accept: init.headers.accept, auth: init.headers.authorization, url: String(url)});
+
+                return {
+                    ok    : true,
+                    status: 200,
+                    body  : new ReadableStream({
+                        start(controller) {
+                            controller.enqueue(encoder.encode('id: 4\nevent: entries\ndata: {"entries":[{"seq":4,"text":"live"}],"fromSeq":4,"toSeq":4}\n\n'));
+                            controller.close()
+                        }
+                    })
+                }
+            },
+            target: {},
+            url   : fleetUrl
+        });
+
+        expect(() => browserBridge.openSeatStream('seat-b', {fetchImpl: () => {}})).toThrow(/refuses option/);
+
+        const browserHandle = browserBridge.openSeatStream('seat-b', {
+            after  : 3,
+            onEvent: frame => browserEvents.push(frame)
+        });
+
+        await expect.poll(() => browserEvents.length).toBe(1);
+        expect(browserCalls[0]).toEqual({
+            accept: 'text/event-stream',
+            auth  : `Bearer ${testBearer}`,
+            url   : 'http://127.0.0.1:8083/fleet/seats/seat-b/stream?after=3'
+        });
+        expect(browserEvents[0]).toMatchObject({
+            data  : {entries: [{seq: 4, text: 'live'}], fromSeq: 4, toSeq: 4},
+            event : 'entries',
+            id    : '4',
+            kind  : 'seat-stream',
+            seatId: 'seat-b'
+        });
+
+        browserHandle.close()
+    });
 });

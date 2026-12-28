@@ -4,7 +4,8 @@ import {
     createFleetEventHub,
     createFleetEventStream,
     parseSseFrames,
-    sanitizeFleetEventFrame
+    sanitizeFleetEventFrame,
+    sanitizeSeatStreamFrame
 } from '../../../../harness/fleetEventStream.mjs';
 import {createOperatorNotifier} from '../../../../harness/operatorNotifications.mjs';
 
@@ -324,6 +325,135 @@ test.describe('harness Fleet event push stream and sanitized broadcast hub', () 
         // renderer crash detaches automatically
         trustedSender.emit('render-process-gone');
         expect(hub.subscriberCount).toBe(0);
+
+        hub.dispose()
+    });
+
+    test('createFleetEventHub bridges per-seat ACP SSE streams with class-1 auth, secret censorship, and crash/unsubscribe abort', async () => {
+        const
+            secret      = 'top-secret-seat-bearer-999',
+            encoder     = new TextEncoder(),
+            requests    = [],
+            controllers = [],
+            aborted     = [];
+
+        const makeSender = () => {
+            const listeners = new Map();
+
+            return {
+                destroyed: false,
+                sent     : [],
+                isDestroyed() { return this.destroyed },
+                on(name, fn) {
+                    const list = listeners.get(name) ?? new Set();
+                    list.add(fn);
+                    listeners.set(name, list)
+                },
+                once(name, fn) {
+                    const wrapper = (...args) => {
+                        this.removeListener(name, wrapper);
+                        fn(...args)
+                    };
+                    this.on(name, wrapper)
+                },
+                removeListener(name, fn) {
+                    listeners.get(name)?.delete(fn)
+                },
+                emit(name, ...args) {
+                    [...(listeners.get(name) ?? [])].forEach(fn => fn(...args))
+                },
+                send(channel, payload) {
+                    this.sent.push({channel, payload})
+                }
+            }
+        };
+
+        const fetchImpl = async (url, init) => {
+            requests.push({accept: init.headers.accept, auth: init.headers.Authorization, url: String(url)});
+            init.signal?.addEventListener('abort', () => aborted.push(String(url)));
+
+            return {
+                ok    : true,
+                status: 200,
+                body  : new ReadableStream({
+                    start(controller) {
+                        controllers.push(controller)
+                    }
+                })
+            }
+        };
+
+        const
+            sender1 = makeSender(),
+            sender2 = makeSender(),
+            hub     = createFleetEventHub({
+                fetchImpl,
+                getEndpoint       : async () => ({bearerToken: secret, fleetPort: 8899}),
+                getProtectedValues: () => [secret],
+                isTrustedSender   : event => event.trusted === true,
+                logger            : {warn() {}}
+            });
+
+        // Untrusted sender and invalid seatId are refused fail-closed.
+        expect(await hub.subscribe({sender: sender1, trusted: false}, {seatId: 'seat-a', subscriptionId: 's1'}))
+            .toEqual({ok: false, reason: 'fleet-events: untrusted shell sender'});
+        expect(await hub.subscribe({sender: sender1, trusted: true}, {seatId: '../evil', subscriptionId: 's1'}))
+            .toEqual({ok: false, reason: 'seat-stream: invalid seatId'});
+
+        // sender2 subscribes only to global fleet events — must never receive sender1's seat stream frames.
+        hub.subscribe({sender: sender2, trusted: true});
+
+        const sub = await hub.subscribe(
+            {sender: sender1, trusted: true},
+            {after: 12, seatId: 'seat-a', sessionId: 'sess-1', subscriptionId: 'seat-sub-1'}
+        );
+
+        expect(sub).toEqual({ok: true, seatId: 'seat-a', subscriptionId: 'seat-sub-1'});
+        expect(hub.seatStreamCount).toBe(1);
+        expect(requests[0]).toEqual({
+            accept: 'text/event-stream',
+            auth  : `Bearer ${secret}`,
+            url   : 'http://127.0.0.1:8899/fleet/seats/seat-a/stream?after=12&sessionId=sess-1'
+        });
+
+        // Safe frame crosses; secret-bearing frame is dropped fail-closed.
+        controllers[0].enqueue(encoder.encode('id: 13\nevent: entries\ndata: {"entries":[{"seq":13,"text":"hello"}],"fromSeq":13,"toSeq":13}\n\n'));
+        controllers[0].enqueue(encoder.encode(`event: chunk\ndata: {"text":"leaked ${secret}"}\n\n`));
+        controllers[0].enqueue(encoder.encode('event: gap\ndata: {"gap":true,"from":14}\n\n'));
+
+        await expect.poll(() => sender1.sent.length).toBe(2);
+        expect(sender1.sent[0]).toMatchObject({
+            channel: FLEET_EVENT_CHANNELS.event,
+            payload: {
+                data          : {entries: [{seq: 13, text: 'hello'}], fromSeq: 13, toSeq: 13},
+                event         : 'entries',
+                id            : '13',
+                kind          : 'seat-stream',
+                seatId        : 'seat-a',
+                subscriptionId: 'seat-sub-1'
+            }
+        });
+        expect(sender1.sent[1].payload).toMatchObject({
+            data          : {from: 14, gap: true},
+            event         : 'gap',
+            kind          : 'seat-stream',
+            seatId        : 'seat-a',
+            subscriptionId: 'seat-sub-1'
+        });
+        expect(sender2.sent).toEqual([]);
+        expect(sanitizeSeatStreamFrame({data: {text: secret}, event: 'chunk', kind: 'seat-stream', seatId: 'seat-a', subscriptionId: 's'}, [secret])).toBeNull();
+
+        // Unsubscribing aborts upstream SSE immediately.
+        expect(hub.unsubscribe({sender: sender1, trusted: true}, {subscriptionId: 'seat-sub-1'})).toEqual({ok: true});
+        expect(hub.seatStreamCount).toBe(0);
+        expect(aborted).toHaveLength(1);
+
+        // Renderer crash aborts active seat stream automatically.
+        await hub.subscribe({sender: sender1, trusted: true}, {after: 0, seatId: 'seat-b', subscriptionId: 'seat-sub-2'});
+        expect(hub.seatStreamCount).toBe(1);
+        sender1.emit('render-process-gone');
+        expect(hub.seatStreamCount).toBe(0);
+        expect(aborted).toHaveLength(2);
 
         hub.dispose()
     })

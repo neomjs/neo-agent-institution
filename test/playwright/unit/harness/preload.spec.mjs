@@ -259,6 +259,53 @@ test.describe('Electron harness preload capability', () => {
         expect(ipcListeners.get('shell-fleet-event')?.size).toBe(0)
     })
 
+    test('subscribeFleetEvents carries scoped per-seat streams over the same bridge without leaking to global listeners', async () => {
+        const
+            globalFrames                              = [],
+            seatFrames                                = [],
+            {emitIpc, exposed, invokes, ipcListeners} = await loadPreload({
+                invokeImpl: async (channel, payload) => channel === 'shell-fleet-events-subscribe'
+                    ? (payload?.seatId ? {ok: true, seatId: payload.seatId, subscriptionId: payload.subscriptionId} : {ok: true, state: {kind: 'state', alive: true, connected: true}})
+                    : {ok: true}
+            });
+
+        const unsubGlobal = exposed.value.subscribeFleetEvents(frame => globalFrames.push(frame));
+        const unsubSeat   = exposed.value.subscribeFleetEvents(frame => seatFrames.push(frame), {after: 5, seatId: 'seat-alpha', sessionId: 'sess-9'});
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(ipcListeners.get('shell-fleet-event')?.size).toBe(1);
+        expect(invokes[1]).toEqual(['shell-fleet-events-subscribe', {
+            after         : 5,
+            seatId        : 'seat-alpha',
+            sessionId     : 'sess-9',
+            subscriptionId: expect.stringMatching(/^seat-stream-\d+$/)
+        }]);
+
+        const subId = invokes[1][1].subscriptionId;
+
+        emitIpc('shell-fleet-event', {
+            data          : {entries: [{seq: 6, text: 'hi'}], fromSeq: 6, toSeq: 6},
+            event         : 'entries',
+            id            : '6',
+            kind          : 'seat-stream',
+            seatId        : 'seat-alpha',
+            subscriptionId: subId
+        });
+
+        expect(seatFrames).toHaveLength(1);
+        expect(seatFrames[0].data.fromSeq).toBe(6);
+        expect(globalFrames.some(frame => frame.kind === 'seat-stream'), 'global listeners never receive seat-stream frames').toBe(false);
+
+        unsubSeat();
+        expect(invokes.at(-1)).toEqual(['shell-fleet-events-unsubscribe', {subscriptionId: subId}]);
+        expect(ipcListeners.get('shell-fleet-event')?.size, 'global listener keeps IPC hook open').toBe(1);
+
+        unsubGlobal();
+        expect(ipcListeners.get('shell-fleet-event')?.size).toBe(0)
+    })
+
     test('keeps credential capture out of the cockpit: one fleet channel, and the credential window is the only input surface', async () => {
         const
             mainSource    = await readFile(mainPath, 'utf8'),
