@@ -442,16 +442,20 @@ export function installFleetBridge({
                     throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${OPEN_SEAT_STREAM_OPTIONS.join(', ')}) project through`)
                 }
 
+                let closed = false;
+
                 const
                     {after = 0, onEvent, sessionId = null} = opts,
                     unsubscribe                            = subscribeEvents(frame => {
-                        if (frame?.kind === 'seat-stream' && typeof onEvent === 'function') {
+                        if (!closed && frame?.kind === 'seat-stream' && typeof onEvent === 'function') {
                             onEvent(frame)
                         }
                     }, {after, seatId: seatId.trim(), ...(sessionId ? {sessionId} : {})});
 
                 return {
                     close() {
+                        if (closed) return;
+                        closed = true;
                         unsubscribe?.()
                     }
                 }
@@ -489,6 +493,11 @@ export function installFleetBridge({
                     try {
                         const response = await fetchImpl(streamUrl, {headers, signal: abortController.signal});
 
+                        if (abortController.signal.aborted) {
+                            await response?.body?.cancel?.().catch(() => {});
+                            return
+                        }
+
                         if (!response?.ok || !response.body) {
                             onEvent?.({
                                 data      : {reason: `stream refused: HTTP ${response?.status ?? 0}`, status: response?.status ?? 0},
@@ -520,6 +529,7 @@ export function installFleetBridge({
                                 buffer = parts.pop() ?? '';
 
                                 for (const block of parts) {
+                                    if (abortController.signal.aborted) break;
                                     if (!block) continue;
 
                                     let event = 'message', id = null;
@@ -538,6 +548,8 @@ export function installFleetBridge({
                                         else if (field === 'data') dataLines.push(val)
                                     }
 
+                                    if (abortController.signal.aborted) break;
+
                                     if (dataLines.length === 0) {
                                         onEvent?.({data: null, event: 'heartbeat', id: null, kind: 'seat-stream', receivedAt: Date.now(), seatId: seatId.trim()});
                                         continue
@@ -554,6 +566,8 @@ export function installFleetBridge({
                                         })
                                     } catch {/* skip malformed JSON frame */}
                                 }
+
+                                if (abortController.signal.aborted) break
                             }
                         } finally {
                             await reader.cancel().catch(() => {})

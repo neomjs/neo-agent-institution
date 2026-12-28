@@ -838,4 +838,71 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
 
         browserHandle.close()
     });
+
+    test('openSeatStream stops dispatching remaining frames in a single browser SSE chunk when the consumer closes (#1385)', async () => {
+        const encoder = new TextEncoder();
+        const twoEventChunk = 'id: 1\nevent: entries\ndata: {"entries":[{"seq":1}]}\n\nid: 2\nevent: entries\ndata: {"entries":[{"seq":2}]}\n\n';
+
+        // 1. Control: leaving the handle open delivers both frames from the single chunk.
+        const allIds = [];
+        const openBridge = installFleetBridge({
+            bearerToken: testBearer,
+            fetchImpl  : async () => ({
+                ok    : true,
+                status: 200,
+                body  : new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(encoder.encode(twoEventChunk));
+                        controller.close()
+                    }
+                })
+            }),
+            target: {},
+            url   : fleetUrl
+        });
+
+        openBridge.openSeatStream('seat-batch', {
+            onEvent: frame => allIds.push(frame.id)
+        });
+
+        await expect.poll(() => allIds).toEqual(['1', '2']);
+
+        // 2. Closing from the first callback aborts the signal and suppresses the second frame in the same chunk.
+        const closedIds = [];
+        let capturedSignal = null;
+
+        const closingBridge = installFleetBridge({
+            bearerToken: testBearer,
+            fetchImpl  : async (_url, init) => {
+                capturedSignal = init.signal;
+
+                return {
+                    ok    : true,
+                    status: 200,
+                    body  : new ReadableStream({
+                        start(controller) {
+                            controller.enqueue(encoder.encode(twoEventChunk));
+                            controller.close()
+                        }
+                    })
+                }
+            },
+            target: {},
+            url   : fleetUrl
+        });
+
+        let handle;
+
+        handle = closingBridge.openSeatStream('seat-batch', {
+            onEvent: frame => {
+                closedIds.push(frame.id);
+                if (frame.id === '1') handle.close()
+            }
+        });
+
+        await expect.poll(() => closedIds.length).toBe(1);
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(capturedSignal.aborted).toBe(true);
+        expect(closedIds).toEqual(['1'])
+    });
 });

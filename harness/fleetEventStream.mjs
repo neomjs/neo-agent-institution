@@ -687,47 +687,125 @@ export function createFleetEventHub({
     }
 
     const
-        subscribers = new Map(), // sender -> cleanup
+        subscribers = new Map(), // sender -> true
         senderHooks = new Map(), // sender -> lifecycle cleanup shared by global + seat-stream subscriptions
-        seatStreams = new Map(); // `${subscriptionId}` -> {abortController, sender, seatId}
+        seatStreams = new Map(); // sender -> Map<subscriptionId, entry>
 
-    function detachSeatStreamsForSender(sender) {
-        for (const [subId, entry] of [...seatStreams.entries()]) {
-            if (entry.sender === sender) {
-                seatStreams.delete(subId);
+    let disposed = false;
 
-                try {
-                    entry.abortController.abort()
-                } catch {/* best-effort abort */}
-            }
-        }
+    /**
+     * @summary Checks whether a tracked per-seat stream entry is still the active owner for its sender and local id.
+     * @param {Object} entry
+     * @returns {Boolean}
+     */
+    function isEntryActive(entry) {
+        return !disposed &&
+            !entry.cancelled &&
+            !entry.abortController.signal.aborted &&
+            Boolean(entry.sender) &&
+            !entry.sender.isDestroyed?.() &&
+            seatStreams.get(entry.sender)?.get(entry.subscriptionId) === entry
     }
 
-    function detachSeatStream(sender, subscriptionId) {
-        const entry = seatStreams.get(subscriptionId);
+    /**
+     * @summary Registers one pending or active per-seat stream entry scoped to `(sender, subscriptionId)`.
+     * @param {Object} sender
+     * @param {String} subscriptionId
+     * @param {Object} entry
+     */
+    function registerSeatStream(sender, subscriptionId, entry) {
+        let senderMap = seatStreams.get(sender);
 
-        if (!entry || entry.sender !== sender) return false;
+        if (!senderMap) {
+            senderMap = new Map();
+            seatStreams.set(sender, senderMap)
+        }
 
-        seatStreams.delete(subscriptionId);
+        senderMap.set(subscriptionId, entry)
+    }
+
+    /**
+     * @summary Cancels one pending or live per-seat stream entry through the single shared teardown path.
+     * @param {Object} entry
+     * @returns {Boolean} True when this call transitioned the entry into cancelled state.
+     */
+    function cancelSeatStreamEntry(entry) {
+        if (!entry) return false;
+
+        const
+            wasActive = !entry.cancelled,
+            senderMap = seatStreams.get(entry.sender);
+
+        entry.cancelled = true;
+
+        if (senderMap?.get(entry.subscriptionId) === entry) {
+            senderMap.delete(entry.subscriptionId);
+
+            if (senderMap.size === 0) {
+                seatStreams.delete(entry.sender)
+            }
+        }
 
         try {
             entry.abortController.abort()
         } catch {/* best-effort abort */}
 
-        maybeReleaseSenderHook(sender);
+        if (entry.reader) {
+            const reader = entry.reader;
+
+            entry.reader = null;
+
+            try {
+                reader.cancel()?.catch?.(() => {})
+            } catch {/* best-effort reader teardown */}
+        }
+
+        maybeReleaseSenderHook(entry.sender);
+        return wasActive
+    }
+
+    /**
+     * @summary Cancels and removes every pending or live per-seat stream owned by one renderer sender.
+     * @param {Object} sender
+     */
+    function detachSeatStreamsForSender(sender) {
+        const senderMap = seatStreams.get(sender);
+
+        if (!senderMap) return;
+
+        for (const entry of [...senderMap.values()]) {
+            cancelSeatStreamEntry(entry)
+        }
+    }
+
+    /**
+     * @summary Cancels one per-seat stream identified by `(sender, subscriptionId)` without touching other windows.
+     * @param {Object} sender
+     * @param {String} subscriptionId
+     * @returns {Boolean}
+     */
+    function detachSeatStream(sender, subscriptionId) {
+        const entry = seatStreams.get(sender)?.get(subscriptionId);
+
+        if (!entry) return false;
+
+        cancelSeatStreamEntry(entry);
         return true
     }
 
+    /**
+     * @summary Reports whether a sender still holds either a global Fleet subscription or any scoped seat stream.
+     * @param {Object} sender
+     * @returns {Boolean}
+     */
     function hasAnySenderSubscription(sender) {
-        if (subscribers.has(sender)) return true;
-
-        for (const entry of seatStreams.values()) {
-            if (entry.sender === sender) return true
-        }
-
-        return false
+        return subscribers.has(sender) || (seatStreams.get(sender)?.size ?? 0) > 0
     }
 
+    /**
+     * @summary Removes the shared renderer lifecycle hook once a sender has neither global nor seat-stream subscriptions.
+     * @param {Object} sender
+     */
     function maybeReleaseSenderHook(sender) {
         if (hasAnySenderSubscription(sender)) return;
 
@@ -742,6 +820,10 @@ export function createFleetEventHub({
         } catch {/* best-effort cleanup */}
     }
 
+    /**
+     * @summary Detaches both global and per-seat subscriptions for a sender and removes its lifecycle listeners.
+     * @param {Object} sender
+     */
     function detachAllForSender(sender) {
         subscribers.delete(sender);
         detachSeatStreamsForSender(sender);
@@ -757,6 +839,10 @@ export function createFleetEventHub({
         }
     }
 
+    /**
+     * @summary Attaches one shared `destroyed`/`render-process-gone`/`did-start-navigation` cleanup hook per sender.
+     * @param {Object} sender
+     */
     function ensureSenderHook(sender) {
         if (!sender || senderHooks.has(sender) || sender.isDestroyed?.()) return;
 
@@ -779,18 +865,32 @@ export function createFleetEventHub({
         })
     }
 
+    /**
+     * @summary Detaches a sender from the global Fleet push subscription and releases its lifecycle hook if idle.
+     * @param {Object} sender
+     */
     function detach(sender) {
         if (!subscribers.delete(sender)) return;
         maybeReleaseSenderHook(sender)
     }
 
+    /**
+     * @summary Attaches a trusted sender to global Fleet push broadcasts with shared lifecycle teardown.
+     * @param {Object} sender
+     */
     function attach(sender) {
-        if (!sender || subscribers.has(sender) || sender.isDestroyed?.()) return;
+        if (disposed || !sender || subscribers.has(sender) || sender.isDestroyed?.()) return;
 
         ensureSenderHook(sender);
         subscribers.set(sender, true)
     }
 
+    /**
+     * @summary Sanitizes and delivers one per-seat stream frame to its owning sender, detaching on failure.
+     * @param {Object} sender
+     * @param {Object} frame
+     * @returns {Boolean}
+     */
     function sendSeatFrame(sender, frame) {
         if (!sender || sender.isDestroyed?.()) {
             detachAllForSender(sender);
@@ -813,7 +913,17 @@ export function createFleetEventHub({
         }
     }
 
+    /**
+     * @summary Opens and owns one sender-scoped class-1 per-seat SSE relay from before the first await through teardown.
+     * @param {Object} event Electron IPC invoke event.
+     * @param {Object} options Scoped `{subscriptionId, seatId, after, sessionId}` request fields.
+     * @returns {Promise<{ok: Boolean, reason?: String, seatId?: String, status?: Number, subscriptionId?: String}>}
+     */
     async function subscribeSeatStream(event, options) {
+        if (disposed) {
+            return {ok: false, reason: 'seat-stream: hub disposed'}
+        }
+
         const
             seatId         = options?.seatId,
             subscriptionId = typeof options?.subscriptionId === 'string' && options.subscriptionId.trim()
@@ -840,12 +950,6 @@ export function createFleetEventHub({
             return {ok: false, reason: 'seat-stream: fleet transport not configured'}
         }
 
-        const endpoint = await getEndpoint();
-
-        if (!endpoint || !Number.isInteger(endpoint.fleetPort) || endpoint.fleetPort < 1 || endpoint.fleetPort > 65535 || typeof endpoint.bearerToken !== 'string' || !endpoint.bearerToken) {
-            return {ok: false, reason: 'seat-stream: fleet transport unavailable'}
-        }
-
         const sender = event.sender;
 
         if (!sender || sender.isDestroyed?.()) {
@@ -856,7 +960,38 @@ export function createFleetEventHub({
 
         const
             abortController = new AbortController(),
-            query           = new URLSearchParams({after: String(after)});
+            entry           = {
+                abortController,
+                cancelled     : false,
+                reader        : null,
+                seatId,
+                sender,
+                subscriptionId
+            };
+
+        ensureSenderHook(sender);
+        registerSeatStream(sender, subscriptionId, entry);
+
+        let endpoint;
+
+        try {
+            endpoint = await getEndpoint()
+        } catch (error) {
+            cancelSeatStreamEntry(entry);
+            return {ok: false, reason: `seat-stream: fleet transport unavailable (${error?.message ?? error})`}
+        }
+
+        if (!isEntryActive(entry)) {
+            cancelSeatStreamEntry(entry);
+            return {ok: false, reason: 'seat-stream: cancelled'}
+        }
+
+        if (!endpoint || !Number.isInteger(endpoint.fleetPort) || endpoint.fleetPort < 1 || endpoint.fleetPort > 65535 || typeof endpoint.bearerToken !== 'string' || !endpoint.bearerToken) {
+            cancelSeatStreamEntry(entry);
+            return {ok: false, reason: 'seat-stream: fleet transport unavailable'}
+        }
+
+        const query = new URLSearchParams({after: String(after)});
 
         if (sessionId) query.set('sessionId', sessionId);
 
@@ -873,10 +1008,20 @@ export function createFleetEventHub({
                 signal: abortController.signal
             })
         } catch (error) {
+            cancelSeatStreamEntry(entry);
             return {ok: false, reason: `seat-stream: connect failed (${error?.message ?? error})`}
         }
 
+        if (!isEntryActive(entry)) {
+            try {
+                response?.body?.cancel?.()?.catch?.(() => {})
+            } catch {/* best-effort late body cancel */}
+            cancelSeatStreamEntry(entry);
+            return {ok: false, reason: 'seat-stream: cancelled'}
+        }
+
         if (!response?.ok || !response.body) {
+            cancelSeatStreamEntry(entry);
             return {
                 ok    : false,
                 reason: `seat-stream: refused (HTTP ${response?.status ?? 0})`,
@@ -884,12 +1029,16 @@ export function createFleetEventHub({
             }
         }
 
-        ensureSenderHook(sender);
-        seatStreams.set(subscriptionId, {abortController, seatId, sender});
-
         const
             decoder = new TextDecoder(),
             reader  = response.body.getReader();
+
+        entry.reader = reader;
+
+        if (!isEntryActive(entry)) {
+            cancelSeatStreamEntry(entry);
+            return {ok: false, reason: 'seat-stream: cancelled'}
+        }
 
         (async () => {
             let buffer = '';
@@ -898,7 +1047,7 @@ export function createFleetEventHub({
                 for (;;) {
                     const {done, value} = await reader.read();
 
-                    if (done || abortController.signal.aborted || !seatStreams.has(subscriptionId)) break;
+                    if (done || !isEntryActive(entry)) break;
 
                     buffer += decoder.decode(value, {stream: true});
 
@@ -907,7 +1056,7 @@ export function createFleetEventHub({
                     buffer = rest;
 
                     for (const frame of frames) {
-                        if (abortController.signal.aborted || !seatStreams.has(subscriptionId)) break;
+                        if (!isEntryActive(entry)) break;
 
                         if (frame.data === null) {
                             sendSeatFrame(sender, {
@@ -944,14 +1093,7 @@ export function createFleetEventHub({
             } catch {
                 // Aborted or stream ended
             } finally {
-                if (seatStreams.get(subscriptionId)?.abortController === abortController) {
-                    seatStreams.delete(subscriptionId);
-                    maybeReleaseSenderHook(sender)
-                }
-
-                try {
-                    await reader.cancel()
-                } catch {/* best-effort teardown */}
+                cancelSeatStreamEntry(entry)
             }
         })();
 
@@ -1037,25 +1179,33 @@ export function createFleetEventHub({
             return {delivered, dropped: false}
         },
 
-        /** @summary Detaches every global subscriber and aborts every per-seat stream at shutdown. */
+        /** @summary Detaches every global subscriber and aborts every pending or live per-seat stream at shutdown. */
         dispose() {
+            disposed = true;
+
             for (const sender of [...senderHooks.keys()]) {
                 detachAllForSender(sender)
             }
 
-            for (const [subId, entry] of [...seatStreams.entries()]) {
-                seatStreams.delete(subId);
-
-                try {
-                    entry.abortController.abort()
-                } catch {/* best-effort abort */}
+            for (const senderMap of [...seatStreams.values()]) {
+                for (const entry of [...senderMap.values()]) {
+                    cancelSeatStreamEntry(entry)
+                }
             }
         },
 
+        /** @summary Total active and pending per-seat SSE streams across all renderer senders. */
         get seatStreamCount() {
-            return seatStreams.size
+            let total = 0;
+
+            for (const senderMap of seatStreams.values()) {
+                total += senderMap.size
+            }
+
+            return total
         },
 
+        /** @summary Active global Fleet push subscribers across renderer senders. */
         get subscriberCount() {
             return subscribers.size
         }

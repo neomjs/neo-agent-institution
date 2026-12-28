@@ -456,5 +456,188 @@ test.describe('harness Fleet event push stream and sanitized broadcast hub', () 
         expect(aborted).toHaveLength(2);
 
         hub.dispose()
+    });
+
+    test('createFleetEventHub owns pending per-seat streams before the first await and rejects late completions after unsubscribe or disposal', async () => {
+        const encoder = new TextEncoder();
+
+        const makeSender = () => {
+            const listeners = new Map();
+
+            return {
+                destroyed: false,
+                sent     : [],
+                isDestroyed() { return this.destroyed },
+                on(name, fn) {
+                    const list = listeners.get(name) ?? new Set();
+                    list.add(fn);
+                    listeners.set(name, list)
+                },
+                once(name, fn) {
+                    const wrapper = (...args) => {
+                        this.removeListener(name, wrapper);
+                        fn(...args)
+                    };
+                    this.on(name, wrapper)
+                },
+                removeListener(name, fn) {
+                    listeners.get(name)?.delete(fn)
+                },
+                send(channel, payload) {
+                    this.sent.push({channel, payload})
+                }
+            }
+        };
+
+        const makeDeferred = () => {
+            let resolve, reject;
+            const promise = new Promise((res, rej) => {
+                resolve = res;
+                reject  = rej
+            });
+            return {promise, reject, resolve}
+        };
+
+        // 1. Unsubscribe during endpoint lookup: never calls fetch, never installs a reader, never delivers a frame.
+        {
+            const
+                endpointDeferred = makeDeferred(),
+                sender           = makeSender();
+            let fetchCalls = 0;
+
+            const hub = createFleetEventHub({
+                fetchImpl      : async () => { fetchCalls++; return {ok: true, status: 200} },
+                getEndpoint    : () => endpointDeferred.promise,
+                isTrustedSender: () => true,
+                logger         : {warn() {}}
+            });
+
+            const pendingSub = hub.subscribe({sender}, {seatId: 'seat-ep', subscriptionId: 'seat-stream-1'});
+
+            expect(hub.seatStreamCount).toBe(1);
+            expect(hub.unsubscribe({sender}, {subscriptionId: 'seat-stream-1'})).toEqual({ok: true});
+            expect(hub.seatStreamCount).toBe(0);
+
+            endpointDeferred.resolve({bearerToken: 'tok-ep', fleetPort: 8899});
+            await expect(pendingSub).resolves.toEqual({ok: false, reason: 'seat-stream: cancelled'});
+            expect(fetchCalls).toBe(0);
+            expect(hub.seatStreamCount).toBe(0);
+            expect(sender.sent).toEqual([]);
+            hub.dispose()
+        }
+
+        // 2. Unsubscribe during fetch: aborts signal immediately; late 200 body does not install a reader or deliver frames.
+        {
+            const
+                fetchDeferred = makeDeferred(),
+                sender        = makeSender();
+            let
+                capturedSignal  = null,
+                readerInstalled = false,
+                bodyCancelled   = false;
+
+            const hub = createFleetEventHub({
+                fetchImpl: (_url, init) => {
+                    capturedSignal = init.signal;
+                    return fetchDeferred.promise
+                },
+                getEndpoint    : async () => ({bearerToken: 'tok-fetch', fleetPort: 8899}),
+                isTrustedSender: () => true,
+                logger         : {warn() {}}
+            });
+
+            const pendingSub = hub.subscribe({sender}, {seatId: 'seat-fetch', subscriptionId: 'seat-stream-1'});
+
+            await expect.poll(() => capturedSignal !== null).toBe(true);
+            expect(hub.seatStreamCount).toBe(1);
+
+            expect(hub.unsubscribe({sender}, {subscriptionId: 'seat-stream-1'})).toEqual({ok: true});
+            expect(hub.seatStreamCount).toBe(0);
+            expect(capturedSignal.aborted).toBe(true);
+
+            const lateBody = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(encoder.encode('id: 1\nevent: entries\ndata: {"entries":[{"seq":1}]}\n\nid: 2\nevent: entries\ndata: {"entries":[{"seq":2}]}\n\n'));
+                    controller.close()
+                }
+            });
+            const origGetReader = lateBody.getReader.bind(lateBody);
+            const origCancel    = lateBody.cancel.bind(lateBody);
+
+            lateBody.getReader = () => { readerInstalled = true; return origGetReader() };
+            lateBody.cancel    = () => { bodyCancelled = true; return origCancel() };
+
+            fetchDeferred.resolve({body: lateBody, ok: true, status: 200});
+            await expect(pendingSub).resolves.toEqual({ok: false, reason: 'seat-stream: cancelled'});
+            expect(readerInstalled).toBe(false);
+            expect(bodyCancelled).toBe(true);
+            expect(hub.seatStreamCount).toBe(0);
+            expect(sender.sent).toEqual([]);
+            hub.dispose()
+        }
+
+        // 3. Disposal while connecting (both endpoint lookup and fetch): aborts, cancels, installs no reader, delivers nothing.
+        {
+            const
+                epDeferred    = makeDeferred(),
+                fetchDeferred = makeDeferred(),
+                senderEp      = makeSender(),
+                senderFetch   = makeSender();
+            let
+                fetchSignal     = null,
+                readerInstalled = false;
+
+            const hub = createFleetEventHub({
+                fetchImpl: (_url, init) => {
+                    fetchSignal = init.signal;
+                    return fetchDeferred.promise
+                },
+                getEndpoint    : () => epDeferred.promise,
+                isTrustedSender: () => true,
+                logger         : {warn() {}}
+            });
+
+            const subDuringEp = hub.subscribe({sender: senderEp}, {seatId: 'seat-a', subscriptionId: 'seat-stream-1'});
+            expect(hub.seatStreamCount).toBe(1);
+            hub.dispose();
+            expect(hub.seatStreamCount).toBe(0);
+            epDeferred.resolve({bearerToken: 'tok-d', fleetPort: 8899});
+            await expect(subDuringEp).resolves.toEqual({ok: false, reason: 'seat-stream: cancelled'});
+            expect(senderEp.sent).toEqual([]);
+
+            // Separate hub disposed while fetch is in-flight
+            const hub2 = createFleetEventHub({
+                fetchImpl: (_url, init) => {
+                    fetchSignal = init.signal;
+                    return fetchDeferred.promise
+                },
+                getEndpoint    : async () => ({bearerToken: 'tok-d2', fleetPort: 8899}),
+                isTrustedSender: () => true,
+                logger         : {warn() {}}
+            });
+
+            const subDuringFetch = hub2.subscribe({sender: senderFetch}, {seatId: 'seat-b', subscriptionId: 'seat-stream-1'});
+            await expect.poll(() => fetchSignal !== null).toBe(true);
+            expect(hub2.seatStreamCount).toBe(1);
+
+            hub2.dispose();
+            expect(hub2.seatStreamCount).toBe(0);
+            expect(fetchSignal.aborted).toBe(true);
+
+            const lateBody = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(encoder.encode('id: 1\nevent: entries\ndata: {"entries":[{"seq":1}]}\n\n'));
+                    controller.close()
+                }
+            });
+            const origGetReader = lateBody.getReader.bind(lateBody);
+            lateBody.getReader  = () => { readerInstalled = true; return origGetReader() };
+
+            fetchDeferred.resolve({body: lateBody, ok: true, status: 200});
+            await expect(subDuringFetch).resolves.toEqual({ok: false, reason: 'seat-stream: cancelled'});
+            expect(readerInstalled).toBe(false);
+            expect(hub2.seatStreamCount).toBe(0);
+            expect(senderFetch.sent).toEqual([])
+        }
     })
 });
