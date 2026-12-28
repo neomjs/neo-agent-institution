@@ -2369,17 +2369,19 @@ app.whenReady().then(async () => {
     ipcMain.handle('fleet-request', fleetCapability.request);
     ipcMain.handle('shell-plane-probe', fleetCapability.probe);
 
-    // Single class-1 SSE consumer + sanitized push hub.
+    // Single class-1 SSE consumer + sanitized push & per-seat stream hub.
+    const getFleetEndpoint = async () => {
+        const boot = await brainBootPromise?.catch(() => null);
+
+        if (boot?.up !== true || !Number.isInteger(boot.fleetPort) || !fleetBearerToken) {
+            return null
+        }
+
+        return {bearerToken: fleetBearerToken, fleetPort: boot.fleetPort}
+    };
+
     fleetEventStream = createFleetEventStream({
-        getEndpoint: async () => {
-            const boot = await brainBootPromise?.catch(() => null);
-
-            if (boot?.up !== true || !Number.isInteger(boot.fleetPort) || !fleetBearerToken) {
-                return null
-            }
-
-            return {bearerToken: fleetBearerToken, fleetPort: boot.fleetPort}
-        },
+        getEndpoint: getFleetEndpoint,
         onEvent(frame) {
             fleetEventHub?.broadcast(frame);
             frame.kind === 'topic' && activeOperatorNotifier?.notifyTopic(frame.topic)
@@ -2389,6 +2391,7 @@ app.whenReady().then(async () => {
         }
     });
     fleetEventHub = createFleetEventHub({
+        getEndpoint       : getFleetEndpoint,
         getProtectedValues: mainSecrets,
         getState          : () => fleetEventStream.getState(),
         isTrustedSender   : isTrustedIpcSender

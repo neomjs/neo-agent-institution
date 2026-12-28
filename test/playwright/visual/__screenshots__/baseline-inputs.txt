@@ -18,7 +18,7 @@ apps/agentos/VisualSystem.md
     30faefa3bd3092833129dfb445e589d4dee15550
 
 apps/agentos/app.mjs
-    8d5b4dbb1c2419c15292bafd325e624231db1a35
+    478e92caecd6059efdbeb2929e1eefbdf1d7caa7
 
 apps/agentos/canvas/Home.mjs
     6bb7575f7dc7474606b854ccd7e461eaf43d6cf5
@@ -54,7 +54,7 @@ apps/agentos/fleet/fleetWakeStreamConsumer.mjs
     539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
-    b3f6dedf2175e97e0585037ad8175abc606d5c2a
+    0fa2e86bd2017feb157dc8b70cb19e04d868d833
 
 apps/agentos/fleet/instanceRosterStorage.mjs
     2e3defe9390396da338044724a6efcf6a0bfe53e
