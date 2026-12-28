@@ -1,6 +1,7 @@
-import {expect, test} from '@playwright/test';
-import {readFile}     from 'node:fs/promises';
-import vm             from 'node:vm';
+import {expect, test}                       from '@playwright/test';
+import {readFile}                           from 'node:fs/promises';
+import vm                                   from 'node:vm';
+import {createFleetEventHub, FLEET_EVENT_CHANNELS} from '../../../../harness/fleetEventStream.mjs';
 
 const preloadPath = new URL('../../../../harness/preload.cjs', import.meta.url);
 const mainPath    = new URL('../../../../harness/main.mjs', import.meta.url);
@@ -257,6 +258,164 @@ test.describe('Electron harness preload capability', () => {
             ['shell-fleet-events-unsubscribe']
         ]);
         expect(ipcListeners.get('shell-fleet-event')?.size).toBe(0)
+    })
+
+    test('subscribeFleetEvents carries scoped per-seat streams over the same bridge without leaking to global listeners', async () => {
+        const
+            globalFrames                              = [],
+            seatFrames                                = [],
+            {emitIpc, exposed, invokes, ipcListeners} = await loadPreload({
+                invokeImpl: async (channel, payload) => channel === 'shell-fleet-events-subscribe'
+                    ? (payload?.seatId ? {ok: true, seatId: payload.seatId, subscriptionId: payload.subscriptionId} : {ok: true, state: {kind: 'state', alive: true, connected: true}})
+                    : {ok: true}
+            });
+
+        const unsubGlobal = exposed.value.subscribeFleetEvents(frame => globalFrames.push(frame));
+        const unsubSeat   = exposed.value.subscribeFleetEvents(frame => seatFrames.push(frame), {after: 5, seatId: 'seat-alpha', sessionId: 'sess-9'});
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(ipcListeners.get('shell-fleet-event')?.size).toBe(1);
+        expect(invokes[1]).toEqual(['shell-fleet-events-subscribe', {
+            after         : 5,
+            seatId        : 'seat-alpha',
+            sessionId     : 'sess-9',
+            subscriptionId: expect.stringMatching(/^seat-stream-\d+$/)
+        }]);
+
+        const subId = invokes[1][1].subscriptionId;
+
+        emitIpc('shell-fleet-event', {
+            data          : {entries: [{seq: 6, text: 'hi'}], fromSeq: 6, toSeq: 6},
+            event         : 'entries',
+            id            : '6',
+            kind          : 'seat-stream',
+            seatId        : 'seat-alpha',
+            subscriptionId: subId
+        });
+
+        expect(seatFrames).toHaveLength(1);
+        expect(seatFrames[0].data.fromSeq).toBe(6);
+        expect(globalFrames.some(frame => frame.kind === 'seat-stream'), 'global listeners never receive seat-stream frames').toBe(false);
+
+        unsubSeat();
+        expect(invokes.at(-1)).toEqual(['shell-fleet-events-unsubscribe', {subscriptionId: subId}]);
+        expect(ipcListeners.get('shell-fleet-event')?.size, 'global listener keeps IPC hook open').toBe(1);
+
+        unsubGlobal();
+        expect(ipcListeners.get('shell-fleet-event')?.size).toBe(0)
+    })
+
+    test('two independent preload instances share one hub without subscriptionId collision and release all readers on close or disposal', async () => {
+        const
+            encoder     = new TextEncoder(),
+            controllers = [],
+            signals     = [];
+
+        const makeSender = emitIpc => {
+            const listeners = new Map();
+
+            return {
+                isDestroyed: () => false,
+                on(name, fn) {
+                    const set = listeners.get(name) ?? new Set();
+                    set.add(fn);
+                    listeners.set(name, set)
+                },
+                once(name, fn) {
+                    const wrapper = (...args) => {
+                        this.removeListener(name, wrapper);
+                        fn(...args)
+                    };
+                    this.on(name, wrapper)
+                },
+                removeListener(name, fn) {
+                    listeners.get(name)?.delete(fn)
+                },
+                send(channel, payload) {
+                    emitIpc(channel, payload)
+                }
+            }
+        };
+
+        const hub = createFleetEventHub({
+            fetchImpl: async (_url, init) => {
+                signals.push(init.signal);
+
+                return {
+                    ok    : true,
+                    status: 200,
+                    body  : new ReadableStream({
+                        start(controller) {
+                            controllers.push(controller)
+                        }
+                    })
+                }
+            },
+            getEndpoint    : async () => ({bearerToken: 'multi-win-token', fleetPort: 8899}),
+            isTrustedSender: () => true,
+            logger         : {warn() {}}
+        });
+
+        let senderA, senderB;
+
+        const preloadA = await loadPreload({
+            invokeImpl: async (channel, payload) => channel === FLEET_EVENT_CHANNELS.subscribe
+                ? hub.subscribe({sender: senderA}, payload)
+                : hub.unsubscribe({sender: senderA}, payload)
+        });
+        senderA = makeSender(preloadA.emitIpc);
+
+        const preloadB = await loadPreload({
+            invokeImpl: async (channel, payload) => channel === FLEET_EVENT_CHANNELS.subscribe
+                ? hub.subscribe({sender: senderB}, payload)
+                : hub.unsubscribe({sender: senderB}, payload)
+        });
+        senderB = makeSender(preloadB.emitIpc);
+
+        const
+            framesA = [],
+            framesB = [];
+
+        const unsubA = preloadA.exposed.value.subscribeFleetEvents(frame => framesA.push(frame), {seatId: 'seat-shared'});
+        const unsubB = preloadB.exposed.value.subscribeFleetEvents(frame => framesB.push(frame), {seatId: 'seat-shared'});
+
+        // Both preloads naturally mint local `seat-stream-1`, yet the hub scopes ownership per sender.
+        expect(preloadA.invokes[0][1].subscriptionId).toBe('seat-stream-1');
+        expect(preloadB.invokes[0][1].subscriptionId).toBe('seat-stream-1');
+        await expect.poll(() => controllers.length).toBe(2);
+        expect(hub.seatStreamCount).toBe(2);
+
+        controllers[0].enqueue(encoder.encode('id: 1\nevent: entries\ndata: {"entries":[{"seq":1,"text":"win-a"}]}\n\n'));
+        controllers[1].enqueue(encoder.encode('id: 1\nevent: entries\ndata: {"entries":[{"seq":1,"text":"win-b"}]}\n\n'));
+
+        await expect.poll(() => framesA.length).toBe(1);
+        await expect.poll(() => framesB.length).toBe(1);
+        expect(framesA[0].id).toBe('1');
+        expect(framesB[0].id).toBe('1');
+
+        // Closing window B's subscription leaves window A's stream intact and receiving update 2.
+        unsubB();
+        expect(hub.seatStreamCount).toBe(1);
+        expect(signals[1].aborted).toBe(true);
+        expect(signals[0].aborted).toBe(false);
+
+        controllers[0].enqueue(encoder.encode('id: 2\nevent: entries\ndata: {"entries":[{"seq":2,"text":"win-a-2"}]}\n\n'));
+        await expect.poll(() => framesA.length).toBe(2);
+        expect(framesA[1].id).toBe('2');
+        expect(framesB).toHaveLength(1);
+
+        // Opening a second stream in window B and disposing the hub aborts every remaining upstream reader.
+        preloadB.exposed.value.subscribeFleetEvents(frame => framesB.push(frame), {seatId: 'seat-shared'});
+        await expect.poll(() => controllers.length).toBe(3);
+        expect(hub.seatStreamCount).toBe(2);
+
+        hub.dispose();
+        expect(hub.seatStreamCount).toBe(0);
+        expect(signals.every(signal => signal.aborted)).toBe(true);
+
+        unsubA()
     })
 
     test('keeps credential capture out of the cockpit: one fleet channel, and the credential window is the only input surface', async () => {

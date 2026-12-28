@@ -1,14 +1,28 @@
 const {contextBridge, ipcRenderer} = require('electron');
 
 const fleetEventListeners = new Set();
+const seatStreamListeners = new Map();
 let lastFleetEventState = null;
+let ipcEventHookAttached = false;
+let seatStreamSeq = 0;
 
 /**
- * @summary Dispatches one sanitized main-process Fleet push frame to all local renderer listeners.
+ * @summary Dispatches one sanitized main-process Fleet push or scoped seat-stream frame to local renderer listeners.
  * @param {*} _event
  * @param {Object} frame
  */
 function onShellFleetEvent(_event, frame) {
+    if (frame?.kind === 'seat-stream') {
+        const entry = seatStreamListeners.get(frame.subscriptionId);
+
+        if (entry) {
+            try {
+                entry.listener(frame)
+            } catch {/* a consumer fault never tears down the shell push subscription */}
+        }
+        return
+    }
+
     if (frame?.kind === 'state') {
         lastFleetEventState = frame
     }
@@ -21,13 +35,78 @@ function onShellFleetEvent(_event, frame) {
 }
 
 /**
- * @summary Subscribes to main-owned sanitized Fleet push events (ADR 0034 §2.3 item 12).
- * @param {Function} listener Receives `{kind: 'topic'|'state'|'wake', ...}` envelopes.
+ * @summary Ensures the single shared `shell-fleet-event` IPC listener is attached while any listener is active.
+ */
+function ensureShellFleetEventListener() {
+    if (!ipcEventHookAttached) {
+        ipcEventHookAttached = true;
+        ipcRenderer.on('shell-fleet-event', onShellFleetEvent)
+    }
+}
+
+/**
+ * @summary Detaches the shared `shell-fleet-event` IPC listener once neither global nor seat-stream listeners remain.
+ */
+function releaseShellFleetEventListenerIfIdle() {
+    if (ipcEventHookAttached && fleetEventListeners.size === 0 && seatStreamListeners.size === 0) {
+        ipcEventHookAttached = false;
+        ipcRenderer.removeListener('shell-fleet-event', onShellFleetEvent)
+    }
+}
+
+/**
+ * @summary Subscribes to main-owned sanitized Fleet push events or, when `options.seatId` is
+ * provided, one scoped per-seat ACP SSE stream over the same preload bridge (ADR 0034 §2.3 item 12).
+ * @param {Function} listener Receives `{kind: 'topic'|'state'|'wake'|'seat-stream', ...}` envelopes.
+ * @param {Object}   [options] Optional `{seatId, after, sessionId}` for a scoped seat stream.
  * @returns {Function} Idempotent unsubscribe closure.
  */
-function subscribeFleetEvents(listener) {
+function subscribeFleetEvents(listener, options) {
     if (typeof listener !== 'function') {
         throw new TypeError('subscribeFleetEvents requires a listener function')
+    }
+
+    if (options && typeof options === 'object' && options.seatId !== undefined) {
+        const
+            subscriptionId = `seat-stream-${++seatStreamSeq}`,
+            payload        = {
+                subscriptionId,
+                seatId: options.seatId,
+                ...(options.after !== undefined ? {after: options.after} : {}),
+                ...(options.sessionId ? {sessionId: options.sessionId} : {})
+            };
+
+        seatStreamListeners.set(subscriptionId, {listener, seatId: options.seatId});
+        ensureShellFleetEventListener();
+
+        ipcRenderer.invoke('shell-fleet-events-subscribe', payload)
+            .then(reply => {
+                if (reply && reply.ok === false && seatStreamListeners.has(subscriptionId)) {
+                    try {
+                        listener({
+                            kind          : 'seat-stream',
+                            subscriptionId,
+                            seatId        : options.seatId,
+                            event         : 'error',
+                            id            : null,
+                            data          : {reason: reply.reason ?? 'refused', ...(reply.status !== undefined ? {status: reply.status} : {})},
+                            receivedAt    : Date.now()
+                        })
+                    } catch {/* consumer fault stays local */}
+                }
+            })
+            .catch(() => {});
+
+        let active = true;
+
+        return () => {
+            if (!active) return;
+
+            active = false;
+            seatStreamListeners.delete(subscriptionId);
+            releaseShellFleetEventListenerIfIdle();
+            ipcRenderer.invoke('shell-fleet-events-unsubscribe', {subscriptionId}).catch(() => {})
+        }
     }
 
     const wasEmpty = fleetEventListeners.size === 0;
@@ -35,7 +114,7 @@ function subscribeFleetEvents(listener) {
     fleetEventListeners.add(listener);
 
     if (wasEmpty) {
-        ipcRenderer.on('shell-fleet-event', onShellFleetEvent);
+        ensureShellFleetEventListener();
         ipcRenderer.invoke('shell-fleet-events-subscribe')
             .then(reply => {
                 if (reply?.ok && reply.state) {
@@ -71,7 +150,7 @@ function subscribeFleetEvents(listener) {
 
         if (fleetEventListeners.size === 0) {
             lastFleetEventState = null;
-            ipcRenderer.removeListener('shell-fleet-event', onShellFleetEvent);
+            releaseShellFleetEventListenerIfIdle();
             ipcRenderer.invoke('shell-fleet-events-unsubscribe').catch(() => {})
         }
     }
