@@ -903,7 +903,7 @@ test.describe('Fleet cockpit — whole-fleet control (B4, #14611)', () => {
             text     : 'Stop fleet'
         });
         expect(items[startIndex]).toMatchObject({
-            cls      : ['fm-fleet-start'],
+            cls      : ['fm-fleet-start', 'is-idle'],
             handler  : 'onStartFleet',
             hideMode : 'removeDom',
             iconCls  : 'fa-solid fa-play',
