@@ -266,6 +266,10 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         // the path and the time stay in Details, never on the front
         expect(door.getReference('step-list').createItemContent(door.store.get('plane-credential'))[3].text)
             .toBe('consented · /Users/op/.neo-ai/setup/credentials/plane-credential · 2026-10-02T10:22:00.000Z');
+        // an answer already in the reason is not repeated, and an object answer never stringifies into the cell
+        const stepList = door.getReference('step-list');
+        expect(stepList.createItemContent({id: 'desktop-wake', status: 'ok', reason: 'declined', answer: 'declined'})[3].text).toBe('declined');
+        expect(stepList.createItemContent({id: 'preset', status: 'ok', reason: 'consented', answer: {id: 'hosted'}})[3].text).toBe('consented');
 
         // the token answered: its block collapses to its line with Change, the next question opens
         expect(SetupAsks.describeAsks(door.store)).toMatchObject({token: 'answered', where: 'open', start: 'next'});
@@ -1015,6 +1019,37 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         door.onChangeClick({component: {askId: 'where'}});
         expect(door.getReference('wake-enable-button').hidden).toBe(true);
         expect(door.getReference('wake-decline-button').hidden).toBe(true);
+
+        host.destroy()
+    });
+
+    test('a cold host whose gated wake receiver probe failed: no progress line before any answer, and the gated failure never blocks the progress after the token is entered (#1368 row 1)', async () => {
+        const
+            cold = coldEvaluation(),
+            answered = coldEvaluation();
+
+        put(cold, row('start-wake-receiver', 'effect', 'failed', 'wake receiver plist present but not running', {effectId: 'start-wake-receiver', receipt: null, waitsFor: 'preset'}));
+        put(answered, row('start-wake-receiver', 'effect', 'failed', 'wake receiver plist present but not running', {effectId: 'start-wake-receiver', receipt: null, waitsFor: 'preset'}));
+        put(answered, row('plane-credential', 'question', 'ok', 'consented', {answer: '/Users/op/.neo-ai/setup/credentials/plane-credential', consentedAt: '2026-10-02T10:22:00.000Z'}));
+
+        stubShell({
+            setupEvaluate  : {ok: true, evaluation: structuredClone(cold)},
+            setupProbe     : {ok: true, probe: PROBE},
+            setupPresets   : {ok: true, presets: PRESETS},
+            setupCredential: () => ({ok: true, evaluation: structuredClone(answered), path: '/Users/op/.neo-ai/setup/credentials/plane-credential'})
+        });
+
+        const {host, door, progress} = createDoor();
+
+        await settle();
+
+        expect(progress()).toMatchObject({started: false, blocking: null, blockingStep: null});
+        expect(SetupAsks.progressText(progress())).toBe('');
+
+        await door.onCredentialClick();
+
+        expect(progress()).toMatchObject({ok: 3, total: 15, started: true, blocking: null, blockingStep: null});
+        expect(SetupAsks.progressText(progress())).toBe('Setup: 3 of 15 steps done');
 
         host.destroy()
     });

@@ -50,18 +50,19 @@ class SetupSteps extends Store {
      * @summary The progress the chrome shows — counts `ok` rows only (`unknown` is never green by
      * default) and names the first row that is not `ok` in recipe order as the next step.
      * @returns {{ok: Number, total: Number, next: String|null, blocking: String|null, blockingStep: Number|null, started: Boolean}}
-     * `blocking` is the first `failed` or `reconcile-required` row's id, the row the operator must look
-     * at first; `blockingStep` is its 1-based place in the recipe; `started` is true once a step has run
-     * or the run already holds a consent or receipt
+     * `blocking` is the first `failed` or `reconcile-required` row's id that is not a cold, gated
+     * failure (`waitsFor` without a receipt), the row the operator must look at first; `blockingStep`
+     * is its 1-based place in the recipe; `started` is true only from recorded run activity — a
+     * receipt, a consent, or an answered question — never from an unstarted host probe
      */
     describeProgress() {
         const
             rows         = this.items,
             ok           = rows.filter(row => row.status === 'ok').length,
             next         = rows.find(row => row.status !== 'ok') ?? null,
-            blocking     = rows.find(row => row.status === 'failed' || row.status === 'reconcile-required') ?? null,
+            blocking     = rows.find(row => (row.status === 'failed' || row.status === 'reconcile-required') && (!row.waitsFor || Boolean(row.receipt))) ?? null,
             blockingStep = blocking ? rows.indexOf(blocking) + 1 : null,
-            started      = rows.some(row => row.status === 'failed' || row.status === 'reconcile-required' || Boolean(row.receipt) || Boolean(row.consentedAt) || (row.kind === 'question' && row.status === 'ok' && row.answer !== null && row.answer !== undefined));
+            started      = rows.some(row => Boolean(row.receipt) || Boolean(row.consentedAt) || (row.kind === 'question' && row.status === 'ok' && row.answer !== null && row.answer !== undefined));
 
         return {ok, total: rows.length, next: next?.id ?? null, blocking: blocking?.id ?? null, blockingStep, started}
     }

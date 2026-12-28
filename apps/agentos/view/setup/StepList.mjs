@@ -88,7 +88,8 @@ export function actionsFor({id, kind, status, waitsFor, exits, answer, capabilit
  * @extends Neo.list.Base
  *
  * @summary The recipe's step rows under one grammar — `[glyph] [status word] [id] [reason] [action]`:
- * the glyph and the word carry the status together, the reason is the recipe's text verbatim, the
+ * the glyph and the word carry the status together, the reason is the recipe's text with any recorded
+ * answer and consent time appended when they add something, the
  * action chip names the one request a click sends to main. The list renders the bound
  * {@link AgentOS.store.SetupSteps} and reads nothing else; a click on a row fires
  * `itemClick` with the record and the chip it landed on, and the owning door decides the request.
@@ -179,6 +180,8 @@ class StepList extends BaseList {
         const
             me      = this,
             mark    = STATUS_MARKS[record.status] ?? STATUS_MARKS.unknown,
+            reason  = record.reason ?? '',
+            answer  = typeof record.answer === 'string' && record.answer && !reason.includes(record.answer) ? record.answer : null,
             fresh   = record.status === 'reconcile-required' && Boolean(me.freshRunIds?.includes(record.id)),
             actions = [...actionsFor(record), ...(fresh ? [FRESH_RUN] : [])],
             chips   = record.waitsFor
@@ -196,7 +199,7 @@ class StepList extends BaseList {
             {cls: ['fm-setup-step-glyph'],   text: mark.glyph, 'aria-hidden': 'true'},
             {cls: ['fm-setup-step-status'],  text: mark.word},
             {cls: ['fm-setup-step-id'],      text: record.id, title: record.summary ?? null},
-            {cls: ['fm-setup-step-reason'],  text: [record.reason, record.answer, record.consentedAt].filter(Boolean).join(' · ')},
+            {cls: ['fm-setup-step-reason'],  text: [reason, answer, record.consentedAt].filter(Boolean).join(' · ')},
             {cls: ['fm-setup-step-actions'], cn: chips},
             ...(me.confirmingId === record.id ? [{cls: ['fm-setup-step-confirm'], role: 'status', text: CONFIRM_LINES[me.confirmingAction] ?? CONFIRM_LINES['write again']}] : [])
         ]
