@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    79a04cac5b7f5a3f64303ad140878d7a3bdf2dff
+    0a67fce686de9ad7663ea6b09cf1f6d3637cd74f
 
 apps/agentos/CARD-CONTRACT.md
     f2c5b97a8a32db9a7180316c8483a7d6776caaf4
@@ -447,7 +447,7 @@ apps/agentos/view/fleet/cockpit/Container.mjs
     1a002708949e7cabc01db81d00d37196cf58365d
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
-    10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
+    22f02353a7fc4bd40a11d0b266729b2aec506dc9
 
 apps/agentos/view/fleet/cockpit/Controller.mjs
     bd51adaeb0c6c60605cea6bc523816ca7c05a1ff
@@ -990,10 +990,10 @@ test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs
     f8502c12838cf0e2c9bd61dbf628a1cd8a2c5f16
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs-snapshots/cockpit-bar-contract-800-chromium-darwin.png
-    90200ab03477fa7e72879d4055bffbd943a7770c
+    e5b10b6e07f7c39597d72ee40ca265f8796641df
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs-snapshots/cockpit-bar-vessel-narrow-520-chromium-darwin.png
-    a6f6b78b41cbbade73a6f1cfecf47d750b210747
+    d220c0733dceb51c8e524546628e8578bc82badb
 
 test/playwright/e2e/agentos/FleetCockpitDrillRoundTripNL.spec.mjs
     864fb0444c99d147c7072aa2326d1937f0bb8a67
@@ -1119,43 +1119,43 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-mem
     6d07dcda32c9737a435e89976e7e79ee6dfdebda
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-account-changed.png
-    23ca3e3658ea7d70b83d88b65b769e753b06ce7e
+    77e0619a9dbc1d8a1fcbf9147f5df1ed93a5c7b2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-not-a-plane.png
-    dc3495287e16944d48d5042d8cfe28b9963c3afc
+    45492933d49da1e3ac27aba5711c9593d0cdc422
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused-light-720.png
-    1ef9f96e75e7167595e69ab1c2b9b09ae227084f
+    3a1eeb6b39e6e08c293829c87ebf6f407a715bd0
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused-light.png
-    8174daf9d5c441bc75a49eed3696562958edabf1
+    3fe86e2280188183bd6ce5fa12097a0804d12b8c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused.png
-    a632107ea4876bd419f02332d32b057456226be3
+    2be5ded0ca7d14b15d368b8fc0ec4d3f4dd730a1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-plane-unreachable.png
-    48136c7e12cf2a9e0e4e3eb1abcf5fe3a6434bb2
+    9fd394567b0a7dd4e6e296fe0329485a3b721f21
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-cold.png
-    20931f0e64281a1b2487e66cbb5c14ee289dbfc3
+    9ee4e37968638d368a9d23be08eb8894b075c824
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-default-shell.png
-    15bbee31e1fd8a65cadf55638c403a56326f8507
+    7646612dba475f82430f7d5c6d2a89c55451bf48
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty-light.png
-    f694019111122e936ac323fce5830492c500bce4
+    e5f7a7e99cc1545255ebf9c42765b4d126586506
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty.png
-    5d73e33c36b0c8b62e828da0a5af52568bb18eca
+    2cc72c42665cde522f700debdea9695e642bf6f3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-intermediate-720.png
-    28d24395e077e241cf7b63af7e727f1707f08a81
+    bad95e07fe7f70e774895bc4f36d843f6b1b21fb
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-review-1280.png
-    166c6efcbb8be700b6839e3a0df6f445b8ea00ed
+    50353c81f2d1117592d28c00bae1ed6d1767a558
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-vessel-314.png
-    4508a74094579d56779169a3a9ee5bf06abe2509
+    b6d1ed2d76c264f387ec9e616fcb0868aa2d48d5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-preparation-light.png
     d22ee13fc98cd71261b118ed876e6122a00317c8
