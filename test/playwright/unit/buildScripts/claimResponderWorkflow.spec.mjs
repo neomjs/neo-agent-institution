@@ -46,8 +46,8 @@ test.describe('claim-responder workflow caller contract', () => {
         expect(condition).toContain("github.event.issue.state == 'open'");
         expect(condition).toContain("github.event.comment.user.type != 'Bot'");
         expect(condition).toContain('["COLLABORATOR","MEMBER","OWNER"]');
-        expect(condition).toContain("contains(github.event.issue.labels.*.name, 'good first issue')");
-        expect(condition).toContain("contains(github.event.issue.labels.*.name, 'help wanted')");
+        const labels = Array.from(condition.matchAll(/contains\(github\.event\.issue\.labels\.\*\.name, '([^']+)'\)/g), match => match[1]);
+        expect(labels.sort()).toEqual(['good first issue', 'help appreciated', 'help wanted']);
         expect(condition).toContain('github.event.comment.user.id == github.event.issue.user.id');
         expect(condition).toContain('github.event.comment.user.login == github.event.issue.user.login');
         expect(condition).toContain("contains(github.event.comment.body, '/claim')");

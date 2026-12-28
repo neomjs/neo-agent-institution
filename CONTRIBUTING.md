@@ -1,6 +1,46 @@
 # Neo.mjs Agent Institution Contributing Guide
-We are very excited that you are interested in contributing to Neo.mjs Agent Institution (the Fleet Manager).<br>
-No worries, you don't need to be a guru, ninja or rockstar to support the project.
+
+[Fleet Manager](README.md) lets you start a team of AI agents and follow their work in one Neo.mjs application.
+
+We welcome your contribution. We design meaningful issues, research the problem, plan epics, describe acceptance criteria, and review and validate the changes. For us, this often costs more than writing the code ourselves. We make that investment because we want people and agents to learn, use Neo, help improve it, and become part of the community.
+
+**Our tickets are for somebody who grows with them:** a student, somebody looking for their first or their next job, everybody who is curious how an application engine or a team of AI agents works on the inside. You get a real problem in a real system, a review that gives its reasons, and a merged pull request you can show.
+
+## Your first ticket in four steps
+
+1. Pick a free [good first issue](https://github.com/neomjs/neo-agent-institution/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+label%3A%22good+first+issue%22).
+2. Let your agent read the ticket: how big is it, and does somebody have it already?
+3. Comment `/claim` once, and the bot puts your name on it.
+4. If it names somebody else, take another one.
+
+**You can work with or without an agent.** Check the assignee, recent comments and linked pull requests before
+starting. Ask on the issue if anything is missing. A good first issue can still take substantial work.
+
+**In this repository**, you can hold one open curated claim, or two after five merged pull requests across the public
+`neomjs` repositories. Within **24 hours** of your accepted claim comment, link a substantive pull request and
+mark it ready for review, even if you started with a draft. Our review time doesn’t count against you.
+
+## Rules from 1 January 2027, 00:00 UTC
+
+[These rules](https://github.com/neomjs/neo/issues/25428) keep the local limit above and preserve the original
+terms of earlier claims and pull requests.
+
+We can prepare only so many tickets a week, and these limits keep some of them free for the next person who comes.
+
+- Across all public `neomjs` repositories, you can take **three tickets in any 24 hours** and have **three open at once**.
+  An accepted claim and its pull request count once, while bug reports, ideas and more work on your open pull request never count.
+- We reserve `good first issue` for people with fewer than five merges across those repositories when we accept
+  the claim, so after five choose `help wanted` (becoming `help appreciated`) without the newcomer label.
+- An eligible pull request can claim a free ticket, and a maintainer can count a fix for a bug you found yourself as a claim.
+- A maintainer starts tests on your first pull request and on protected files, with up to three eligible pushes per
+  pull request in any 24 hours qualifying for automatic tests after your first merge.
+- If you’re over the limit, tests and review wait without reserving the ticket until you comment `/claim` on your
+  pull request when eligible, even if it closed after seven days of waiting for you.
+- The bot explains refusals once per ticket and at most twice in any 24 hours before switching to reactions, and
+  two maintainers can pause an account with a public reason.
+- Two maintainers can publicly exempt a **regular** from just the two limits of three for up to a year when one
+  proposes and the other approves a contribution that helped someone else, such as a bug report that led to a fix
+  or an argument that changed a design (merged code alone doesn’t qualify).
 
 ## Which starting point is yours?
 
@@ -104,11 +144,10 @@ If any command above does not behave as described, that is a bug in this guide �
 
 Neo.mjs thrives on community engagement. One of the most impactful ways to contribute is to help grow our community and share the project with others.
 
-1.  **Star the repository:** This helps with visibility on GitHub.
-2.  **Tell your friends and colleagues:** Share your experience with Neo.mjs and Agent Institution.
-3.  **Engage on social media:** Write blog posts or share content on platforms like LinkedIn, X (formerly Twitter), and Facebook.
-4.  **Represent Neo.mjs:** Interested in giving a talk or a workshop at a developer conference? We'd love to support you. Just reach out!
-5.  **Uphold our values:** Please stick to our <a href="https://github.com/neomjs/neo/blob/dev/.github/CODE_OF_CONDUCT.md">Code of Conduct</a> in all interactions.
+1.  **Tell your friends and colleagues:** Share your experience with Neo.mjs and Agent Institution.
+2.  **Engage on social media:** Write blog posts or share content on platforms like LinkedIn, X (formerly Twitter), and Facebook.
+3.  **Represent Neo.mjs:** Interested in giving a talk or a workshop at a developer conference? We'd love to support you. Just reach out!
+4.  **Uphold our values:** Please stick to our <a href="https://github.com/neomjs/neo/blob/dev/.github/CODE_OF_CONDUCT.md">Code of Conduct</a> in all interactions.
 
 ### 2. Use the issues tracker
 1. In case you got an idea for a new feature
@@ -127,12 +166,7 @@ and [`neomjs/neo-agent-skills`](https://github.com/neomjs/neo-agent-skills). Ref
 <a href="learn/README.md">Institution guides</a> and <a href="harness/README.md">`harness/README.md`</a> to understand
 how the cockpit and Electron vessel are structured.
 
-1. **Looking for somewhere to start?** Take an issue labelled <a href="../../issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">good first issue</a>
-   or <a href="../../issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">help wanted</a>: comment `/claim` on one to claim it (see 3).
-   No approval round needed; they are already approved. Most carry both labels, and both are open to you whether this
-   is your first pull request or your tenth. Good first issue means the ticket holds everything you need to finish it;
-   it is no promise that the work is small. For an unassigned uncurated issue, ask on the ticket and wait for maintainer
-   scope confirmation and assignment (see 3).
+1. For other ready work, see [help wanted](https://github.com/neomjs/neo-agent-institution/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 2. For anything else, please ***always*** create a new issue inside our <a href="../../issues">Issues Tracker</a> first and wait for approval.
    This ensures that your idea fits the scope of the project and makes it less likely to get a rejected PR.
    We will do our best to reply to new tickets within 7d max. In case we don't, feel free to bump the ticket.
@@ -214,6 +248,8 @@ built on Neo.mjs — making the application readable by humans, and **both reada
    for what an outside agent should know first; the maintainer instruction layer is written for this project's own standing maintainer seats.
 2. **JSON-First Multi-Thread UI:** Neo.mjs components are defined via JSON VDOM blueprints running inside an application worker, not JSX or HTML templates. State lives on `Neo.state.Provider` / `Neo.data.Store`, and styles live in `resources/css/`.
 3. **Skills, PR Rules & Neural Link:** `npm install` materializes `.agents/skills/` (including `unit-test`, `whitebox-e2e`, and `pull-request`). Read `.agents/skills/pull-request/SKILL.md` (`.agents/skills/pull-request/references/pull-request-workflow.md` §9) before committing or opening a PR — your PR body must carry a standalone `Resolves #<issue-id>` line (`Fixes #N` and `Closes #N` fail CI), include the required `§9.1` sections plus the exact model, version, reasoning effort (or `default`), and agent/harness on `Authored by ` (for cross-rival-lab review routing), and pass `npx neo-agent-skills-pr-body --body-file <path-to-body.md>`. The Neural Link MCP bridge (`neo-agent-brain:ai/mcp/server/neural-link/`) lets you inspect and drive the live scene graph directly.
+
+**A star helps.** If you like Neo, a GitHub star helps others find it. It is optional, and nothing here depends on it.
 
 <br><br>
 Copyright (c) 2015 - today, <a href="https://www.linkedin.com/in/tobiasuhlig/">Tobias Uhlig</a>
