@@ -15,6 +15,24 @@ import {sampleOpenWork, sampleRoster}                                      from 
 test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
     test.setTimeout(120000);
 
+    test('Start fleet is quiet until the roster has answered, then it follows the plan', async ({page}) => {
+        const start = page.locator('.fm-fleet-start');
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(start).toBeVisible({timeout: 60000});
+
+        await expect(start).toHaveClass(/is-idle/);
+        await expect(start).toHaveAttribute('title', /roster has not answered/);
+
+        // One agent that is off and may be started: now there is something to do
+        const runtime = {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'wired'};
+
+        await landFleetRoster(page, [{...sampleRoster[0], sources: {runtime}, state: 'off'}]);
+        await expect(start).toHaveText('Start fleet · 1');
+        await expect(start).not.toHaveClass(/is-idle/);
+        await expect(start).not.toHaveAttribute('title', /./)
+    });
+
     test('boots to the Fleet cockpit default; the retired Control surface is gone; Accounts reachable via the rail', async ({page}) => {
         await page.goto('/apps/agentos/index.html');
 

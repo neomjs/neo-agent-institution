@@ -903,7 +903,7 @@ test.describe('Fleet cockpit — whole-fleet control (B4, #14611)', () => {
             text     : 'Stop fleet'
         });
         expect(items[startIndex]).toMatchObject({
-            cls      : ['fm-fleet-start'],
+            cls      : ['fm-fleet-start', 'is-idle'],
             handler  : 'onStartFleet',
             hideMode : 'removeDom',
             iconCls  : 'fa-solid fa-play',
@@ -1097,6 +1097,64 @@ test.describe('Fleet cockpit — whole-fleet control (B4, #14611)', () => {
 
             expect(stopButton.disabled).toBe(false);
             expect(startButton.disabled).toBe(false)
+        } finally {
+            delete globalThis.AgentOS?.fleet
+        }
+    });
+
+    test('the Start fleet button carries is-idle while there is nothing to start, and loses it as soon as one agent can start (#1366)', async () => {
+        const
+            releases   = [],
+            records    = [],
+            stopButton = fakeButton(),
+            button     = fakeButton(),
+            controller = Object.create(FleetCockpitController.prototype);
+
+        (globalThis.AgentOS ??= {}).fleet = {
+            registryBridge: {
+                startAgent: () => new Promise(resolve => releases.push(() => resolve({state: 'ok'})))
+            }
+        };
+
+        controller.getReference          = name => ({'fleet-grid': {store: {items: records}}, 'fleet-stop-button': stopButton, 'fleet-button': button})[name] ?? null;
+        controller.renderStartSummary    = () => {};
+        controller.refreshRosterOnSettle = settledOk => settledOk;
+
+        try {
+            // AC-1: without an answer from the Fleet / with no agents -> is-idle, still pressable with its reason
+            controller.onRosterSettled();
+            expect(button).toMatchObject({disabled: false, hidden: false, text: 'Start fleet'});
+            expect(button.cls).toEqual(['fm-fleet-start', 'is-idle']);
+            expect(button.vdom.title).toContain('roster');
+
+            // AC-1/AC-2: one agent that can start -> the class goes
+            records.push({agentId: 'ada', controlReason: null, pendingAction: null, sources: wiredSources(), state: 'off', set(values) { Object.assign(this, values) }});
+            controller.onRosterSettled();
+            expect(button).toMatchObject({disabled: false, hidden: false, text: 'Start fleet · 1'});
+            expect(button.cls).toEqual(['fm-fleet-start']);
+            expect(button.vdom.title).toBeUndefined();
+
+            // AC-3: while a start is running the button behaves as today (disabled, settled label, no idle class)
+            const batch = controller.onStartFleet();
+            expect(button).toMatchObject({disabled: true, text: 'Start fleet · 1'});
+            expect(button.cls).toEqual(['fm-fleet-start']);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(releases).toHaveLength(1);
+            releases.forEach(release => release());
+            await batch;
+
+            // AC-2: all agents running -> the class comes back
+            records[0].set({state: 'ok'});
+            controller.onRosterSettled();
+            expect(button).toMatchObject({disabled: false, hidden: true, text: 'Start fleet'});
+            expect(button.cls).toEqual(['fm-fleet-start', 'is-idle']);
+
+            // AC-1: an answered empty fleet -> is-idle
+            records.splice(0, records.length);
+            controller.onRosterSettled();
+            expect(button).toMatchObject({disabled: false, hidden: false, text: 'Start fleet'});
+            expect(button.cls).toEqual(['fm-fleet-start', 'is-idle']);
+            expect(button.vdom.title).toContain('roster')
         } finally {
             delete globalThis.AgentOS?.fleet
         }
