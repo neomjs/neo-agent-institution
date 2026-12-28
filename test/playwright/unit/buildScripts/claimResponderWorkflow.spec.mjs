@@ -19,20 +19,22 @@ function readCallerWorkflow() {
 }
 
 /**
- * Pins the thin caller contract: dual triggers (Contract E-T1), exact called-workflow token scopes,
+ * Pins the thin caller contract: issue, pull request and scheduled events, exact called-workflow token scopes,
  * pre-runner filters (curated labels, reporter self-comments, explicit uncurated slash claims, and
  * pull-request target gating), single-owner concurrency delegation to the called Engine job, a full
  * 40-hex commit SHA ref with zero local checkout, and aligned 24-hour contributor guidance.
  */
 test.describe('claim-responder workflow caller contract', () => {
-    test('declares dual triggers, exact token permissions, and pre-runner event filters', () => {
+    test('routes author returns and scheduled checks with only the required permissions', () => {
         const {doc} = readCallerWorkflow();
 
         expect(doc.name).toBe('Claim responder');
-        expect(Object.keys(doc.on).sort()).toEqual(['issue_comment', 'pull_request_target']);
+        expect(Object.keys(doc.on).sort()).toEqual(['issue_comment', 'pull_request_target', 'schedule']);
+        expect(doc.on.schedule).toEqual([{cron: '17 */6 * * *'}]);
         expect(doc.on.issue_comment).toEqual({types: ['created']});
         expect(doc.on.pull_request_target).toEqual({types: ['opened', 'reopened', 'edited', 'closed']});
         expect(doc.permissions).toEqual({
+            actions        : 'write',
             checks         : 'read',
             contents       : 'read',
             issues         : 'write',
@@ -40,8 +42,19 @@ test.describe('claim-responder workflow caller contract', () => {
             statuses       : 'read'
         });
 
-        const condition = String(doc.jobs?.respond?.if ?? '');
-        expect(condition).toContain("github.event_name == 'issue_comment'");
+        const
+            condition = String(doc.jobs?.respond?.if ?? ''),
+            arms      = condition.replace(/\s+/g, ' ').split(' || ( ').map(arm => arm.replace(/ \)$/, ''));
+
+        // A PR author can return after closure. Only issue claims need the open-state check.
+        expect(arms).toContain("github.event_name == 'schedule'");
+        expect(arms).toContain([
+            "github.event_name == 'issue_comment'",
+            'github.event.issue.pull_request',
+            "github.event.comment.user.type == 'User'",
+            'github.event.comment.user.id == github.event.issue.user.id',
+            "contains(github.event.comment.body, '/claim')"
+        ].join(' && '));
         expect(condition).toContain('!github.event.issue.pull_request');
         expect(condition).toContain("github.event.issue.state == 'open'");
         expect(condition).toContain("github.event.comment.user.type != 'Bot'");
@@ -59,6 +72,28 @@ test.describe('claim-responder workflow caller contract', () => {
         expect(condition).toContain('github.event.pull_request.author_association');
     });
 
+    test('new pushes use the same pinned Engine evaluator without a local queue or manual inputs', () => {
+        const
+            {doc: claim} = readCallerWorkflow(),
+            pin          = claim.jobs.respond.uses.split('@')[1],
+            doc          = loadYaml(fs.readFileSync(path.join(repoRoot, '.github/workflows/release-held-runs.yml'), 'utf8'));
+
+        expect(doc.on).toEqual({pull_request_target: {types: ['opened', 'reopened', 'synchronize']}});
+        expect(doc.permissions).toEqual({
+            actions        : 'write',
+            contents       : 'read',
+            issues         : 'read',
+            'pull-requests': 'read'
+        });
+        expect(doc.concurrency).toBeUndefined();
+        expect(doc.jobs).toEqual({
+            release: {
+                if  : `github.event.pull_request.user.type != 'Bot' && !contains(fromJSON('["COLLABORATOR","MEMBER","OWNER"]'), github.event.pull_request.author_association)`,
+                uses: `neomjs/neo/.github/workflows/release-held-runs.yml@${pin}`
+            }
+        })
+    });
+
     test('delegates via full 40-hex Engine SHA with zero local concurrency group, inputs, or steps', () => {
         const
             {doc, raw} = readCallerWorkflow(),
@@ -72,6 +107,7 @@ test.describe('claim-responder workflow caller contract', () => {
         expect(respond.concurrency).toBeUndefined();
         expect(respond.uses).toMatch(/^neomjs\/neo\/\.github\/workflows\/claim-responder\.yml@[0-9a-f]{40}$/);
         expect(respond.with).toBeUndefined();
+        expect(respond.secrets).toBeUndefined();
         expect(respond.steps).toBeUndefined();
         expect(respond['runs-on']).toBeUndefined();
         expect(raw).not.toContain('actions/checkout');
