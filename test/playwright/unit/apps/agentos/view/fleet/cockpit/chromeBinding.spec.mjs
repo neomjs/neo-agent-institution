@@ -242,7 +242,8 @@ test('a switch retires recovery even when the previous roster never answered', a
             button     = cockpit.getReference('fleet-reconnect-button'),
             serve      = (profileId, send) => installFleetBridge({profileId, send}),
             ok         = result => createFleetWireResponse('ok', {result}),
-            fail       = () => createFleetWireResponse('transport-failed', {error: 'read failed'}),
+            failure    = createFleetWireResponse('operation-failed', {error: 'read failed'}),
+            fail       = () => failure,
             at         = Date.now(),
             picture    = (serviceKey, offset) => ok({
                 state   : 'ok',
@@ -256,6 +257,7 @@ test('a switch retires recovery even when the previous roster never answered', a
         serve(a, fail);
         await controller.loadRoster();
         expect(controller.rosterWired).toBe(false);
+        expect(banner.vdom.title).toContain('read failed');
         await read(a, () => picture('mc-server', -120000));
         await read(a, () => picture('mc-server', -30000));
         serve(a, fail);
@@ -459,9 +461,10 @@ test('partial Activity guidance derives once from capability.slots onto banner, 
         expect(parent.data.activityGuidance.summary).toBe('mailbox unavailable · PR lanes available');
         expect(stateCell.text).toBe('partial — mailbox unavailable');
 
+        const offline = createFleetWireResponse('operation-failed', {error: 'connection refused'});
         installFleetBridge({
             profileId: 'fleet-profile:v1:b',
-            send     : async () => createFleetWireResponse('transport-failed', {error: 'connection refused'})
+            send     : async () => offline
         });
         await cockpit.getController().loadActivity();
         expect(parent.data.activityGuidance.summary, 'no partial guidance leaks to the switched instance').toBeNull();
