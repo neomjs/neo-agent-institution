@@ -15,25 +15,26 @@ import AddAgentFlow           from '../../../../../apps/agentos/util/AddAgentFlo
 import AddAgentForm           from '../../../../../apps/agentos/view/fleet/instances/AddAgentForm.mjs';
 import AgentGalleryContainer  from '../../../../../apps/agentos/view/fleet/instances/AgentGalleryContainer.mjs';
 import {
+    buildSampleAgentSvg,
     createSampleAcpGalleryCatalog,
     createSampleAcpIconResponse,
-    HOSTILE_SCRIPT_SVG,
-    ONLY_SCRIPT_SVG,
+    createSampleAcpInspectResponse,
+    encodeSvgDataUri,
     SAMPLE_ACP_GALLERY_FETCHED_AT,
     sampleAcpGalleryAgents
 } from '../../../fixture/acpGallerySample.mjs';
 
-test.describe('AgentOS ACP Agent Gallery — store, sanitizer, provider, and form handoff (#1380)', () => {
+test.describe('AgentOS ACP Agent Gallery — store, contract, provider, and form handoff (#1380)', () => {
     test('store sorters order installed → free-to-start → rest, alphabetical by name inside each group', () => {
         const store = Neo.create(AcpRegistryAgents, {
             data: [
-                {id: 'z-other',    name: 'Zebra',      group: 'other',     runnable: true},
-                {id: 'a-other',    name: 'Alpha',      group: 'other',     runnable: true},
-                {id: 'm-free',     name: 'MidFree',    group: 'free',      freeToStart: true, runnable: true},
-                {id: 'b-free',     name: 'BetaFree',   group: 'free',      freeToStart: true, runnable: true},
-                {id: 'w-inst',     name: 'Wren',       group: 'installed', alreadyInstalled: true, runnable: true},
-                {id: 'c-inst',     name: 'Cedar',      group: 'installed', alreadyInstalled: true, runnable: true},
-                {id: 'g-unavail',  name: 'Goose',      group: 'other',     runnable: false, reason: 'not available for Windows'}
+                {id: 'z-other',   name: 'Zebra',    group: 'other',     runnable: true},
+                {id: 'a-other',   name: 'Alpha',    group: 'other',     runnable: true},
+                {id: 'm-free',    name: 'MidFree',  group: 'free',      freeToStart: true, runnable: true},
+                {id: 'b-free',    name: 'BetaFree', group: 'free',      freeToStart: true, runnable: true},
+                {id: 'w-inst',    name: 'Wren',     group: 'installed', alreadyInstalled: true, runnable: true},
+                {id: 'c-inst',    name: 'Cedar',    group: 'installed', alreadyInstalled: true, runnable: true},
+                {id: 'g-unavail', name: 'Goose',    group: 'other',     runnable: false, reason: 'not available for Windows'}
             ]
         });
 
@@ -57,33 +58,26 @@ test.describe('AgentOS ACP Agent Gallery — store, sanitizer, provider, and for
         store.destroy()
     });
 
-    test('sanitizeSvgDataUri strips scripts/event handlers, rejects foreign URLs, and falls back to null on script-only SVGs (AC-2, AC-3)', () => {
-        // Foreign URLs are refused outright — zero external image loads
-        expect(AcpGalleryFlow.sanitizeSvgDataUri('https://cdn.agentclientprotocol.com/registry/v1/latest/cursor.svg')).toBeNull();
-        expect(AcpGalleryFlow.sanitizeSvgDataUri('http://127.0.0.1:8083/fleet/acp/registry/icons/cursor.svg')).toBeNull();
-        expect(AcpGalleryFlow.sanitizeSvgDataUri('javascript:alert(1)')).toBeNull();
+    test('normalizeIconDataUri admits only Fleet-cleaned data:image/svg+xml URIs and rejects foreign/unsafe inputs (RA-3, RA-8a)', () => {
+        // Foreign URLs and non-data schemes are refused outright — zero external image loads
+        expect(AcpGalleryFlow.normalizeIconDataUri('https://cdn.agentclientprotocol.com/registry/v1/latest/cursor.svg')).toBeNull();
+        expect(AcpGalleryFlow.normalizeIconDataUri('http://127.0.0.1:8083/fleet/acp/registry/icons/cursor.svg')).toBeNull();
+        expect(AcpGalleryFlow.normalizeIconDataUri('javascript:alert(1)')).toBeNull();
+        expect(AcpGalleryFlow.normalizeIconDataUri('<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>')).toBeNull();
+        expect(AcpGalleryFlow.normalizeIconDataUri('data:image/svg+xml;charset=utf-8,<svg>")url(https://evil.example)')).toBeNull();
 
-        // Hostile SVG carrying <script> and onload= is sanitized cleanly to a data URI without scripts or handlers
-        const cleanedUri = AcpGalleryFlow.sanitizeSvgDataUri(HOSTILE_SCRIPT_SVG);
-        expect(cleanedUri).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+        // Sample SVGs draw strictly with currentColor (no hardcoded hex palette colors)
+        for (let i = 0; i < 4; i++) {
+            const svg = buildSampleAgentSvg({id: `sample-${i}`}, i);
 
-        const decoded = decodeURIComponent(cleanedUri.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''));
-        expect(decoded).toContain('<circle');
-        expect(decoded.toLowerCase()).not.toContain('<script');
-        expect(decoded.toLowerCase()).not.toContain('onload');
+            expect(svg).toContain('currentColor');
+            expect(svg).not.toMatch(/#[0-9a-f]{3,6}\b/i)
+        }
 
-        // Script-only SVG has no drawable geometry left -> null (letter fallback)
-        expect(AcpGalleryFlow.sanitizeSvgDataUri(ONLY_SCRIPT_SVG)).toBeNull();
+        const base64Uri = encodeSvgDataUri(buildSampleAgentSvg({id: 'cursor'}, 0));
 
-        // External <image>/<use> hrefs, foreignObject, weird closing script tags, and nested script tricks are neutralized
-        const withExternal = '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>evil</div></foreignObject><script>bad()</script\t\n bar><use href="https://evil.example/x.svg"/><rect width="10" height="10"/></svg>';
-        const cleanExternal = AcpGalleryFlow.sanitizeSvgDataUri(withExternal);
-        expect(cleanExternal).not.toBeNull();
-        const decodedExternal = decodeURIComponent(cleanExternal);
-        expect(decodedExternal).not.toContain('foreignObject');
-        expect(decodedExternal).not.toContain('script');
-        expect(decodedExternal).not.toContain('evil.example');
-        expect(decodedExternal).toContain('<rect')
+        expect(base64Uri).toMatch(/^data:image\/svg\+xml;base64,/);
+        expect(AcpGalleryFlow.normalizeIconDataUri(base64Uri)).toBe(base64Uri)
     });
 
     test('accessibleNameFor pairs card name and state (AC-5)', () => {
@@ -97,26 +91,221 @@ test.describe('AgentOS ACP Agent Gallery — store, sanitizer, provider, and for
             .toBe('Cursor, available')
     });
 
-    test('offline catalog retains the last known list and surfaces its cached date', async () => {
+    test('offline banner shows ONLY on non-empty lastError (not source=cache/bundled) and stale triggers one refresh:true retry (RA-4)', async () => {
+        // Fresh cache and bundled snapshots with lastError: null are NOT offline
+        for (const source of ['cache', 'bundled']) {
+            const normalized = AcpGalleryFlow.normalizeCatalog(createSampleAcpGalleryCatalog({
+                lastError: null,
+                source,
+                stale    : false
+            }));
+
+            expect(normalized.isOffline, `source=${source} with lastError=null`).toBe(false);
+            expect(normalized.offlineLine, `source=${source} offlineLine`).toBe('')
+        }
+
+        // Non-empty lastError surfaces the offline banner with the cached date
+        const errored = AcpGalleryFlow.normalizeCatalog(createSampleAcpGalleryCatalog({
+            fetchedAt: SAMPLE_ACP_GALLERY_FETCHED_AT,
+            lastError: 'network unreachable',
+            source   : 'cache',
+            stale    : true
+        }));
+
+        expect(errored.isOffline).toBe(true);
+        expect(errored.offlineLine).toContain('27 Dec 2026');
+
+        // Stale initial catalog triggers exactly one follow-up {refresh: true} call (no infinite loop even if still stale)
         const
-            offlineCatalog = createSampleAcpGalleryCatalog({offline: true, fetchedAt: SAMPLE_ACP_GALLERY_FETCHED_AT}),
-            gallery        = Neo.create(AgentGalleryContainer, {
+            catalogCalls = [],
+            gallery      = Neo.create(AgentGalleryContainer, {
                 appName       : 'AgentOSAcpGalleryTest',
                 bridgeResolver: () => ({
-                    listAcpRegistryAgents: async () => offlineCatalog,
-                    getAcpRegistryIcon   : async ({agentId}) => createSampleAcpIconResponse(agentId)
+                    getAcpRegistryIcon   : async ({agentId}) => createSampleAcpIconResponse(agentId),
+                    listAcpRegistryAgents: async params => {
+                        catalogCalls.push(params);
+
+                        if (params?.refresh) {
+                            return createSampleAcpGalleryCatalog({
+                                fetchedAt: '2026-12-28T00:00:00.000Z',
+                                lastError: null,
+                                source   : 'live',
+                                stale    : true
+                            })
+                        }
+
+                        return createSampleAcpGalleryCatalog({
+                            fetchedAt: SAMPLE_ACP_GALLERY_FETCHED_AT,
+                            lastError: null,
+                            source   : 'cache',
+                            stale    : true
+                        })
+                    }
                 })
             });
 
-        const outcome = await gallery.loadCatalog();
+        await gallery.loadCatalog();
+        await gallery.controller.pendingRefresh;
 
-        expect(outcome.state).toBe('loaded');
-        expect(outcome.agents).toHaveLength(46);
+        expect(catalogCalls).toEqual([{}, {refresh: true}]);
+        expect(gallery.getStateProvider().getData('galleryMeta.isOffline')).toBe(false);
+        expect(gallery.getReference('gallery-offline-banner').hidden).toBe(true);
+
+        // When lastError is non-empty, offline banner becomes visible with date
+        gallery.applyCatalog(createSampleAcpGalleryCatalog({
+            fetchedAt: SAMPLE_ACP_GALLERY_FETCHED_AT,
+            offline  : true
+        }));
         expect(gallery.getStateProvider().getData('galleryMeta.isOffline')).toBe(true);
         expect(gallery.getStateProvider().getData('galleryMeta.offlineLine')).toContain('27 Dec 2026');
         expect(gallery.getReference('gallery-offline-banner').hidden).toBe(false);
 
         gallery.destroy()
+    });
+
+    test('sample list entries omit size/sourceUrl and inspectAgent requests probeSize:true so binary size resolves after inspect (RA-5)', async () => {
+        for (const entry of sampleAcpGalleryAgents) {
+            expect(Object.hasOwn(entry, 'sizeBytes')).toBe(false);
+            expect(Object.hasOwn(entry, 'sizeKnown')).toBe(false);
+            expect(Object.hasOwn(entry, 'sourceUrl')).toBe(false)
+        }
+
+        const
+            inspectCalls = [],
+            gallery      = Neo.create(AgentGalleryContainer, {
+                appName       : 'AgentOSAcpGalleryTest',
+                bridgeResolver: () => ({
+                    getAcpRegistryIcon     : async ({agentId}) => createSampleAcpIconResponse(agentId),
+                    inspectAcpRegistryAgent: async params => {
+                        inspectCalls.push(params);
+                        return createSampleAcpInspectResponse(params.agentId, {probeSize: params.probeSize})
+                    },
+                    listAcpRegistryAgents  : async () => createSampleAcpGalleryCatalog()
+                })
+            });
+
+        await gallery.loadCatalog();
+
+        const
+            store  = gallery.getStateProvider().getStore('acpRegistryAgents'),
+            cursor = store.get('cursor');
+
+        // Before inspect resolves, list entry has no probed size
+        expect(cursor.sizeBytes).toBeNull();
+        expect(cursor.sizeKnown).toBe(false);
+        expect(cursor.sourceUrl).toBeNull();
+
+        gallery.controller.onGalleryCardSelect({record: cursor});
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(inspectCalls).toEqual([{agentId: 'cursor', probeSize: true}]);
+        expect(gallery.getStateProvider().getData('selectedAgent.sizeLabel')).toBe('27.1 MB');
+        expect(gallery.getStateProvider().getData('selectedAgent.sourceLabel')).toBe('downloads.cursor.com');
+        expect(gallery.getStateProvider().getData('selectedAgent.sourceOpens')).toBe(false);
+
+        gallery.destroy()
+    });
+
+    test('external links open ONLY for github.com; non-github URLs and binary archive hosts render as copyable plain text (RA-6)', () => {
+        const gallery = Neo.create(AgentGalleryContainer, {
+            appName       : 'AgentOSAcpGalleryTest',
+            initialCatalog: createSampleAcpGalleryCatalog()
+        });
+
+        const detail = gallery.getReference('gallery-detail');
+
+        // Case 1: Agent with github.com license + repository AND non-github website + separate archive host
+        const openCodeProjected = AcpGalleryFlow.projectSelectedAgent({
+            ...sampleAcpGalleryAgents.find(a => a.id === 'opencode'),
+            sizeBytes: 22020096,
+            sizeKnown: true,
+            sourceUrl: 'https://releases.opencode.ai/v2.6.7/opencode-darwin-arm64.tar.gz'
+        });
+
+        expect(openCodeProjected.licenseOpens).toBe(true);
+        expect(openCodeProjected.websiteOpens).toBe(false);
+        expect(openCodeProjected.sourceOpens).toBe(true);
+        expect(openCodeProjected.sourceUrl).toBe('https://github.com/anomalyco/opencode');
+        expect(openCodeProjected.sourceArchiveHost).toBe('releases.opencode.ai');
+
+        detail.selectedAgent = openCodeProjected;
+        const openCodeRows = detail.getReference('detail-facts').vdom.cn;
+
+        // Licence -> github.com anchor
+        expect(openCodeRows[0].cn[1].cn[0].tag).toBe('a');
+        expect(openCodeRows[0].cn[1].cn[0].href).toBe('https://github.com/anomalyco/opencode/blob/dev/LICENSE');
+        // Website -> non-github copyable span (never <a>)
+        expect(openCodeRows[1].cn[1].cn[0].tag).toBe('span');
+        expect(openCodeRows[1].cn[1].cn[0].text).toBe('opencode.ai');
+        // Source -> github.com repository anchor + plain copyable archive host subtext (never linking archive URL!)
+        expect(openCodeRows[3].cn[1].cn[0].tag).toBe('a');
+        expect(openCodeRows[3].cn[1].cn[0].href).toBe('https://github.com/anomalyco/opencode');
+        expect(openCodeRows[3].cn[1].cn[1].tag).toBe('span');
+        expect(openCodeRows[3].cn[1].cn[1].text).toBe('releases.opencode.ai');
+
+        // Case 2: Cursor (no repository, non-github license/website, binary archive download URL)
+        const cursorProjected = AcpGalleryFlow.projectSelectedAgent(
+            createSampleAcpInspectResponse('cursor', {probeSize: true})
+        );
+
+        expect(cursorProjected.licenseOpens).toBe(false);
+        expect(cursorProjected.websiteOpens).toBe(false);
+        expect(cursorProjected.sourceOpens).toBe(false);
+        expect(cursorProjected.sourceUrl).toBeNull();
+        expect(cursorProjected.sourceLabel).toBe('downloads.cursor.com');
+
+        detail.selectedAgent = cursorProjected;
+        const cursorRows = detail.getReference('detail-facts').vdom.cn;
+
+        for (const rowIndex of [0, 1, 3]) {
+            expect(cursorRows[rowIndex].cn[1].cn[0].tag).toBe('span');
+            expect(cursorRows[rowIndex].cn[1].cn.some(node => node.tag === 'a')).toBe(false)
+        }
+
+        expect(cursorRows[3].cn[1].cn[0].text).toBe('downloads.cursor.com');
+
+        gallery.destroy()
+    });
+
+    test('late gallery response stays on AddAgentForm when operator already started typing (RA-7)', async () => {
+        let resolveCatalog;
+
+        const
+            bridge = {
+                defineAgent            : async () => ({}),
+                fleetMemoryCandidates  : async () => ({capability: {state: 'wired'}, candidates: [], count: 0}),
+                getAcpRegistryIcon     : async ({agentId}) => createSampleAcpIconResponse(agentId),
+                inspectAcpRegistryAgent: async ({agentId, probeSize}) => createSampleAcpInspectResponse(agentId, {probeSize}),
+                listAcpRegistryAgents  : () => new Promise(resolve => { resolveCatalog = resolve })
+            },
+            form   = Neo.create(AddAgentForm, {
+                appName       : 'AgentOSAcpGalleryTest',
+                bridgeResolver: () => bridge
+            });
+
+        const loadPromise = form.loadGallery();
+
+        expect(form.step).toBe('form');
+
+        // Operator starts typing into Username before the gallery catalog arrives
+        const usernameField = form.getReference('field-username');
+
+        usernameField.value = 'neo-early-bird';
+        form.onUsernameChange({value: 'neo-early-bird'});
+
+        // Late catalog resolves now
+        resolveCatalog(createSampleAcpGalleryCatalog());
+        await loadPromise;
+
+        // Form stays active, typed input preserved, and "Choose from gallery" becomes available
+        expect(form.hasGalleryAgents).toBe(true);
+        expect(form.step).toBe('form');
+        expect(form.cls).not.toContain('is-gallery-step');
+        expect(usernameField.value).toBe('neo-early-bird');
+        expect(form.getReference('open-gallery-button').hidden).toBe(false);
+
+        form.destroy()
     });
 
     test('consumer customization hooks ([mergeFrom]) and reactive state updates preserve selection and state', () => {
@@ -169,11 +358,7 @@ test.describe('AgentOS ACP Agent Gallery — store, sanitizer, provider, and for
                 },
                 fleetMemoryCandidates  : async () => ({capability: {state: 'wired'}, candidates: [], count: 0}),
                 getAcpRegistryIcon     : async ({agentId}) => createSampleAcpIconResponse(agentId),
-                inspectAcpRegistryAgent: async ({agentId}) => ({
-                    agentId,
-                    found: true,
-                    ...sampleAcpGalleryAgents.find(item => item.id === agentId)
-                }),
+                inspectAcpRegistryAgent: async ({agentId, probeSize}) => createSampleAcpInspectResponse(agentId, {probeSize}),
                 listAcpRegistryAgents  : async () => createSampleAcpGalleryCatalog()
             },
             form   = Neo.create(AddAgentForm, {

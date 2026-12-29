@@ -149,37 +149,52 @@ class AgentGalleryDetailContainer extends Container {
     }
 
     /**
-     * @summary Builds one `<dt>` / `<dd>` pair for the detail facts list, rendering clickable links
-     * strictly for validated `https:` URLs.
-     * @param {Object}      data       Fact row inputs
-     * @param {String}      data.label Fact heading label
-     * @param {String}      data.text  Operator-facing value text
-     * @param {String|null} [data.url] Optional validated external `https:` URL
+     * @summary Builds one `<dt>` / `<dd>` pair for the detail facts list. Renders a clickable
+     * anchor ONLY when the packaged shell opens that host (`github.com`); every other URL or
+     * archive host renders as copyable plain text, matching `roster/peer/CardComponent.mjs`.
+     * @param {Object}      data           Fact row inputs
+     * @param {String}      data.label     Fact heading label
+     * @param {Boolean}     [data.opens]   True when the packaged shell opens `url` externally
+     * @param {String|null} [data.subtext] Optional secondary copyable line (e.g. binary archive host)
+     * @param {String}      data.text      Operator-facing value text
+     * @param {String|null} [data.url]     Optional validated external `https:` URL
      * @returns {Object} VDOM row node
      * @protected
      */
-    createFactRow({label, text, url=null}) {
-        let safeUrl = AcpGalleryFlow.isSafeExternalUrl(url) ? url.trim() : null,
-            value   = safeUrl
+    createFactRow({label, opens=false, subtext=null, text, url=null}) {
+        let safeUrl   = AcpGalleryFlow.isSafeExternalUrl(url) ? url.trim() : null,
+            canOpen   = Boolean(opens && safeUrl && AcpGalleryFlow.isOpenableExternalUrl(safeUrl)),
+            mainNode  = canOpen
                 ? {
-                    tag   : 'dd',
-                    cls   : ['fm-gallery-fact-value'],
-                    cn    : [{
-                        tag   : 'a',
-                        cls   : ['fm-gallery-fact-link'],
-                        href  : safeUrl,
-                        rel   : 'noopener noreferrer',
-                        target: '_blank',
-                        text
-                    }]
+                    tag   : 'a',
+                    cls   : ['fm-gallery-fact-link'],
+                    href  : safeUrl,
+                    rel   : 'noopener noreferrer',
+                    target: '_blank',
+                    text,
+                    title : safeUrl
                 }
-                : {tag: 'dd', cls: ['fm-gallery-fact-value'], text};
+                : {
+                    tag  : 'span',
+                    cls  : ['fm-gallery-fact-text'],
+                    text,
+                    ...(safeUrl ? {title: safeUrl} : {})
+                },
+            valueCn   = [mainNode];
+
+        if (subtext) {
+            valueCn.push({
+                tag : 'span',
+                cls : ['fm-gallery-fact-subtext'],
+                text: subtext
+            })
+        }
 
         return {
             cls: ['fm-gallery-fact-row'],
             cn : [
                 {tag: 'dt', cls: ['fm-gallery-fact-label'], text: label},
-                value
+                {tag: 'dd', cls: ['fm-gallery-fact-value'], cn: valueCn}
             ]
         }
     }
@@ -194,8 +209,8 @@ class AgentGalleryDetailContainer extends Container {
     }
 
     /**
-     * @summary Paints the sanitized SVG icon (or letter fallback) and the four required facts
-     * (Licence, Website, Download size, Source).
+     * @summary Paints the masked monochrome SVG icon (or letter fallback) and the four required
+     * facts (Licence, Website, Download size, Source).
      * @param {Object|null} agent Projected selected agent state
      * @protected
      */
@@ -203,12 +218,17 @@ class AgentGalleryDetailContainer extends Container {
         let me          = this,
             media       = me.getReference('detail-media'),
             facts       = me.getReference('detail-facts'),
-            safeIconUri = AcpGalleryFlow.sanitizeSvgDataUri(agent?.iconDataUri);
+            safeIconUri = AcpGalleryFlow.normalizeIconDataUri(agent?.iconDataUri);
 
         if (media) {
             media.vdom.cn = agent?.id
                 ? [safeIconUri
-                    ? {tag: 'img', alt: '', 'aria-hidden': 'true', cls: ['fm-gallery-detail-icon'], src: safeIconUri}
+                    ? {
+                        tag          : 'span',
+                        'aria-hidden': 'true',
+                        cls          : ['fm-gallery-detail-icon'],
+                        style        : {'--fm-acp-icon': `url("${safeIconUri}")`}
+                    }
                     : {tag: 'span', 'aria-hidden': 'true', cls: ['fm-gallery-detail-letter'], text: agent.letter || '?'}]
                 : [];
             media.update()
@@ -216,10 +236,29 @@ class AgentGalleryDetailContainer extends Container {
 
         if (facts) {
             facts.vdom.cn = agent?.id ? [
-                me.createFactRow({label: 'Licence',       text: agent.license || 'Not specified', url: agent.licenseUrl}),
-                me.createFactRow({label: 'Website',       text: agent.websiteLabel || 'Not listed', url: agent.website}),
-                me.createFactRow({label: 'Download size', text: agent.sizeLabel || 'Size not reported'}),
-                me.createFactRow({label: 'Source',        text: agent.sourceLabel || 'ACP Registry', url: agent.sourceUrl})
+                me.createFactRow({
+                    label: 'Licence',
+                    opens: agent.licenseOpens,
+                    text : agent.license || 'Not specified',
+                    url  : agent.licenseUrl
+                }),
+                me.createFactRow({
+                    label: 'Website',
+                    opens: agent.websiteOpens,
+                    text : agent.websiteLabel || 'Not listed',
+                    url  : agent.website
+                }),
+                me.createFactRow({
+                    label: 'Download size',
+                    text : agent.sizeLabel || 'Size not reported'
+                }),
+                me.createFactRow({
+                    label  : 'Source',
+                    opens  : agent.sourceOpens,
+                    subtext: agent.sourceArchiveHost || null,
+                    text   : agent.sourceLabel || 'ACP Registry',
+                    url    : agent.sourceUrl
+                })
             ] : [];
             facts.update()
         }

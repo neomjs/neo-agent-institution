@@ -33,6 +33,13 @@ class AddAgentFormController extends ComponentController {
      */
     boundInstanceStore = null
     /**
+     * True once the operator focuses or edits form controls while on the form step so a late
+     * gallery catalog reply never steals focus or hides in-progress input.
+     * @member {Boolean} formTouched=false
+     * @protected
+     */
+    formTouched = false
+    /**
      * True once the operator picks an agent or skips the gallery so late reloads never yank focus away.
      * @member {Boolean} galleryDismissed=false
      * @protected
@@ -87,7 +94,7 @@ class AddAgentFormController extends ComponentController {
         if (count > 0) {
             form.hasGalleryAgents = true;
 
-            if (openGallery && !me.galleryDismissed && !form.acpAgent) {
+            if (openGallery && me.canAutoOpenGallery()) {
                 form.step = 'gallery'
             }
         }
@@ -120,6 +127,30 @@ class AddAgentFormController extends ComponentController {
         }
 
         super.destroy(...args)
+    }
+
+    /**
+     * @summary Returns whether the operator has already started interacting with form inputs on the
+     * form step (focused, typed, or clicked a form control), so a late gallery reply must stay put.
+     * @returns {Boolean}
+     * @protected
+     */
+    canAutoOpenGallery() {
+        let me       = this,
+            form     = me.component,
+            username = me.getReference('field-username')?.value,
+            secret   = me.getReference('field-credential')?.value;
+
+        if (me.galleryDismissed || me.formTouched || form?.acpAgent) {
+            return false
+        }
+
+        if ((typeof username === 'string' && username.trim()) || (typeof secret === 'string' && secret)) {
+            me.formTouched = true;
+            return false
+        }
+
+        return true
     }
 
     /**
@@ -160,7 +191,7 @@ class AddAgentFormController extends ComponentController {
         if (outcome.state === 'loaded' && outcome.agents?.length > 0) {
             form.hasGalleryAgents = true;
 
-            if (!me.galleryDismissed && !form.acpAgent) {
+            if (me.canAutoOpenGallery()) {
                 form.step = 'gallery'
             }
         }
@@ -208,6 +239,35 @@ class AddAgentFormController extends ComponentController {
         if (!bridge?.defineAgent) {
             form.flowStatus = {state: 'gated', reason: AddAgentFlow.FLEET_OFFLINE_REASON}
         }
+
+        form.addDomListeners({
+            focusin: me.onFormStepInteraction,
+            input  : me.onFormStepInteraction,
+            scope  : me
+        })
+    }
+
+    /**
+     * @summary Records operator focus or typing on the form step so a late gallery catalog reply
+     * never interrupts in-progress input.
+     * @param {Object} data Serialized DOM event payload
+     * @protected
+     */
+    onFormStepInteraction(data) {
+        let me   = this,
+            form = me.component,
+            path = Array.isArray(data?.path) ? data.path : [];
+
+        if (!me.isAlive() || form.step !== 'form') {
+            return
+        }
+
+        // Ignore events originating from the gallery subtree or the "Choose from gallery" button itself.
+        if (path.some(node => node?.cls?.includes?.('fm-agent-gallery') || node?.cls?.includes?.('fm-add-gallery-trigger'))) {
+            return
+        }
+
+        me.formTouched = true
     }
 
     /**
@@ -234,6 +294,7 @@ class AddAgentFormController extends ComponentController {
      * @param {Object} data Button click event payload
      */
     onForgeChipClick(data) {
+        this.formTouched     = true;
         this.component.forge = data.component.forge
     }
 
@@ -303,6 +364,7 @@ class AddAgentFormController extends ComponentController {
      * @param {Object} data.record Selected memory candidate record
      */
     onMemoryCandidateClick({record}) {
+        this.formTouched            = true;
         this.memoryChoicePicked     = true;
         this.component.memoryChoice = record.source
     }
@@ -373,6 +435,8 @@ class AddAgentFormController extends ComponentController {
             product = data.component.product,
             next    = HarnessChoice.typeFor(product, HarnessChoice.choiceOf(form.harnessType)?.runsAs) ?? form.harnessType;
 
+        me.formTouched = true;
+
         if (product !== 'acp') {
             form.set({
                 acpAgent    : null,
@@ -393,6 +457,8 @@ class AddAgentFormController extends ComponentController {
     onRunsAsChipClick(data) {
         let form   = this.component,
             choice = HarnessChoice.choiceOf(form.harnessType);
+
+        this.formTouched = true;
 
         if (choice) {
             form.harnessType = HarnessChoice.typeFor(choice.product, data.component.runsAs) ?? form.harnessType
@@ -536,6 +602,10 @@ class AddAgentFormController extends ComponentController {
         let me   = this,
             form = me.component;
 
+        if (typeof value === 'string' && value.length > 0) {
+            me.formTouched = true
+        }
+
         if (me.isAlive() && !me.memoryChoicePicked && form.memoryDiscovery.state === 'candidates') {
             form.memoryChoice = AddAgentFlow.preselectedMemory(form.memoryDiscovery, value)
         }
@@ -624,7 +694,7 @@ class AddAgentFormController extends ComponentController {
         change  = me.getReference('acp-change-button');
         active  = form.harnessType === 'acp' && Boolean(form.acpAgent);
         meta    = form.acpAgentMeta;
-        safeUri = AcpGalleryFlow.sanitizeSvgDataUri(meta?.iconDataUri);
+        safeUri = AcpGalleryFlow.normalizeIconDataUri(meta?.iconDataUri);
         name    = meta?.name || form.acpAgent || '';
         version = form.acpVersion || meta?.version || '';
         parts   = [meta?.maker || 'ACP Agent', version ? `v${version}` : ''].filter(Boolean);
@@ -643,7 +713,12 @@ class AddAgentFormController extends ComponentController {
 
         if (media) {
             media.vdom.cn = [safeUri
-                ? {tag: 'img', alt: '', 'aria-hidden': 'true', cls: ['fm-add-acp-choice-icon'], src: safeUri}
+                ? {
+                    tag          : 'span',
+                    'aria-hidden': 'true',
+                    cls          : ['fm-add-acp-choice-icon'],
+                    style        : {'--fm-acp-icon': `url("${safeUri}")`}
+                }
                 : {tag: 'span', 'aria-hidden': 'true', cls: ['fm-add-acp-choice-letter'], text: AcpGalleryFlow.letterFor({id: form.acpAgent, name})}];
             media.update()
         }

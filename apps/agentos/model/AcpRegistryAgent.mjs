@@ -36,10 +36,6 @@ class AcpRegistryAgent extends Model {
             type        : 'Array',
             defaultValue: []
         }, {
-            name        : 'currentVersionInstalled',
-            type        : 'Boolean',
-            defaultValue: false
-        }, {
             name        : 'description',
             type        : 'String',
             defaultValue: ''
@@ -52,10 +48,6 @@ class AcpRegistryAgent extends Model {
             type        : 'String',
             defaultValue: 'other'
         }, {
-            name        : 'hasChecksum',
-            type        : 'Boolean',
-            defaultValue: false
-        }, {
             name        : 'hasIcon',
             type        : 'Boolean',
             defaultValue: false
@@ -64,16 +56,8 @@ class AcpRegistryAgent extends Model {
             type        : 'String',
             defaultValue: null
         }, {
-            name        : 'iconPath',
-            type        : 'String',
-            defaultValue: null
-        }, {
             name: 'id',
             type: 'String'
-        }, {
-            name        : 'installedVersions',
-            type        : 'Array',
-            defaultValue: []
         }, {
             name        : 'license',
             type        : 'String',
@@ -111,10 +95,6 @@ class AcpRegistryAgent extends Model {
             type        : 'Boolean',
             defaultValue: true
         }, {
-            name        : 'sha256',
-            type        : 'String',
-            defaultValue: null
-        }, {
             name        : 'sizeBytes',
             type        : 'Integer',
             defaultValue: null
@@ -128,10 +108,6 @@ class AcpRegistryAgent extends Model {
             defaultValue: 'public'
         }, {
             name        : 'sourceUrl',
-            type        : 'String',
-            defaultValue: null
-        }, {
-            name        : 'target',
             type        : 'String',
             defaultValue: null
         }, {

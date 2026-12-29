@@ -7,7 +7,12 @@ export {
 
 import {readdirSync}                                                         from 'node:fs';
 import path                                                                  from 'node:path';
-import {createSampleAcpGalleryCatalog, createSampleAcpIconResponse}          from './fixture/acpGallerySample.mjs';
+import {sanitizeSvg}                                                         from '../../node_modules/neo-agent-brain/ai/services/fleet/acp/svgSanitizer.mjs';
+import {
+    createSampleAcpGalleryCatalog,
+    createSampleAcpIconResponse,
+    sampleAcpInspectDetails
+} from './fixture/acpGallerySample.mjs';
 import {sampleActivity, sampleDefinitions, sampleExternalPeers, sampleRoster} from './fixture/fleetSample.mjs';
 
 /**
@@ -209,27 +214,74 @@ export async function landFleetExternalPeers(page, sample = sampleExternalPeers)
 /**
  * @summary Lands the 46-agent ACP gallery fixture through the cockpit's App-worker bridge seam
  * (`listAcpRegistryAgents`, `inspectAcpRegistryAgent`, `getAcpRegistryIcon`) with zero foreign
- * network calls. Supports offline/cached mode and per-agent SVG icon overrides (e.g. hostile SVGs).
- * @param {Object}  page The Playwright page.
- * @param {Object}  [options={}]
- * @param {Object[]} [options.agents]        Optional custom agent array
- * @param {String}  [options.fetchedAt]      Optional cached ISO date
- * @param {Object}  [options.iconOverrides]  Optional map of agentId -> raw SVG string (or null)
- * @param {Boolean} [options.offline=false]  Serve the catalog as offline/cached
+ * network calls. Supports offline/cached mode, delayed catalog resolution, and per-agent SVG icon
+ * overrides sanitized through Brain's real `svgSanitizer.mjs`.
+ * @param {Object}   page The Playwright page.
+ * @param {Object}   [options={}]
+ * @param {Object[]} [options.agents]              Optional custom agent array
+ * @param {Boolean}  [options.delayCatalog=false]  Hold `listAcpRegistryAgents` until `releaseDelayedAcpGallery`
+ * @param {String}   [options.fetchedAt]           Optional cached ISO date
+ * @param {Object}   [options.iconOverrides]       Optional map of agentId -> raw SVG string (or null)
+ * @param {String|null} [options.lastError]        Explicit lastError override
+ * @param {Boolean}  [options.offline=false]       Serve the catalog as offline/cached
+ * @param {String}   [options.source]              Explicit catalog source override
+ * @param {Boolean}  [options.stale]               Explicit stale flag override
  * @returns {Promise<void>}
  */
-export async function landAcpGallery(page, {agents, fetchedAt, iconOverrides = {}, offline = false} = {}) {
+export async function landAcpGallery(page, {
+    agents,
+    delayCatalog  = false,
+    fetchedAt,
+    iconOverrides = {},
+    lastError,
+    offline       = false,
+    source,
+    stale
+} = {}) {
     const
         catalog = createSampleAcpGalleryCatalog({
-            ...(agents    !== undefined ? {agents} : {}),
+            ...(agents    !== undefined ? {agents}    : {}),
             ...(fetchedAt !== undefined ? {fetchedAt} : {}),
+            ...(lastError !== undefined ? {lastError} : {}),
+            ...(source    !== undefined ? {source}    : {}),
+            ...(stale     !== undefined ? {stale}     : {}),
             offline
         }),
         icons   = Object.fromEntries(
-            catalog.agents.map(agent => [agent.id, createSampleAcpIconResponse(agent.id, iconOverrides)])
+            catalog.agents.map(agent => [agent.id, createSampleAcpIconResponse(agent.id, iconOverrides, {sanitizeSvg})])
         );
 
-    await landFleet(page, {acpGallery: {catalog, icons}})
+    await landFleet(page, {
+        acpGallery: {
+            catalog,
+            delayCatalog,
+            icons,
+            inspectDetails: sampleAcpInspectDetails
+        }
+    })
+}
+
+/**
+ * @summary Releases a delayed `listAcpRegistryAgents` call armed via `landAcpGallery(..., {delayCatalog: true})`.
+ * @param {Object} page The Playwright page.
+ * @returns {Promise<void>}
+ */
+export async function releaseDelayedAcpGallery(page) {
+    await landFleet(page, {releaseAcpGallery: true})
+}
+
+/**
+ * @summary Reads recorded `listAcpRegistryAgents` and `inspectAcpRegistryAgent` calls from the landed bridge.
+ * @param {Object} page The Playwright page.
+ * @returns {Promise<{catalog: Array<Object|null>, inspect: Array<Object|null>}>}
+ */
+export async function readAcpGalleryBridgeCalls(page) {
+    const [catalog, inspect] = await page.evaluate(() => Neo.worker.App.getConfigs({
+        id  : 'fm-fleet-landing',
+        keys: ['acpCatalogCalls', 'acpInspectCalls']
+    }));
+
+    return {catalog, inspect}
 }
 
 /**

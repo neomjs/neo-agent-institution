@@ -48,6 +48,12 @@ class AgentGalleryController extends ComponentController {
      * @protected
      */
     loadedIcons = new Set()
+    /**
+     * In-flight background `{refresh: true}` promise triggered after a stale catalog load, or null.
+     * @member {Promise<Object>|null} pendingRefresh=null
+     * @protected
+     */
+    pendingRefresh = null
 
     /**
      * @summary Applies a normalized catalog snapshot onto the store and state provider, then kicks
@@ -105,6 +111,7 @@ class AgentGalleryController extends ComponentController {
         me.catalogGeneration++;
         me.inspectGeneration++;
         me.loadedIcons.clear();
+        me.pendingRefresh = null;
 
         super.destroy(...args)
     }
@@ -185,7 +192,9 @@ class AgentGalleryController extends ComponentController {
 
     /**
      * @summary Reads the ACP catalog from the Fleet bridge, falling back to the last known list
-     * with its cached date if offline.
+     * with its cached date if offline. When a non-refresh catalog arrives marked `stale: true`,
+     * schedules a single `{refresh: true}` follow-up request so the list updates automatically
+     * without blocking initial paint or looping.
      * @param {Object}  [options={}]
      * @param {Boolean} [options.refresh=false] Request a fresh registry fetch on the Fleet
      * @returns {Promise<Object>} Catalog load outcome
@@ -211,6 +220,11 @@ class AgentGalleryController extends ComponentController {
 
         if (outcome.state === 'loaded' && outcome.agents.length > 0) {
             me.applyCatalog(outcome);
+
+            if (!refresh && outcome.stale) {
+                me.pendingRefresh = me.refreshStaleCatalog(me.catalogGeneration)
+            }
+
             return outcome
         }
 
@@ -219,6 +233,7 @@ class AgentGalleryController extends ComponentController {
                 fallback  = {
                     ...me.lastKnownCatalog,
                     isOffline  : true,
+                    lastError  : outcome.lastError || 'Could not reach the fleet.',
                     offlineLine: dateLabel
                         ? `Offline · showing last known list from ${dateLabel}`
                         : 'Offline · showing last known list',
@@ -230,6 +245,49 @@ class AgentGalleryController extends ComponentController {
         }
 
         return outcome
+    }
+
+    /**
+     * @summary Executes one bounded `{refresh: true}` follow-up after a stale catalog load and
+     * applies the refreshed snapshot if no newer catalog generation superseded it.
+     * @param {Number} expectedGeneration Generation active right after the stale catalog applied
+     * @returns {Promise<Object|null>} Refreshed catalog outcome, or null when superseded/destroyed
+     * @protected
+     */
+    async refreshStaleCatalog(expectedGeneration) {
+        let me   = this,
+            view = me.component,
+            refreshed;
+
+        try {
+            refreshed = await AcpGalleryFlow.loadCatalog({
+                bridgeResolver: view.bridgeResolver,
+                refresh       : true
+            });
+
+            if (!me.isAlive() || expectedGeneration !== me.catalogGeneration) {
+                return null
+            }
+
+            if (refreshed.state === 'loaded' && refreshed.agents.length > 0) {
+                me.applyCatalog(refreshed);
+                return refreshed
+            }
+
+            if (refreshed.state === 'offline' && me.lastKnownCatalog?.agents?.length > 0) {
+                let fallback = {
+                    ...me.lastKnownCatalog,
+                    lastError: refreshed.lastError || 'Could not reach the fleet.'
+                };
+
+                me.applyCatalog(fallback);
+                return fallback
+            }
+
+            return refreshed
+        } finally {
+            me.pendingRefresh = null
+        }
     }
 
     /**
@@ -328,7 +386,7 @@ class AgentGalleryController extends ComponentController {
         view.fire('agentChosen', {
             agent: {
                 description: record.description || '',
-                iconDataUri: AcpGalleryFlow.sanitizeSvgDataUri(record.iconDataUri || selected.iconDataUri),
+                iconDataUri: AcpGalleryFlow.normalizeIconDataUri(record.iconDataUri || selected.iconDataUri),
                 id         : record.id,
                 maker      : record.maker || selected.maker || '',
                 name       : record.name || record.id,

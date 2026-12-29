@@ -15,7 +15,12 @@
     padding        : var(--fm-space-3);
 
     /* While the ACP gallery step is active, hide form-step siblings cleanly without clobbering
-       any child's own reactive hidden state (forgeHost, memory-frame, runs-as-row, git-identity). */
+       any child's own reactive hidden state (forgeHost, memory-frame, runs-as-row, git-identity),
+       and restore overflow: visible so the gallery's sticky detail panel sticks inside the host. */
+    &.is-gallery-step {
+        overflow: visible;
+    }
+
     &.is-gallery-step > :not(.fm-agent-gallery) {
         display: none;
     }
@@ -42,10 +47,18 @@
     }
 
     .fm-add-acp-choice-icon {
-        display   : block;
-        height    : 22px;
-        object-fit: contain;
-        width     : 22px;
+        background-color     : var(--fm-ink);
+        display              : block;
+        height               : 22px;
+        mask-image           : var(--fm-acp-icon);
+        mask-position        : center;
+        mask-repeat          : no-repeat;
+        mask-size            : contain;
+        -webkit-mask-image   : var(--fm-acp-icon);
+        -webkit-mask-position: center;
+        -webkit-mask-repeat  : no-repeat;
+        -webkit-mask-size    : contain;
+        width                : 22px;
     }
 
     .fm-add-acp-choice-letter {

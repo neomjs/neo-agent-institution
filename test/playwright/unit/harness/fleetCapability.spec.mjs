@@ -432,6 +432,50 @@ test.describe('harness Fleet capability', () => {
         expect(projectPublicAgentIntent({...intent, acpVersion: 42})).toBeNull()
     });
 
+    test('packaged shell capability carries the three ACP gallery wire calls from Brain\'s contract without prompting (#1380)', async () => {
+        const
+            acpCalls = [
+                {method: 'listAcpRegistryAgents',   params: {refresh: true}},
+                {method: 'inspectAcpRegistryAgent', params: {agentId: 'cursor', probeSize: true}},
+                {method: 'getAcpRegistryIcon',      params: {agentId: 'cursor'}}
+            ],
+            fetched    = [],
+            capability = createCapability({
+                credentialProvider: async () => { throw new Error('ACP gallery reads are never credential-bearing') },
+                fetchImpl         : async (url, init) => {
+                    const body = JSON.parse(init.body);
+
+                    fetched.push({authorization: init.headers.Authorization, method: body.method, params: body.params, url});
+
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            result: {method: body.method}
+                        })
+                    }
+                },
+                getBrain       : async () => ({fleetPort: 8083, up: true}),
+                isTrustedSender: () => true
+            });
+
+        for (const call of acpCalls) {
+            expect(FLEET_WIRE_METHODS).toContain(call.method);
+            expect(FLEET_CREDENTIAL_METHODS).not.toContain(call.method);
+
+            await expect(capability.request({}, call)).resolves.toMatchObject({
+                ok    : true,
+                result: {method: call.method},
+                state : FLEET_WIRE_RESPONSE_STATES.ok
+            })
+        }
+
+        expect(fetched).toEqual(acpCalls.map(call => ({
+            authorization: `Bearer ${bearerToken}`,
+            method       : call.method,
+            params       : call.params,
+            url          : 'http://127.0.0.1:8083/fleet'
+        })))
+    });
+
     test('a seat\'s plane credential projects to the seat id alone: no credential, plane or identity rides in from the renderer', () => {
         expect(projectPublicCredentialIntent('setPlaneCredential', {
             id        : ' neo-gpt-sophie ',

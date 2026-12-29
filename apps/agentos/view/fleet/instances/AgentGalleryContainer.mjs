@@ -209,8 +209,7 @@ class AgentGalleryContainer extends Container {
                             bind       : {store: 'stores.acpRegistryAgents'},
                             flex       : 1,
                             listeners  : {
-                                itemClick: 'onGalleryCardSelect',
-                                select   : 'onGalleryCardSelect'
+                                select: 'onGalleryCardSelect'
                             },
                             reference  : 'gallery-list'
                         }, {

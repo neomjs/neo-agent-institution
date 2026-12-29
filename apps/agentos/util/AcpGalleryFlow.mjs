@@ -1,6 +1,5 @@
-import AcpSvgSanitizer from './AcpSvgSanitizer.mjs';
-import AddAgentFlow    from './AddAgentFlow.mjs';
-import Base            from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import AddAgentFlow from './AddAgentFlow.mjs';
+import Base         from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 
 const
     DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
@@ -8,21 +7,34 @@ const
         month   : 'short',
         timeZone: 'UTC',
         year    : 'numeric'
-    });
+    }),
+    /**
+     * External hosts the packaged Electron shell hands off to the system browser
+     * (mirrors `harness/contentPolicy.mjs#EXTERNAL_LINK_HOSTS`). Only links on these
+     * hosts render as clickable anchors; all other URLs render as copyable plain text.
+     * @type {ReadonlyArray<String>}
+     */
+    EXTERNAL_LINK_HOSTS = Object.freeze(['github.com']),
+    SVG_BASE64_URI_RE   = /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/,
+    SVG_UTF8_URI_RE     = /^data:image\/svg\+xml;charset=utf-8,[^\s"'\\<>()]+$/i;
 
 /**
- * @summary Pure bridge, normalization, formatting, and defense-in-depth SVG sanitization utilities
- * for the ACP agent gallery.
+ * @summary Pure bridge, normalization, formatting, and icon-URI boundary utilities for the ACP
+ * coding-agent gallery.
  *
- * Keeps network/bridge interaction, offline cache-date presentation, accessible card naming, and
- * strict SVG icon sanitization mount-independent and directly unit-testable. Foreign icon URLs are
- * never emitted to the DOM; only Fleet-delivered SVG payloads validated as clean `data:image/svg+xml`
- * URIs survive, and anything unsafe or absent resolves cleanly to `null` (the letter fallback).
+ * Keeps network/bridge interaction, offline notice presentation, accessible card naming,
+ * packaged-shell link allowlisting, and `data:image/svg+xml` prefix validation mount-independent
+ * and directly unit-testable. SVG sanitization itself is owned by the Fleet
+ * (`neo-agent-brain/ai/services/fleet/acp/svgSanitizer.mjs`) on the single ingest path; the client
+ * never fetches foreign icon URLs and admits only Fleet-cleaned `data:image/svg+xml` URIs safe for
+ * CSS `mask-image`.
  *
  * @class AgentOS.util.AcpGalleryFlow
  * @extends Neo.core.Base
  */
 class AcpGalleryFlow extends Base {
+    static EXTERNAL_LINK_HOSTS = EXTERNAL_LINK_HOSTS
+
     static config = {
         /**
          * @member {String} className='AgentOS.util.AcpGalleryFlow'
@@ -63,26 +75,30 @@ class AcpGalleryFlow extends Base {
      */
     static blankSelectedAgent() {
         return {
-            alreadyInstalled: false,
-            description     : '',
-            group           : 'other',
-            iconDataUri     : null,
-            id              : null,
-            letter          : '',
-            license         : 'Not specified',
-            licenseUrl      : null,
-            maker           : '',
-            method          : null,
-            name            : '',
-            reason          : '',
-            repository      : null,
-            runnable        : true,
-            sizeLabel       : '',
-            sourceLabel     : '',
-            sourceUrl       : null,
-            version         : '',
-            website         : null,
-            websiteLabel    : 'Not listed'
+            alreadyInstalled : false,
+            description      : '',
+            group            : 'other',
+            iconDataUri      : null,
+            id               : null,
+            letter           : '',
+            license          : 'Not specified',
+            licenseOpens     : false,
+            licenseUrl       : null,
+            maker            : '',
+            method           : null,
+            name             : '',
+            reason           : '',
+            repository       : null,
+            runnable         : true,
+            sizeLabel        : '',
+            sourceArchiveHost: null,
+            sourceLabel      : '',
+            sourceOpens      : false,
+            sourceUrl        : null,
+            version          : '',
+            website          : null,
+            websiteLabel     : 'Not listed',
+            websiteOpens     : false
         }
     }
 
@@ -133,38 +149,66 @@ class AcpGalleryFlow extends Base {
     }
 
     /**
-     * @summary Formats provenance/source metadata for the detail panel.
+     * @summary Formats provenance/source metadata for the detail panel. Links ONLY the repository
+     * URL when its host is opened by the packaged shell (`github.com`); renders binary archive
+     * hosts strictly as plain copyable text and never links a raw archive download URL.
      * @param {Object} [record={}] Gallery or inspected agent record
-     * @returns {{label: String, url: String|null}} Source label and optional safe external URL
+     * @returns {{archiveHost: String|null, label: String, opens: Boolean, url: String|null}}
      */
     static formatSource(record={}) {
-        let candidateUrl = AcpGalleryFlow.isSafeExternalUrl(record?.sourceUrl)
-                ? record.sourceUrl.trim()
-                : (AcpGalleryFlow.isSafeExternalUrl(record?.repository) ? record.repository.trim() : null),
-            sourceKind   = record?.source === 'private' ? 'Private registry' : 'ACP Registry';
+        let repoUrl    = AcpGalleryFlow.isSafeExternalUrl(record?.repository) ? record.repository.trim() : null,
+            archiveUrl = AcpGalleryFlow.isSafeExternalUrl(record?.sourceUrl) ? record.sourceUrl.trim() : null,
+            sourceKind = record?.source === 'private' ? 'Private registry' : 'ACP Registry',
+            archiveHost = null;
 
-        if (candidateUrl) {
+        if (archiveUrl && archiveUrl !== repoUrl) {
             try {
-                let parsed = new URL(candidateUrl);
+                archiveHost = new URL(archiveUrl).hostname
+            } catch {
+                archiveHost = null
+            }
+        }
+
+        if (repoUrl) {
+            try {
+                let parsed = new URL(repoUrl),
+                    opens  = AcpGalleryFlow.isOpenableExternalUrl(repoUrl);
 
                 return {
+                    archiveHost,
                     label: `${parsed.hostname}${parsed.pathname.replace(/\/$/, '')}`,
-                    url  : candidateUrl
+                    opens,
+                    url  : repoUrl
                 }
             } catch {
-                // Fall through to label-only display
+                // Fall through to archive host / package / label-only display
+            }
+        }
+
+        if (archiveHost) {
+            return {
+                archiveHost: null,
+                label      : archiveHost,
+                opens      : false,
+                url        : null
             }
         }
 
         if (record?.packageName) {
-            return {label: `${record.method ? `${record.method}: ` : ''}${record.packageName}`, url: null}
+            return {
+                archiveHost: null,
+                label      : `${record.method ? `${record.method}: ` : ''}${record.packageName}`,
+                opens      : false,
+                url        : null
+            }
         }
 
-        return {label: sourceKind, url: null}
+        return {archiveHost: null, label: sourceKind, opens: false, url: null}
     }
 
     /**
-     * @summary Inspects one ACP agent through the Fleet bridge to enrich detail-panel facts.
+     * @summary Inspects one ACP agent through the Fleet bridge (`probeSize: true`) to enrich
+     * detail-panel facts including binary download size and archive provenance.
      * @param {Object}        [options={}]
      * @param {String}        options.agentId         ACP registry agent id
      * @param {Function|null} [options.bridgeResolver] Optional DI bridge resolver
@@ -179,7 +223,7 @@ class AcpGalleryFlow extends Base {
         }
 
         try {
-            detail = await bridge.inspectAcpRegistryAgent({agentId})
+            detail = await bridge.inspectAcpRegistryAgent({agentId, probeSize: true})
         } catch {
             return null
         }
@@ -189,35 +233,48 @@ class AcpGalleryFlow extends Base {
         }
 
         return {
-            alreadyInstalled       : Boolean(detail.alreadyInstalled),
-            authors                : Array.isArray(detail.authors) ? detail.authors : undefined,
-            currentVersionInstalled: Boolean(detail.currentVersionInstalled),
-            description            : typeof detail.description === 'string' ? detail.description : undefined,
-            freeToStart            : Boolean(detail.freeToStart),
-            group                  : detail.group || undefined,
-            hasChecksum            : Boolean(detail.hasChecksum),
-            installedVersions      : Array.isArray(detail.installedVersions) ? detail.installedVersions : undefined,
-            license                : detail.license ?? null,
-            licenseUrl             : AcpGalleryFlow.isSafeExternalUrl(detail.licenseUrl) ? detail.licenseUrl.trim() : null,
-            method                 : detail.method ?? null,
-            packageName            : detail.packageName ?? null,
-            reason                 : detail.reason ?? null,
-            repository             : AcpGalleryFlow.isSafeExternalUrl(detail.repository) ? detail.repository.trim() : null,
-            runnable               : typeof detail.runnable === 'boolean' ? detail.runnable : undefined,
-            sha256                 : detail.sha256 ?? null,
-            sizeBytes              : Number.isFinite(detail.sizeBytes) ? detail.sizeBytes : null,
-            sizeKnown              : Boolean(detail.sizeKnown),
-            sourceUrl              : AcpGalleryFlow.isSafeExternalUrl(detail.sourceUrl) ? detail.sourceUrl.trim() : null,
-            target                 : detail.target ?? null,
-            version                : typeof detail.version === 'string' && detail.version ? detail.version : undefined,
-            website                : AcpGalleryFlow.isSafeExternalUrl(detail.website) ? detail.website.trim() : null
+            alreadyInstalled: Boolean(detail.alreadyInstalled),
+            authors         : Array.isArray(detail.authors) ? detail.authors : undefined,
+            description     : typeof detail.description === 'string' ? detail.description : undefined,
+            freeToStart     : Boolean(detail.freeToStart),
+            group           : detail.group || undefined,
+            license         : detail.license ?? null,
+            licenseUrl      : AcpGalleryFlow.isSafeExternalUrl(detail.licenseUrl) ? detail.licenseUrl.trim() : null,
+            method          : detail.method ?? null,
+            packageName     : detail.packageName ?? null,
+            reason          : detail.reason ?? null,
+            repository      : AcpGalleryFlow.isSafeExternalUrl(detail.repository) ? detail.repository.trim() : null,
+            runnable        : typeof detail.runnable === 'boolean' ? detail.runnable : undefined,
+            sizeBytes       : Number.isFinite(detail.sizeBytes) ? detail.sizeBytes : null,
+            sizeKnown       : Boolean(detail.sizeKnown),
+            sourceUrl       : AcpGalleryFlow.isSafeExternalUrl(detail.sourceUrl) ? detail.sourceUrl.trim() : null,
+            version         : typeof detail.version === 'string' && detail.version ? detail.version : undefined,
+            website         : AcpGalleryFlow.isSafeExternalUrl(detail.website) ? detail.website.trim() : null
         }
     }
 
     /**
-     * @summary Validates that an external link uses public `https:` without embedded credentials.
+     * @summary Returns whether a URL is opened in the system browser by the packaged shell
+     * (`https:`, no credentials, hostname in {@link EXTERNAL_LINK_HOSTS}).
      * @param {*} value Candidate URL string
-     * @returns {Boolean} True when safe to display as an external link
+     * @returns {Boolean} True when clickable as an anchor in the packaged app
+     */
+    static isOpenableExternalUrl(value) {
+        if (!AcpGalleryFlow.isSafeExternalUrl(value)) {
+            return false
+        }
+
+        try {
+            return EXTERNAL_LINK_HOSTS.includes(new URL(value.trim()).hostname)
+        } catch {
+            return false
+        }
+    }
+
+    /**
+     * @summary Validates that an external URL uses public `https:` without embedded credentials.
+     * @param {*} value Candidate URL string
+     * @returns {Boolean} True when safe to inspect or display
      */
     static isSafeExternalUrl(value) {
         if (typeof value !== 'string' || !value.trim()) {
@@ -302,12 +359,12 @@ class AcpGalleryFlow extends Base {
     }
 
     /**
-     * @summary Fetches one agent's sanitized SVG icon through the Fleet bridge and enforces
-     * client-side SVG sanitization before returning a `data:image/svg+xml` URI.
+     * @summary Fetches one agent's Fleet-sanitized SVG icon data URI through the Fleet bridge and
+     * enforces the `data:image/svg+xml` prefix boundary.
      * @param {Object}        [options={}]
      * @param {String}        options.agentId         ACP registry agent id
      * @param {Function|null} [options.bridgeResolver] Optional DI bridge resolver
-     * @returns {Promise<String|null>} Sanitized SVG `data:` URI, or null for letter fallback
+     * @returns {Promise<String|null>} Validated `data:image/svg+xml` URI, or null for letter fallback
      */
     static async loadIcon({agentId, bridgeResolver=null}={}) {
         let bridge = AddAgentFlow.resolveRegistryBridge(bridgeResolver),
@@ -327,12 +384,12 @@ class AcpGalleryFlow extends Base {
             return null
         }
 
-        return AcpGalleryFlow.sanitizeSvgDataUri(reply.svg || reply.dataUri || null)
+        return AcpGalleryFlow.normalizeIconDataUri(reply.dataUri || null)
     }
 
     /**
      * @summary Normalizes one raw registry agent entry into the `AcpRegistryAgent` model shape,
-     * stripping any raw foreign `icon` URL so only Fleet-cleaned `data:` URIs can ever render.
+     * stripping any raw foreign `icon` URL so only Fleet-cleaned `data:image/svg+xml` URIs render.
      * @param {Object} raw Raw entry from `listAcpRegistryAgents`
      * @returns {Object} Normalized record payload
      */
@@ -345,46 +402,41 @@ class AcpGalleryFlow extends Base {
             maker            = typeof raw.maker === 'string' && raw.maker.trim()
                 ? raw.maker.trim()
                 : authors.join(', '),
-            iconDataUri      = AcpGalleryFlow.sanitizeSvgDataUri(raw.iconSvg || raw.iconDataUri || null);
+            iconDataUri      = AcpGalleryFlow.normalizeIconDataUri(raw.iconDataUri || null);
 
         return {
             alreadyInstalled,
             authors,
-            currentVersionInstalled: Boolean(raw.currentVersionInstalled),
-            description            : typeof raw.description === 'string' ? raw.description.trim() : '',
+            description: typeof raw.description === 'string' ? raw.description.trim() : '',
             freeToStart,
             group,
-            hasChecksum            : Boolean(raw.hasChecksum),
-            hasIcon                : Boolean(raw.hasIcon || iconDataUri || raw.iconPath),
+            hasIcon    : Boolean(raw.hasIcon || iconDataUri),
             iconDataUri,
-            iconPath               : typeof raw.iconPath === 'string' && raw.iconPath.startsWith('/fleet/') ? raw.iconPath : null,
-            id                     : String(raw.id || ''),
-            installedVersions      : Array.isArray(raw.installedVersions) ? raw.installedVersions.map(String) : [],
-            license                : typeof raw.license === 'string' && raw.license.trim() ? raw.license.trim() : null,
-            licenseUrl             : AcpGalleryFlow.isSafeExternalUrl(raw.licenseUrl || raw.license_url)
+            id         : String(raw.id || ''),
+            license    : typeof raw.license === 'string' && raw.license.trim() ? raw.license.trim() : null,
+            licenseUrl : AcpGalleryFlow.isSafeExternalUrl(raw.licenseUrl || raw.license_url)
                 ? String(raw.licenseUrl || raw.license_url).trim()
                 : null,
             maker,
-            method                 : typeof raw.method === 'string' ? raw.method : null,
-            name                   : String(raw.name || raw.id || ''),
-            packageName            : typeof raw.packageName === 'string' ? raw.packageName : null,
-            reason                 : typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim() : null,
-            repository             : AcpGalleryFlow.isSafeExternalUrl(raw.repository) ? raw.repository.trim() : null,
+            method     : typeof raw.method === 'string' ? raw.method : null,
+            name       : String(raw.name || raw.id || ''),
+            packageName: typeof raw.packageName === 'string' ? raw.packageName : null,
+            reason     : typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim() : null,
+            repository : AcpGalleryFlow.isSafeExternalUrl(raw.repository) ? raw.repository.trim() : null,
             runnable,
-            sha256                 : typeof raw.sha256 === 'string' ? raw.sha256 : null,
-            sizeBytes              : Number.isFinite(raw.sizeBytes) ? raw.sizeBytes : null,
-            sizeKnown              : Boolean(raw.sizeKnown),
-            source                 : typeof raw.source === 'string' ? raw.source : 'public',
-            sourceUrl              : AcpGalleryFlow.isSafeExternalUrl(raw.sourceUrl) ? raw.sourceUrl.trim() : null,
-            target                 : typeof raw.target === 'string' ? raw.target : null,
-            version                : typeof raw.version === 'string' ? raw.version : '',
-            website                : AcpGalleryFlow.isSafeExternalUrl(raw.website) ? raw.website.trim() : null
+            sizeBytes  : Number.isFinite(raw.sizeBytes) ? raw.sizeBytes : null,
+            sizeKnown  : Boolean(raw.sizeKnown),
+            source     : typeof raw.source === 'string' ? raw.source : 'public',
+            sourceUrl  : AcpGalleryFlow.isSafeExternalUrl(raw.sourceUrl) ? raw.sourceUrl.trim() : null,
+            version    : typeof raw.version === 'string' ? raw.version : '',
+            website    : AcpGalleryFlow.isSafeExternalUrl(raw.website) ? raw.website.trim() : null
         }
     }
 
     /**
-     * @summary Normalizes a full catalog envelope (from `listAcpRegistryAgents` or test fixtures)
-     * and computes offline/cached banner text when serving a stale or cached snapshot.
+     * @summary Normalizes a full catalog envelope (from `listAcpRegistryAgents` or test fixtures).
+     * Surfaces the offline notice ONLY when `lastError` is non-empty — fresh cached or bundled
+     * snapshots with `lastError: null` are not offline.
      * @param {Object} answer Raw catalog envelope
      * @returns {Object} Normalized catalog object
      */
@@ -396,7 +448,7 @@ class AcpGalleryFlow extends Base {
             source      = typeof answer.source === 'string' ? answer.source : 'live',
             stale       = Boolean(answer.stale),
             lastError   = typeof answer.lastError === 'string' && answer.lastError.trim() ? answer.lastError.trim() : null,
-            isOffline   = Boolean(stale || lastError || source === 'cache' || source === 'bundled'),
+            isOffline   = Boolean(lastError),
             dateLabel   = AcpGalleryFlow.formatCachedDate(fetchedAt),
             offlineLine = '';
 
@@ -419,6 +471,26 @@ class AcpGalleryFlow extends Base {
     }
 
     /**
+     * @summary Enforces the `data:image/svg+xml` prefix boundary for Fleet-cleaned icons so foreign
+     * URLs and CSS-breaking tokens never reach the DOM. SVG sanitization itself runs in the Fleet.
+     * @param {String|null} input Candidate `data:image/svg+xml` URI from Fleet
+     * @returns {String|null} Validated `data:image/svg+xml` URI, or null for letter fallback
+     */
+    static normalizeIconDataUri(input) {
+        if (typeof input !== 'string') {
+            return null
+        }
+
+        let trimmed = input.trim();
+
+        if (!trimmed) {
+            return null
+        }
+
+        return SVG_BASE64_URI_RE.test(trimmed) || SVG_UTF8_URI_RE.test(trimmed) ? trimmed : null
+    }
+
+    /**
      * @summary Projects one gallery record (or null) onto the leaf-complete `selectedAgent` shape
      * stored in the gallery's `Neo.state.Provider`.
      * @param {Object|null} record Selected `AcpRegistryAgent` record or plain object
@@ -429,66 +501,43 @@ class AcpGalleryFlow extends Base {
             return AcpGalleryFlow.blankSelectedAgent()
         }
 
-        let source  = AcpGalleryFlow.formatSource(record),
-            website = AcpGalleryFlow.isSafeExternalUrl(record.website) ? record.website.trim() : null,
+        let source     = AcpGalleryFlow.formatSource(record),
+            licenseUrl = AcpGalleryFlow.isSafeExternalUrl(record.licenseUrl) ? record.licenseUrl.trim() : null,
+            website    = AcpGalleryFlow.isSafeExternalUrl(record.website) ? record.website.trim() : null,
             websiteLabel;
 
         if (website) {
-            try {
-                websiteLabel = new URL(website).hostname.replace(/^www\./, '')
-            } catch {
-                websiteLabel = website
-            }
+            websiteLabel = website.replace(/^https:\/\//, '').replace(/\/$/, '')
         } else {
             websiteLabel = 'Not listed'
         }
 
         return {
-            alreadyInstalled: Boolean(record.alreadyInstalled),
-            description     : record.description || '',
-            group           : record.group || 'other',
-            iconDataUri     : AcpGalleryFlow.sanitizeSvgDataUri(record.iconDataUri),
-            id              : record.id,
-            letter          : AcpGalleryFlow.letterFor(record),
-            license         : record.license || 'Not specified',
-            licenseUrl      : AcpGalleryFlow.isSafeExternalUrl(record.licenseUrl) ? record.licenseUrl.trim() : null,
-            maker           : record.maker || 'Community',
-            method          : record.method || null,
-            name            : record.name || record.id,
-            reason          : record.runnable === false ? (record.reason || 'Not available on this machine') : '',
-            repository      : AcpGalleryFlow.isSafeExternalUrl(record.repository) ? record.repository.trim() : null,
-            runnable        : record.runnable !== false,
-            sizeLabel       : AcpGalleryFlow.formatSize(record),
-            sourceLabel     : source.label,
-            sourceUrl       : source.url,
-            version         : record.version || '',
+            alreadyInstalled : Boolean(record.alreadyInstalled),
+            description      : record.description || '',
+            group            : record.group || 'other',
+            iconDataUri      : AcpGalleryFlow.normalizeIconDataUri(record.iconDataUri),
+            id               : record.id,
+            letter           : AcpGalleryFlow.letterFor(record),
+            license          : record.license || 'Not specified',
+            licenseOpens     : AcpGalleryFlow.isOpenableExternalUrl(licenseUrl),
+            licenseUrl,
+            maker            : record.maker || 'Community',
+            method           : record.method || null,
+            name             : record.name || record.id,
+            reason           : record.runnable === false ? (record.reason || 'Not available on this machine') : '',
+            repository       : AcpGalleryFlow.isSafeExternalUrl(record.repository) ? record.repository.trim() : null,
+            runnable         : record.runnable !== false,
+            sizeLabel        : AcpGalleryFlow.formatSize(record),
+            sourceArchiveHost: source.archiveHost,
+            sourceLabel      : source.label,
+            sourceOpens      : source.opens,
+            sourceUrl        : source.url,
+            version          : record.version || '',
             website,
-            websiteLabel
+            websiteLabel,
+            websiteOpens     : AcpGalleryFlow.isOpenableExternalUrl(website)
         }
-    }
-
-    /**
-     * @summary Defense-in-depth SVG sanitizer converting raw SVG or a `data:image/svg+xml` URI
-     * into a strictly cleaned UTF-8 `data:image/svg+xml;charset=utf-8,...` URI.
-     *
-     * Rejects foreign URLs outright, strips `<script>`, `<foreignObject>`, embedded frames/objects,
-     * `<style>`, `on*` event handler attributes, `javascript:` URLs, and external `http(s):`
-     * references inside SVG. Returns `null` (triggering letter fallback) if nothing drawable remains
-     * or any forbidden pattern survives.
-     * @param {String|null} input Raw SVG markup or `data:image/svg+xml` URI
-     * @returns {String|null} Clean `data:image/svg+xml;charset=utf-8,...` URI, or null
-     */
-    static sanitizeSvgDataUri(input) {
-        return AcpSvgSanitizer.sanitizeDataUri(input)
-    }
-
-    /**
-     * @summary Allowlist-parses and re-serializes raw SVG markup via {@link AgentOS.util.AcpSvgSanitizer}.
-     * @param {String} rawSvg Candidate SVG XML string
-     * @returns {String|null} Canonical cleaned `<svg>...</svg>` string, or null when unsafe or empty
-     */
-    static sanitizeSvgMarkup(rawSvg) {
-        return AcpSvgSanitizer.sanitizeMarkup(rawSvg)
     }
 }
 

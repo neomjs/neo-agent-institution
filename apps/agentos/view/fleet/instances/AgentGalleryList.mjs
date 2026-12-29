@@ -4,11 +4,12 @@ import BaseList       from '../../../../../node_modules/neo.mjs/src/list/Base.mj
 /**
  * @summary Store-bound card gallery list for ACP registry coding agents.
  *
- * Extends `Neo.list.Base` so selection (`Neo.selection.ListModel`), roving tabindex, and arrow-key
+ * Extends `Neo.list.Base` so selection (`Neo.selection.ListModel`), roving tabindex, and keyboard
  * navigation (`Neo.main.addon.Navigator`) stay native to Neo.mjs. Each card renders a Fleet-cleaned
- * SVG icon (`data:image/svg+xml`) or a single-letter fallback, agent name, maker, one-line summary,
- * and an unavailability reason when `!runnable`. Unavailable cards stay visible, greyed, focusable,
- * and carry an accessible name pairing name and state (e.g. `"Goose, not available for Windows"`).
+ * monochrome SVG icon via CSS `mask-image` (or a single-letter fallback), agent name, maker,
+ * one-line summary, and an unavailability reason when `!runnable`. Unavailable cards stay visible,
+ * greyed, focusable, and carry an accessible name pairing name and state
+ * (e.g. `"Goose, not available for Windows"`).
  *
  * @class AgentOS.view.fleet.instances.AgentGalleryList
  * @extends Neo.list.Base
@@ -35,12 +36,6 @@ class AgentGalleryList extends BaseList {
          */
         baseCls: ['fm-agent-gallery-list', 'neo-list'],
         /**
-         * Keep unavailable (`!runnable`) cards focusable and inspectable instead of marking them
-         * `neo-disabled` (which excludes items from navigation).
-         * @member {String} disabledField='__neverDisabled'
-         */
-        disabledField: '__neverDisabled',
-        /**
          * Card content is structured VDOM rather than raw highlighted HTML strings.
          * @member {Boolean} highlightFilterValue=false
          */
@@ -57,21 +52,6 @@ class AgentGalleryList extends BaseList {
      * @member {String} itemRole='option'
      */
     itemRole = 'option'
-
-    /**
-     * @summary Registers grid-friendly horizontal arrow and Space key handling alongside Navigator.
-     * @param {Object} config Component configuration
-     */
-    construct(config) {
-        super.construct(config);
-
-        let me = this;
-
-        me.addDomListeners({
-            keydown: me.onListKeyDown,
-            scope  : me
-        })
-    }
 
     /**
      * @summary Builds the badge VDOM node for installed, free-to-start, or unavailable states.
@@ -96,7 +76,7 @@ class AgentGalleryList extends BaseList {
     }
 
     /**
-     * @summary Renders one gallery card item with accessible name, sanitized SVG or letter icon,
+     * @summary Renders one gallery card item with accessible name, masked SVG or letter icon,
      * name, maker, one-line description, and unavailability reason when applicable.
      * @param {Object} record An {@link AgentOS.model.AcpRegistryAgent} record
      * @returns {Object} List item VDOM descriptor merged onto the `<li>`
@@ -104,10 +84,15 @@ class AgentGalleryList extends BaseList {
     createItemContent(record) {
         let me          = this,
             unavailable = record.runnable === false,
-            safeIconUri = AcpGalleryFlow.sanitizeSvgDataUri(record.iconDataUri),
+            safeIconUri = AcpGalleryFlow.normalizeIconDataUri(record.iconDataUri),
             badge       = me.createBadgeNode(record),
             mediaNode   = safeIconUri
-                ? {tag: 'img', alt: '', 'aria-hidden': 'true', cls: ['fm-gallery-card-icon'], src: safeIconUri}
+                ? {
+                    tag          : 'span',
+                    'aria-hidden': 'true',
+                    cls          : ['fm-gallery-card-icon'],
+                    style        : {'--fm-acp-icon': `url("${safeIconUri}")`}
+                }
                 : {tag: 'span', 'aria-hidden': 'true', cls: ['fm-gallery-card-letter'], text: AcpGalleryFlow.letterFor(record)},
             bodyNodes   = [{
                 cls: ['fm-gallery-card-head'],
@@ -157,45 +142,6 @@ class AgentGalleryList extends BaseList {
         if (first) {
             me.focusIndex = 0;
             me.focus(me.getItemId(me.getRecordId(first)))
-        }
-    }
-
-    /**
-     * @summary Supports Left/Right arrow stepping across grid columns and Space key card selection.
-     * @param {Object} data Serialized DOM keydown event
-     * @protected
-     */
-    onListKeyDown(data) {
-        let me    = this,
-            count = me.store?.getCount() ?? 0,
-            key   = data.key,
-            current, nextIndex, record;
-
-        if (!count || ![' ', 'ArrowLeft', 'ArrowRight'].includes(key)) {
-            return
-        }
-
-        current = Number.isInteger(me.focusIndex) && me.focusIndex >= 0 ? me.focusIndex : 0;
-
-        if (key === ' ') {
-            record = me.store.getAt(current);
-
-            if (record) {
-                me.selectItem(record);
-                me.fire('itemClick', {record})
-            }
-
-            return
-        }
-
-        nextIndex = key === 'ArrowRight'
-            ? Math.min(count - 1, current + 1)
-            : Math.max(0, current - 1);
-
-        if (nextIndex !== current) {
-            record        = me.store.getAt(nextIndex);
-            me.focusIndex = nextIndex;
-            record && me.focus(me.getItemId(me.getRecordId(record)))
         }
     }
 }

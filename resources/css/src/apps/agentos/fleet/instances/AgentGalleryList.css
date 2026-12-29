@@ -84,10 +84,18 @@
     }
 
     .fm-gallery-card-icon {
-        display   : block;
-        height    : 24px;
-        object-fit: contain;
-        width     : 24px;
+        background-color     : var(--fm-ink);
+        display              : block;
+        height               : 24px;
+        mask-image           : var(--fm-acp-icon);
+        mask-position        : center;
+        mask-repeat          : no-repeat;
+        mask-size            : contain;
+        -webkit-mask-image   : var(--fm-acp-icon);
+        -webkit-mask-position: center;
+        -webkit-mask-repeat  : no-repeat;
+        -webkit-mask-size    : contain;
+        width                : 24px;
     }
 
     .fm-gallery-card-letter {
