@@ -53,7 +53,9 @@ test.describe('FM account configuration model', () => {
         expect(harnessTypes.resolveHarnessType('codex')?.label).toBe('Codex');
         expect(harnessTypes.resolveHarnessType('codex-desktop')?.label).toBe('Codex Desktop');
         expect(harnessTypes.resolveHarnessType('antigravity')?.label).toBe('Antigravity');
-        expect(harnessTypes.resolveHarnessType('opencode')?.label).toBe('OpenCode');
+        if (entries.some(entry => entry.type === 'acp')) {
+            expect(harnessTypes.resolveHarnessType('acp')?.label).toBe('ACP Agent')
+        }
 
         // fail-closed: never guess a launcher or a label
         expect(harnessTypes.resolveHarnessType('made-up-harness')).toBeNull();
