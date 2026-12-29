@@ -224,6 +224,90 @@ test('the deployment-state picture lands leaf-complete on the REAL parent provid
     }
 });
 
+test('a switch retires recovery even when the previous roster never answered', async () => {
+    const
+        previousFleet = globalThis.AgentOS?.fleet,
+        parent        = createShellProvider(),
+        cockpit       = Neo.create(FleetCockpit, {stateProvider: {module: CockpitStateProvider, parent}});
+
+    try {
+        await cockpit.refreshPromise;
+
+        const
+            a          = 'fleet-profile:v1:a',
+            b          = 'fleet-profile:v1:b',
+            controller = cockpit.getController(),
+            provider   = cockpit.getStateProvider(),
+            banner     = cockpit.getReference('fleet-spine-banner'),
+            button     = cockpit.getReference('fleet-reconnect-button'),
+            serve      = (profileId, send) => installFleetBridge({profileId, send}),
+            ok         = result => createFleetWireResponse('ok', {result}),
+            fail       = () => createFleetWireResponse('transport-failed', {error: 'read failed'}),
+            at         = Date.now(),
+            picture    = (serviceKey, offset) => ok({
+                state   : 'ok',
+                services: [{serviceKey, startedAt: new Date(at + offset).toISOString()}]
+            }),
+            read       = async (profileId, send) => {
+                serve(profileId, send);
+                await controller.loadDeploymentState()
+            };
+
+        serve(a, fail);
+        await controller.loadRoster();
+        expect(controller.rosterWired).toBe(false);
+        await read(a, () => picture('mc-server', -120000));
+        await read(a, () => picture('mc-server', -30000));
+        serve(a, fail);
+        await controller.loadRoster();
+        expect(provider.getData('planeOutageNote.reason')).toBe('mc-server restarted');
+
+        delete globalThis.AgentOS.fleet;
+        await controller.loadRoster();
+        await read(a, fail);
+        expect(provider.getData('planeOutageNote.reason'), 'a missing bridge is not a switch').toBe('mc-server restarted');
+        expect(controller.planeOutageEpisodes.system.profileId).toBe(a);
+
+        const late = Promise.withResolvers();
+        serve(a, () => late.promise);
+        const pending = controller.loadDeploymentState();
+
+        serve(b, () => ok({capability: {state: 'wired'}, events: []}));
+        const first = controller.loadActivity();
+        expect(provider.getData('planeOutageNote.reason'), 'the first new read retires A').toBeNull();
+        expect(controller.planeOutageEpisodes?.system).toBeUndefined();
+        await first;
+
+        serve(b, () => ok({rows: []}));
+        await controller.loadRoster();
+        late.resolve(picture('mc-server', -10000));
+        await pending;
+
+        expect(controller.rosterProfileId).toBe(b);
+        expect(parent.getData('instanceState')).toBe('ok');
+        expect(banner.hidden).toBe(true);
+        expect(button.hidden).toBe(true);
+        expect(banner.vdom.title).toBeNull();
+        expect(banner.vdom['aria-label']).toBeNull();
+        expect(provider.getData('planeOutageNote')).toEqual({reason: null, recoveredAt: null, startedAt: null});
+        expect(controller.deploymentStateReadInFlight).toBe(0);
+
+        await read(b, () => picture('kb-server', -120000));
+        expect(banner.hidden).toBe(true);
+        await read(b, () => picture('kb-server', -5000));
+        expect(banner.text).toBe('plane recovered');
+        expect(banner.vdom.title).toContain('kb-server restarted');
+        expect(banner.vdom['aria-label']).toBe(banner.vdom.title);
+        expect(button.text).toBe('Dismiss');
+        await controller.onSpineAction();
+        expect(banner.hidden).toBe(true)
+    } finally {
+        cockpit.destroy();
+        parent.destroy();
+        previousFleet === undefined ? delete globalThis.AgentOS.fleet : globalThis.AgentOS.fleet = previousFleet
+    }
+});
+
 test('partial Activity guidance derives once from capability.slots onto banner, Recheck button, stream head, and parent provider, and clears on recovery or instance switch (#706)', async () => {
     const
         previousFleet = globalThis.AgentOS?.fleet,

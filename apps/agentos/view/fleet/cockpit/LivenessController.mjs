@@ -90,6 +90,12 @@ class LivenessController extends ViewerWakeController {
      */
     planeCheck = null
     /**
+     * The shared outage readers' profile. An unnamed shell binds to null on first read.
+     * @member {String|null|undefined} planeReadProfileId
+     * @protected
+     */
+    planeReadProfileId
+    /**
      * The last mapped LIVE roster rows — the vessel-return reconcile source.
      * @member {Object[]|null} lastLiveRows=null
      * @protected

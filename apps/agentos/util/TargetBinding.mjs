@@ -30,6 +30,34 @@ class TargetBinding extends Base {
     }
 
     /**
+     * @summary Bind the three outage sources before taking a read generation. Any one can be
+     * first on the new plane, even if the previous roster never answered.
+     * @param {AgentOS.view.fleet.cockpit.LivenessController} owner The liveness owner.
+     * @param {Object|null|undefined} bridge An absent bridge carries no change of profile.
+     * @returns {String|null} The profile for the read, including the unnamed shell profile.
+     */
+    static bindPlaneReads(owner, bridge) {
+        const profileId = bridge?.profileId ?? null,
+              previous  = owner.planeReadProfileId;
+
+        if (!bridge || previous === profileId) return profileId;
+
+        owner.planeReadProfileId = profileId;
+
+        if (previous !== undefined) {
+            owner.gridReadGeneration++;
+            owner.streamReadGeneration++;
+            owner.deploymentStateReadGeneration++;
+            owner.presenceWiredProfileId = null;
+            owner.a2aWiredProfileId      = null;
+            owner.planeOutageEpisodes    = null;
+            owner.component.getStateProvider().setData({planeOutageNote: FleetAdmission.blankOutageNote()})
+        }
+
+        return profileId
+    }
+
+    /**
      * @summary Retire the roster when the bridge in hand belongs to another profile than the rows
      * the store holds. The store empties and the surface reads `cold` until the new profile
      * answers; the selection reconciles against the emptied store so the inspector never keeps
@@ -49,9 +77,6 @@ class TargetBinding extends Base {
         owner.lastLiveRows           = null;
         owner.rosterWired            = false;
         owner.rosterProfileId        = null;
-        owner.presenceWiredProfileId = null;
-        owner.a2aWiredProfileId      = null;
-        owner.planeOutageEpisodes    = null;
         owner.fleetStartGate         = null;
         owner.rotationRead           = null;
 
@@ -64,7 +89,6 @@ class TargetBinding extends Base {
             gridDegradedReason: null,
             harnessGenerations: HarnessGenerations.blankEnvelope(),
             operatorPresence  : FleetAdmission.operatorPresenceOf(null),
-            planeOutageNote   : FleetAdmission.blankOutageNote(),
             presenceCapability: FleetAdmission.presenceCapabilityOf(null)
         }});
         grid && (grid.adapterState = 'cold');

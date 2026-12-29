@@ -261,7 +261,7 @@ apps/agentos/util/ConfigIntentRoundTrip.mjs
     bb126d8d2699b975233af379a48c0c67c403665d
 
 apps/agentos/util/DeploymentStateRead.mjs
-    94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
+    5d84be772490acc366f3fb9e2b54c481ed3cae11
 
 apps/agentos/util/ExternalPeerRead.mjs
     d30be12f937ea0a06c94f18b0e403c21025d4638
@@ -309,7 +309,7 @@ apps/agentos/util/LivenessCadence.mjs
     b2cf45e6ebbded9f7abf0aff26129af6cb185626
 
 apps/agentos/util/LivenessFeedRead.mjs
-    06781ce5aaac47992cb9a630e04340bf4e00f015
+    78f4a8a058dfa5c478dc3237fac49a8f37336128
 
 apps/agentos/util/MailboxSnapshot.mjs
     e2cab584cd100590386e88d498028a9efcb3289e
@@ -399,7 +399,7 @@ apps/agentos/util/StageWindow.mjs
     3a7d9e3626185ac8020073e9e926b7140a4a0b01
 
 apps/agentos/util/TargetBinding.mjs
-    cbd317e0c41dfd8bf2ebd88f20720ba473a56243
+    0decabb3f087882c08434bbe9d4d70e61078f8f8
 
 apps/agentos/util/Telltale.mjs
     8643f9ab2eca6b946606f6411fa290279516550a
@@ -456,7 +456,7 @@ apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
     b3da51e7ae9e9bfd13c42bca7e317c5afc96f6e4
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    e4fa027a52f60cd50a718ddab0e8f899ecdf5de2
+    ffe7f76fb592b10d238f8d1f26b8d8af1624b14f
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
     4ab8ab5dda1a54d1a53609ec4f39e56fcf323c0b
