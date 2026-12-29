@@ -78,6 +78,9 @@ test.describe('claim-responder workflow caller contract', () => {
             pin          = claim.jobs.respond.uses.split('@')[1],
             doc          = loadYaml(fs.readFileSync(path.join(repoRoot, '.github/workflows/release-held-runs.yml'), 'utf8'));
 
+        const merge = loadYaml(fs.readFileSync(path.join(repoRoot, '.github/workflows/merge-comment.yml'), 'utf8'));
+        expect(merge.jobs.comment.uses).toBe(`neomjs/neo/.github/workflows/merge-comment.yml@${pin}`);
+
         expect(doc.on).toEqual({pull_request_target: {types: ['opened', 'reopened', 'synchronize']}});
         expect(doc.permissions).toEqual({
             actions        : 'write',
@@ -112,6 +115,15 @@ test.describe('claim-responder workflow caller contract', () => {
         expect(respond['runs-on']).toBeUndefined();
         expect(raw).not.toContain('actions/checkout');
         expect(raw).not.toContain('pull_request.head');
+    });
+
+    test('a held pull request needs an accepted issue claim and an explicit return', () => {
+        const guide = fs.readFileSync(contributingPath, 'utf8').replace(/\s+/g, ' ');
+
+        expect(guide).toMatch(/comment `\/claim` on the issue.*?wait for the bot to accept/i);
+        expect(guide).toMatch(/held.*?reserves nothing.*?time alone/i);
+        expect(guide).toMatch(/claim the issue.*?once the bot accepts.*?`\/claim` on the same pull request/i);
+        expect(guide).not.toMatch(/pull request can claim a free ticket|assigns the author of a qualifying pull request/i)
     });
 
     test('CONTRIBUTING.md states the canonical 24-hour claim contract with zero stale 3-day or race rhetoric', () => {
