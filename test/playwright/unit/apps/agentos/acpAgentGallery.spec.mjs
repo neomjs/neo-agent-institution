@@ -75,12 +75,15 @@ test.describe('AgentOS ACP Agent Gallery — store, sanitizer, provider, and for
         // Script-only SVG has no drawable geometry left -> null (letter fallback)
         expect(AcpGalleryFlow.sanitizeSvgDataUri(ONLY_SCRIPT_SVG)).toBeNull();
 
-        // External <image>/<use> hrefs and foreignObject are stripped
-        const withExternal = '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>evil</div></foreignObject><use href="https://evil.example/x.svg"/><rect width="10" height="10"/></svg>';
+        // External <image>/<use> hrefs, foreignObject, weird closing script tags, and nested script tricks are neutralized
+        const withExternal = '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>evil</div></foreignObject><script>bad()</script\t\n bar><use href="https://evil.example/x.svg"/><rect width="10" height="10"/></svg>';
         const cleanExternal = AcpGalleryFlow.sanitizeSvgDataUri(withExternal);
         expect(cleanExternal).not.toBeNull();
-        expect(decodeURIComponent(cleanExternal)).not.toContain('foreignObject');
-        expect(decodeURIComponent(cleanExternal)).not.toContain('evil.example')
+        const decodedExternal = decodeURIComponent(cleanExternal);
+        expect(decodedExternal).not.toContain('foreignObject');
+        expect(decodedExternal).not.toContain('script');
+        expect(decodedExternal).not.toContain('evil.example');
+        expect(decodedExternal).toContain('<rect')
     });
 
     test('accessibleNameFor pairs card name and state (AC-5)', () => {

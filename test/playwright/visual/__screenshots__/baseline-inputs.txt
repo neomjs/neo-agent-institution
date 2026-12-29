@@ -54,7 +54,7 @@ apps/agentos/fleet/fleetWakeStreamConsumer.mjs
     539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
-    0fa2e86bd2017feb157dc8b70cb19e04d868d833
+    8ec9726bfe4d98020b782972276d4c58b3252d0d
 
 apps/agentos/fleet/instanceRosterStorage.mjs
     2e3defe9390396da338044724a6efcf6a0bfe53e
@@ -65,8 +65,11 @@ apps/agentos/fleet/redeemFleetBearerHandshake.mjs
 apps/agentos/index.html
     9ab6324cf458c8002667cd12b4ba1dd928ee33b6
 
+apps/agentos/model/AcpRegistryAgent.mjs
+    96b0588b2715724a40d29812ea6e654e57aadc8f
+
 apps/agentos/model/AgentDefinition.mjs
-    a6396d35412249db4913196f5fe7562aa41385a6
+    28bff4cf39ea14b79e3de5e4b8d9c4a98df10014
 
 apps/agentos/model/CatchUpEntry.mjs
     29fd958061be44385f2c1fcd6548a40d619b0533
@@ -149,6 +152,9 @@ apps/agentos/neo-config.json
 apps/agentos/resources/data/interventions.json
     ceb0e8bb7374eb06441532d163b0ddb4e96e000a
 
+apps/agentos/store/AcpRegistryAgents.mjs
+    63ff0355fac3f55d271d8207f0bc27a6178bd630
+
 apps/agentos/store/AgentDefinitions.mjs
     18ff9f95962b20f6eddf2681bb0ba44158e3421f
 
@@ -227,11 +233,17 @@ apps/agentos/store/SetupSteps.mjs
 apps/agentos/store/ViewerWakeFeed.mjs
     2416a3352de08dc4fa72d503913c6450a6f8dab6
 
+apps/agentos/util/AcpGalleryFlow.mjs
+    ccf6ebd82b2c73407eebdafad24f392239f429eb
+
+apps/agentos/util/AcpSvgSanitizer.mjs
+    113fc9e0349728fac0c8628100e315dd57a115ce
+
 apps/agentos/util/ActivityObserver.mjs
     b4f09987693a90cac0f205c92bc59e9de5fda99c
 
 apps/agentos/util/AddAgentFlow.mjs
-    b3d0d001b1b4f51a91684e72f4b65d50b9b1f018
+    ce2697998291c880973b4ffd315de32a41cda090
 
 apps/agentos/util/AgentCardPresence.mjs
     eb2ad7eebc37c20b3fc401925af1c46cc32e276e
@@ -582,10 +594,22 @@ apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56
 
 apps/agentos/view/fleet/instances/AddAgentForm.mjs
-    78e54a8da01d62bdded1fda21ea43124789fd4bd
+    ca4c58a0e7d4a855c75008a99f424e63945a47cf
 
 apps/agentos/view/fleet/instances/AddAgentFormController.mjs
-    c9b29ea1288836894aedc8ca34f015ac1590dd46
+    4ca20501bb5f129f5119186627b0e6408e775fd9
+
+apps/agentos/view/fleet/instances/AgentGalleryContainer.mjs
+    04a996674e4e52fba530117d1768533cb3f548fa
+
+apps/agentos/view/fleet/instances/AgentGalleryController.mjs
+    9ec0916a734d01a016ecdafd3f4d93759064138f
+
+apps/agentos/view/fleet/instances/AgentGalleryDetailContainer.mjs
+    0faa95c209d87481a799abc5eb0d44f3ec164f98
+
+apps/agentos/view/fleet/instances/AgentGalleryList.mjs
+    186c5a57546273f8395e1d04e264478c81e34353
 
 apps/agentos/view/fleet/instances/ManagerContainer.mjs
     9745356c4b780d28274e2eebc124e58c96a3776f
@@ -765,7 +789,7 @@ resources/css/src/apps/agentos/accounts/List.css
     332909126c83b0a9e90897d0a7f28d8bd45fb893
 
 resources/css/src/apps/agentos/accounts/Panel.css
-    47787cbaf110570bae2f83be018e6a4a78ac36f5
+    f749405922cc43e7ef9a52530945dc8a16188586
 
 resources/css/src/apps/agentos/fleet/activity/ActorChipComponent.css
     47e94dd971aeeecff6eaa0ffdc6d615fbba84e14
@@ -840,7 +864,13 @@ resources/css/src/apps/agentos/fleet/health/SwatchComponent.css
     955b23bc1cceaf8dd716d8296ccc28790982973c
 
 resources/css/src/apps/agentos/fleet/instances/AddAgentForm.css
-    56ab29b5258cec79536a955a0b4ef67a40708e10
+    511c3a19fa1e3bc95f387a9fea833681c38d04ff
+
+resources/css/src/apps/agentos/fleet/instances/AgentGalleryContainer.css
+    18a93febdd8595aadec3089f48eabb33b8d265ab
+
+resources/css/src/apps/agentos/fleet/instances/AgentGalleryList.css
+    ed0f7c5c55eb0921fd858104e83c8d3f55481496
 
 resources/css/src/apps/agentos/fleet/instances/ManagerContainer.css
     00db812cf0d580d1be0a186badc1e8c9dfdad4bc

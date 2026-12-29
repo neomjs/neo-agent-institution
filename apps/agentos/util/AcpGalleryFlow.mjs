@@ -1,5 +1,6 @@
-import AddAgentFlow from './AddAgentFlow.mjs';
-import Base         from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import AcpSvgSanitizer from './AcpSvgSanitizer.mjs';
+import AddAgentFlow    from './AddAgentFlow.mjs';
+import Base            from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 
 const
     DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
@@ -7,18 +8,7 @@ const
         month   : 'short',
         timeZone: 'UTC',
         year    : 'numeric'
-    }),
-    DRAWABLE_SVG_TAG_RE  = /<(?:path|circle|ellipse|rect|polygon|polyline|line|g|text|use)\b/i,
-    EVENT_ATTR_RE        = /\s+on[a-z][a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
-    EXTERNAL_REF_ATTR_RE = /\s+(?:xlink:)?href\s*=\s*(?:"\s*(?:https?:|\/\/|javascript:|vbscript:|data:)[^"]*"|'\s*(?:https?:|\/\/|javascript:|vbscript:|data:)[^']*'|(?:https?:|\/\/|javascript:|vbscript:|data:)[^\s>]+)/gi,
-    EXTERNAL_STYLE_RE    = /url\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:)[^)]*\)/gi,
-    FORBIDDEN_BLOCK_RE    = /<(?:script|foreignobject|iframe|object|embed|style|link|meta|base|audio|video|animate|set|handler|listener|image|feimage)\b[^>]*>[\s\S]*?<\/(?:script|foreignobject|iframe|object|embed|style|link|meta|base|audio|video|animate|set|handler|listener|image|feimage)\s*>/gi,
-    FORBIDDEN_SELF_RE     = /<(?:script|foreignobject|iframe|object|embed|style|link|meta|base|audio|video|animate|set|handler|listener|image|feimage)\b[^>]*\/?>/gi,
-    FORBIDDEN_RESIDUAL_RE = /<(?:script|foreignobject|iframe|object|embed|style|link|meta|base|audio|video|animate|set|handler|listener|image|feimage)\b|javascript:|vbscript:|\son[a-z]+\s*=/i,
-    MAX_SVG_CHARS        = 131072,
-    PROCESSING_DECL_RE   = /<\?xml-stylesheet[\s\S]*?\?>|<!DOCTYPE[\s\S]*?>|<!ENTITY[\s\S]*?>/gi,
-    SVG_DATA_URI_PREFIX  = /^data:image\/svg\+xml(?:\s*;\s*charset=utf-?8)?(\s*;\s*base64)?,(.*)$/i,
-    SVG_ROOT_RE          = /^<svg\b[^>]*>[\s\S]*<\/svg>$/i;
+    });
 
 /**
  * @summary Pure bridge, normalization, formatting, and defense-in-depth SVG sanitization utilities
@@ -489,69 +479,16 @@ class AcpGalleryFlow extends Base {
      * @returns {String|null} Clean `data:image/svg+xml;charset=utf-8,...` URI, or null
      */
     static sanitizeSvgDataUri(input) {
-        if (typeof input !== 'string' || !input.trim() || input.length > MAX_SVG_CHARS * 2) {
-            return null
-        }
-
-        let trimmed = input.trim(),
-            rawSvg  = null,
-            match   = trimmed.match(SVG_DATA_URI_PREFIX);
-
-        if (match) {
-            let isBase64 = Boolean(match[1]),
-                payload  = match[2] || '';
-
-            try {
-                rawSvg = isBase64 ? globalThis.atob(payload) : decodeURIComponent(payload)
-            } catch {
-                return null
-            }
-        } else if (trimmed.startsWith('<')) {
-            rawSvg = trimmed
-        } else {
-            // Foreign http(s) URLs or unknown schemes are refused outright
-            return null
-        }
-
-        let cleaned = AcpGalleryFlow.sanitizeSvgMarkup(rawSvg);
-
-        return cleaned ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleaned)}` : null
+        return AcpSvgSanitizer.sanitizeDataUri(input)
     }
 
     /**
-     * @summary Strips active content, event handlers, and external references from raw SVG markup.
+     * @summary Allowlist-parses and re-serializes raw SVG markup via {@link AgentOS.util.AcpSvgSanitizer}.
      * @param {String} rawSvg Candidate SVG XML string
-     * @returns {String|null} Cleaned `<svg>...</svg>` string, or null when unsafe or empty
+     * @returns {String|null} Canonical cleaned `<svg>...</svg>` string, or null when unsafe or empty
      */
     static sanitizeSvgMarkup(rawSvg) {
-        if (typeof rawSvg !== 'string' || rawSvg.length === 0 || rawSvg.length > MAX_SVG_CHARS) {
-            return null
-        }
-
-        let cleaned = rawSvg
-            .replace(/^\uFEFF/, '')
-            .replace(/<!--[\s\S]*?-->/g, '')
-            .replace(PROCESSING_DECL_RE, '')
-            .replace(FORBIDDEN_BLOCK_RE, '')
-            .replace(FORBIDDEN_SELF_RE, '')
-            .replace(EVENT_ATTR_RE, '')
-            .replace(EXTERNAL_REF_ATTR_RE, '')
-            .replace(EXTERNAL_STYLE_RE, 'none')
-            .trim();
-
-        if (!SVG_ROOT_RE.test(cleaned)) {
-            return null
-        }
-
-        if (FORBIDDEN_RESIDUAL_RE.test(cleaned)) {
-            return null
-        }
-
-        if (!DRAWABLE_SVG_TAG_RE.test(cleaned)) {
-            return null
-        }
-
-        return cleaned
+        return AcpSvgSanitizer.sanitizeMarkup(rawSvg)
     }
 }
 
