@@ -189,10 +189,10 @@ test.describe('AgentOS ACP Agent Gallery (#1380)', () => {
         await expect(detail.locator('.fm-gallery-detail-facts')).toContainText('27.1 MB');
         await expect(detail.locator('.fm-gallery-detail-facts')).toContainText('downloads.cursor.com');
 
-        // RA-6: non-github Website/License and binary archive host render as copyable text, zero <a> anchors on Cursor
+        // Non-github Website/License and binary archive host render as copyable text, zero <a> anchors on Cursor
         await expect(detail.locator('.fm-gallery-detail-facts a')).toHaveCount(0);
 
-        // RA-5 & RA-8c: inspect fired ONCE with probeSize: true
+        // Inspect fires once with probeSize: true so download size resolves on demand
         const calls = await readAcpGalleryBridgeCalls(page);
         expect(calls.inspect).toEqual([{agentId: 'cursor', probeSize: true}]);
 
@@ -208,7 +208,7 @@ test.describe('AgentOS ACP Agent Gallery (#1380)', () => {
         await expect(form.locator('.fm-add-acp-choice')).toBeVisible();
         await expect(form.locator('.fm-add-acp-choice-name')).toHaveText('Cursor');
         await expect(form.locator('.fm-add-acp-choice-meta')).toContainText('v2026.12.23');
-        // RA-3: AddAgentForm banner icon uses CSS mask, never <img>
+        // AddAgentForm banner icon uses CSS mask, never <img>
         await expect(form.locator('.fm-add-acp-choice-icon')).toBeVisible();
         await expect(form.locator('.fm-add-acp-choice img')).toHaveCount(0);
 
@@ -237,7 +237,7 @@ test.describe('AgentOS ACP Agent Gallery (#1380)', () => {
         await expect(detail.locator('.fm-gallery-detail-name')).toHaveText('VT Code');
         await assertDetailAndCtaInViewport(page, '1280x800 last card');
 
-        // RA-6 check on VT Code (github.com repository + license + website -> clickable <a>)
+        // VT Code (github.com repository + license + website) renders clickable <a> anchors
         await expect(detail.locator('.fm-gallery-detail-facts a')).toHaveCount(3);
 
         // 3. Mobile (390x844) — first card
