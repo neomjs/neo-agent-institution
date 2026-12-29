@@ -18,6 +18,7 @@ import FleetInstances from '../../../../../apps/agentos/store/FleetInstances.mjs
 import AddAgentFlow         from '../../../../../apps/agentos/util/AddAgentFlow.mjs';
 import PlaneAdmission       from '../../../../../apps/agentos/util/PlaneAdmission.mjs';
 import {installFleetBridge} from '../../../../../apps/agentos/fleet/installFleetBridge.mjs';
+import {listHarnessProducts} from '../../../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 const CREDENTIAL = 'github_pat_11TESTSECRET_shouldNeverEscape';
 
@@ -473,7 +474,9 @@ test.describe('AgentOS.view.fleet.instances.AddAgentForm — flow wiring + the c
             selected = row => row.items.filter(item => item.cls.includes('is-selected')).map(item => item.text);
 
         // one chip per product in the Brain's catalog, never one per harness type
-        expect(products.map(item => item.text)).toEqual(['Codex', 'Claude', 'OpenCode', 'Kimi Code', 'Antigravity', 'Native']);
+        const expectedLabels = listHarnessProducts().map(item => item.label);
+        expect(products.map(item => item.text)).toEqual(expectedLabels);
+        expect(expectedLabels).toEqual(expect.arrayContaining(['Codex', 'Claude', 'Antigravity', 'Native']));
 
         // the first product's first type is seated: Codex on the command line
         expect(form.harnessType).toBe('codex');
@@ -490,8 +493,8 @@ test.describe('AgentOS.view.fleet.instances.AddAgentForm — flow wiring + the c
         expect(selected(runsAs)).toEqual(['App']);
 
         // a single-type product hides the run-mode row
-        form.onProductChipClick({component: chip(form.getReference('product-row'), 'product', 'kimi-code')});
-        expect(form.harnessType).toBe('kimi-code');
+        form.onProductChipClick({component: chip(form.getReference('product-row'), 'product', 'antigravity')});
+        expect(form.harnessType).toBe('antigravity');
         expect(runsAs.hidden).toBe(true);
 
         form.destroy()
