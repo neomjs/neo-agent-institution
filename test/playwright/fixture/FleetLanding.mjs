@@ -80,8 +80,36 @@ class FleetLanding extends Base {
          * One `/fleet/probe` plane-admission envelope to land as the owner's answer, `{snapshot}`.
          * @member {Object|null} planeAdmission_=null
          */
-        planeAdmission_: {[isDescriptor]: true, value: null, isEqual: () => false}
+        planeAdmission_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
+         * ACP gallery fixture `{catalog, icons?, inspectDetails?, delayCatalog?}` served through
+         * `AgentOS.fleet.registryBridge` (`listAcpRegistryAgents`, `inspectAcpRegistryAgent`,
+         * `getAcpRegistryIcon`) and pushed into any mounted `AddAgentForm`.
+         * @member {Object|null} acpGallery_=null
+         */
+        acpGallery_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
+         * Resolves a pending delayed `listAcpRegistryAgents` call armed via `acpGallery.delayCatalog`.
+         * @member {Boolean|null} releaseAcpGallery_=null
+         */
+        releaseAcpGallery_: {[isDescriptor]: true, value: null, isEqual: () => false}
     }
+
+    /**
+     * Recorded `listAcpRegistryAgents` call params on the landed ACP gallery bridge.
+     * @member {Array<Object|null>} acpCatalogCalls=[]
+     */
+    acpCatalogCalls = []
+    /**
+     * Recorded `inspectAcpRegistryAgent` call params on the landed ACP gallery bridge.
+     * @member {Array<Object|null>} acpInspectCalls=[]
+     */
+    acpInspectCalls = []
+    /**
+     * Resolver callback for a delayed `listAcpRegistryAgents` promise, or null.
+     * @member {Function|null} pendingAcpGalleryResolve=null
+     */
+    pendingAcpGalleryResolve = null
 
     /**
      * The params of every read the mailbox answered, in order; `null` for a read that passed none.
@@ -151,6 +179,25 @@ class FleetLanding extends Base {
         const provider = Neo.manager.Component.findFirst('className', 'AgentOS.view.Viewport')?.getStateProvider();
 
         return provider ? Object.fromEntries(['dataRoot', 'decisions', 'manualActions', 'planeId', 'preset', 'runId'].map(key => [key, provider.getData(`setupRun.${key}`)])) : null
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetAcpGallery(value) {
+        value && this.landAcpGallery(value)
+    }
+
+    /**
+     * @param {Boolean|null} value
+     */
+    afterSetReleaseAcpGallery(value) {
+        if (value && typeof this.pendingAcpGalleryResolve === 'function') {
+            const resolve = this.pendingAcpGalleryResolve;
+
+            this.pendingAcpGalleryResolve = null;
+            resolve()
+        }
     }
 
     /**
@@ -231,6 +278,80 @@ class FleetLanding extends Base {
      */
     afterSetTasks(value) {
         value && this.landTasks(value.snapshot)
+    }
+
+    /**
+     * @summary Wires `listAcpRegistryAgents`, `inspectAcpRegistryAgent`, and `getAcpRegistryIcon`
+     * onto `AgentOS.fleet.registryBridge` from a test-owned catalog + inspect + icon map. When
+     * `delayCatalog` is false, also pushes the catalog into any already-mounted `AddAgentForm`.
+     * @param {Object} data
+     * @param {Object} data.catalog `listAcpRegistryAgents` envelope (`{agents, fetchedAt, source, stale, lastError}`)
+     * @param {Boolean} [data.delayCatalog=false] Hold `listAcpRegistryAgents` until `releaseAcpGallery` is set
+     * @param {Object} [data.icons={}] Map of agentId -> `getAcpRegistryIcon` envelope
+     * @param {Object} [data.inspectDetails={}] Map of agentId -> `{sizeBytes, sizeKnown, sourceUrl}`
+     */
+    landAcpGallery({catalog, delayCatalog = false, icons = {}, inspectDetails = {}} = {}) {
+        const
+            me       = this,
+            bridge   = AgentOS.fleet?.registryBridge,
+            byId     = new Map((catalog?.agents ?? []).map(agent => [agent.id, agent])),
+            existing = bridge ?? {};
+
+        me.acpCatalogCalls          = [];
+        me.acpInspectCalls          = [];
+        me.pendingAcpGalleryResolve = null;
+
+        let catalogGate = null;
+
+        if (delayCatalog) {
+            catalogGate = new Promise(resolve => {
+                me.pendingAcpGalleryResolve = resolve
+            })
+        }
+
+        (AgentOS.fleet ??= {}).registryBridge = {
+            ...existing,
+            profileId              : existing.profileId ?? null,
+            listAcpRegistryAgents  : async params => {
+                me.acpCatalogCalls.push(params ?? null);
+
+                if (catalogGate) {
+                    await catalogGate
+                }
+
+                return structuredClone(catalog)
+            },
+            inspectAcpRegistryAgent: async ({agentId, probeSize = false} = {}) => {
+                me.acpInspectCalls.push({agentId: agentId ?? null, probeSize: Boolean(probeSize)});
+
+                const agent  = byId.get(agentId),
+                      detail = inspectDetails[agentId] ?? {sizeBytes: null, sizeKnown: false, sourceUrl: null};
+
+                return agent
+                    ? {
+                        agentId  : agent.id,
+                        found    : true,
+                        ...structuredClone(agent),
+                        sizeBytes: probeSize ? detail.sizeBytes : null,
+                        sizeKnown: probeSize ? Boolean(detail.sizeKnown) : false,
+                        sourceUrl: detail.sourceUrl
+                    }
+                    : {agentId: agentId ?? '', found: false}
+            },
+            getAcpRegistryIcon     : async ({agentId} = {}) => {
+                const reply = icons[agentId];
+
+                return reply ? structuredClone(reply) : {agentId: agentId ?? '', available: false, reason: 'no-icon'}
+            }
+        };
+
+        if (!delayCatalog) {
+            for (const component of Neo.manager.Component.items) {
+                if (component?.ntype === 'fm-add-agent-form' && !component.isDestroyed) {
+                    component.applyGalleryCatalog(catalog)
+                }
+            }
+        }
     }
 
     /**

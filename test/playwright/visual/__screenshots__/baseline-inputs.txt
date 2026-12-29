@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    0a67fce686de9ad7663ea6b09cf1f6d3637cd74f
+    4b8f9d23ce523e177cb7edff895d0f8ee0be529f
 
 apps/agentos/CARD-CONTRACT.md
     f2c5b97a8a32db9a7180316c8483a7d6776caaf4
@@ -65,8 +65,11 @@ apps/agentos/fleet/redeemFleetBearerHandshake.mjs
 apps/agentos/index.html
     9ab6324cf458c8002667cd12b4ba1dd928ee33b6
 
+apps/agentos/model/AcpRegistryAgent.mjs
+    66c52e3a2155d2c336aa6bf72e9bec649376f9ad
+
 apps/agentos/model/AgentDefinition.mjs
-    a6396d35412249db4913196f5fe7562aa41385a6
+    28bff4cf39ea14b79e3de5e4b8d9c4a98df10014
 
 apps/agentos/model/CatchUpEntry.mjs
     29fd958061be44385f2c1fcd6548a40d619b0533
@@ -149,6 +152,9 @@ apps/agentos/neo-config.json
 apps/agentos/resources/data/interventions.json
     ceb0e8bb7374eb06441532d163b0ddb4e96e000a
 
+apps/agentos/store/AcpRegistryAgents.mjs
+    63ff0355fac3f55d271d8207f0bc27a6178bd630
+
 apps/agentos/store/AgentDefinitions.mjs
     18ff9f95962b20f6eddf2681bb0ba44158e3421f
 
@@ -227,11 +233,14 @@ apps/agentos/store/SetupSteps.mjs
 apps/agentos/store/ViewerWakeFeed.mjs
     2416a3352de08dc4fa72d503913c6450a6f8dab6
 
+apps/agentos/util/AcpGalleryFlow.mjs
+    2bf38705ca35144a7080c44fcbd9ab79c04aac39
+
 apps/agentos/util/ActivityObserver.mjs
     b4f09987693a90cac0f205c92bc59e9de5fda99c
 
 apps/agentos/util/AddAgentFlow.mjs
-    b3d0d001b1b4f51a91684e72f4b65d50b9b1f018
+    ce2697998291c880973b4ffd315de32a41cda090
 
 apps/agentos/util/AgentCardPresence.mjs
     eb2ad7eebc37c20b3fc401925af1c46cc32e276e
@@ -582,10 +591,22 @@ apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56
 
 apps/agentos/view/fleet/instances/AddAgentForm.mjs
-    78e54a8da01d62bdded1fda21ea43124789fd4bd
+    ca4c58a0e7d4a855c75008a99f424e63945a47cf
 
 apps/agentos/view/fleet/instances/AddAgentFormController.mjs
-    c9b29ea1288836894aedc8ca34f015ac1590dd46
+    9d1cd43c503f511af071570c613ce05bca0c051b
+
+apps/agentos/view/fleet/instances/AgentGalleryContainer.mjs
+    9b69354620ccbeb7fea4e0183e4cf48362bf4340
+
+apps/agentos/view/fleet/instances/AgentGalleryController.mjs
+    6eeb5840fae5d22b93c3ff44aa6b6e8f126bcc58
+
+apps/agentos/view/fleet/instances/AgentGalleryDetailContainer.mjs
+    f48da2e82c92324541e1be360d7f61e8fc153843
+
+apps/agentos/view/fleet/instances/AgentGalleryList.mjs
+    d40a20de5c61ffac3e987b1a9eb264ad129e8b3a
 
 apps/agentos/view/fleet/instances/ManagerContainer.mjs
     9745356c4b780d28274e2eebc124e58c96a3776f
@@ -765,7 +786,7 @@ resources/css/src/apps/agentos/accounts/List.css
     332909126c83b0a9e90897d0a7f28d8bd45fb893
 
 resources/css/src/apps/agentos/accounts/Panel.css
-    47787cbaf110570bae2f83be018e6a4a78ac36f5
+    f749405922cc43e7ef9a52530945dc8a16188586
 
 resources/css/src/apps/agentos/fleet/activity/ActorChipComponent.css
     47e94dd971aeeecff6eaa0ffdc6d615fbba84e14
@@ -840,7 +861,13 @@ resources/css/src/apps/agentos/fleet/health/SwatchComponent.css
     955b23bc1cceaf8dd716d8296ccc28790982973c
 
 resources/css/src/apps/agentos/fleet/instances/AddAgentForm.css
-    56ab29b5258cec79536a955a0b4ef67a40708e10
+    42fd789d946c52ff6ded426e9880abdc1ce716d6
+
+resources/css/src/apps/agentos/fleet/instances/AgentGalleryContainer.css
+    33e1c5d0455040a4299edc25466946a6b08419b8
+
+resources/css/src/apps/agentos/fleet/instances/AgentGalleryList.css
+    a9cba09ac054b41b573a43f6e28987de002a3da0
 
 resources/css/src/apps/agentos/fleet/instances/ManagerContainer.css
     00db812cf0d580d1be0a186badc1e8c9dfdad4bc
@@ -1083,19 +1110,19 @@ test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
-    ecbfca15d8c9792b8911a60270515973eb32cce2
+    b86646cc6bcaa8a805e20da7fe833d1f8897494f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280x800.png
     92981f0d94f869135b6313cf5d94af38cbe8b841
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
-    52b7e3b1c59ec84039f822c6bb9a46c64df90627
+    6a26a7d49675245f4bdeb6422d5ee8731d988d88
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1280x800.png
     78b2758b7ccf684ef3940893787024d5e31b9531
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1000x640.png
-    49ebf59197e73eecb79cc706adc0b9a47c817a0d
+    3c6dc3ba7ef21c9c5e13d4b3db4053f126a8531f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1280x800.png
     fd1d97efb28e5fc50cb14f4c63c79f8dfd39fba3
@@ -1107,16 +1134,16 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/activity-stre
     f6003f2b16856b25d32b8259099e08d9084f55ef
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-11-candidates-light.png
-    0ca3dba914c8221b74f88f2ceb64f0fce960dd4c
+    13ea69729ba1d70d914e01a9d1ae53a85e4e7331
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-11-candidates.png
-    cd2344c07f503d5dd8f4fdc597e1467faab0f9a6
+    45b7e771bce4829e3c57e1725aa078c1727b594b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-candidates.png
-    8c4174c9bcf73e3b97f3c449b10e208a0c5676ac
+    87a6e66a65c6aaef88cda9b094afbbb504f82606
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-unavailable.png
-    6d07dcda32c9737a435e89976e7e79ee6dfdebda
+    2a4570e2103a18e9b78c712afd90a5df6c52bb3f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-account-changed.png
     77e0619a9dbc1d8a1fcbf9147f5df1ed93a5c7b2
@@ -1374,7 +1401,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-activity
     63c48ccea24c2e569085025ca206f15b8881e84f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-add-agent.png
-    87013bf8ee85db5c8028b606139192be5768d6a3
+    431626aa541b326d317898b625b861d8a95ec6d9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-agent-detail.png
     2e3cc2862cadef845122720a42cd748ad1260fe1

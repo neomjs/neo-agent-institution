@@ -26,6 +26,14 @@ class AgentDefinition extends Model {
          * @member {Object[]} fields
          */
         fields: [{
+            name        : 'acpAgent',
+            type        : 'String',
+            defaultValue: null
+        }, {
+            name        : 'acpVersion',
+            type        : 'String',
+            defaultValue: null
+        }, {
             name: 'id',
             type: 'String'
         }, {

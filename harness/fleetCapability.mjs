@@ -53,7 +53,7 @@ export function projectPublicAgentIntent(intent) {
 
     const declared = {};
 
-    for (const key of ['forge', 'forgeHost', 'memoryImport']) {
+    for (const key of ['acpAgent', 'acpVersion', 'forge', 'forgeHost', 'memoryImport']) {
         if (Object.hasOwn(intent, key)) {
             if (typeof intent[key] !== 'string' || !intent[key].trim()) return null;
 

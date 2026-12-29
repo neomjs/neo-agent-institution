@@ -1,0 +1,346 @@
+/* The ACP coding-agent gallery container + detail panel: responsive layout that shows cards beside
+   the selected detail panel on desktop and stacks cleanly on narrow/phone viewports, using cockpit
+   --fm-* tokens exclusively so both dark and light skins read cleanly without per-theme overrides. */
+.fm-agent-gallery {
+    color          : var(--fm-ink);
+    container-type : inline-size;
+    display        : flex;
+    flex-direction : column;
+    gap            : var(--fm-space-2);
+    min-width      : 0;
+    overflow       : visible;
+    width          : 100%;
+
+    .fm-gallery-head {
+        gap: var(--fm-space-2);
+    }
+
+    .neo-button.fm-gallery-skip {
+        --neo-button-background-color        : var(--fm-panel-2);
+        --neo-button-background-color-active : color-mix(in srgb, var(--fm-signal) 14%, var(--fm-panel-2));
+        --neo-button-background-color-hover  : color-mix(in srgb, var(--fm-signal) 8%, var(--fm-panel-2));
+        --neo-button-background-image        : none;
+        --neo-button-border                  : 1px solid var(--fm-line);
+        --neo-button-border-active           : 1px solid var(--fm-signal);
+        --neo-button-border-hover            : 1px solid var(--fm-signal);
+        --neo-button-border-radius           : 6px;
+        --neo-button-color                   : var(--fm-ink);
+        --neo-button-color-active            : var(--fm-ink);
+        --neo-button-color-hover             : var(--fm-ink);
+        --neo-button-ghost-background-color  : var(--fm-panel-2);
+        --neo-button-ghost-border            : 1px solid var(--fm-line);
+        --neo-button-ghost-border-hover      : 1px solid var(--fm-signal);
+        --neo-button-ghost-border-pressed    : 1px solid var(--fm-signal);
+        --neo-button-margin                  : 0;
+        background                           : var(--fm-panel-2);
+        border                               : 1px solid var(--fm-line);
+        border-radius                        : 6px;
+        color                                : var(--fm-ink);
+        margin-left                          : auto;
+        min-height                           : 28px;
+        padding                              : 3px 10px;
+
+        &:hover {
+            background  : color-mix(in srgb, var(--fm-signal) 8%, var(--fm-panel-2));
+            border-color: var(--fm-signal);
+        }
+
+        &:focus-visible {
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--fm-signal) 35%, transparent);
+            outline   : none;
+        }
+
+        .neo-button-text {
+            color      : inherit;
+            font       : var(--fm-text-detail);
+            font-weight: 500;
+        }
+    }
+
+    .fm-gallery-count {
+        color: var(--fm-ink-dim);
+        font : var(--fm-text-detail);
+    }
+
+    .fm-gallery-offline {
+        background   : color-mix(in srgb, var(--fm-state-idle) 12%, var(--fm-panel-2));
+        border       : 1px solid color-mix(in srgb, var(--fm-state-idle) 45%, var(--fm-line));
+        border-radius: 6px;
+        color        : var(--fm-ink);
+        font         : var(--fm-text-detail);
+        padding      : var(--fm-space-1) var(--fm-space-2);
+    }
+
+    .fm-gallery-search {
+        margin: 0;
+        width : 100%;
+    }
+
+    .fm-gallery-body {
+        align-items: flex-start;
+        display    : flex;
+        flex-flow  : row nowrap;
+        gap        : var(--fm-space-3);
+        min-width  : 0;
+        overflow   : visible;
+        width      : 100%;
+    }
+
+    .fm-gallery-list-wrap {
+        flex     : 1 1 auto;
+        min-width: 0;
+        overflow : visible;
+    }
+
+    .fm-gallery-empty {
+        background   : var(--fm-panel-2);
+        border       : 1px dashed var(--fm-line);
+        border-radius: 8px;
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-body);
+        padding      : var(--fm-space-4);
+        text-align   : center;
+    }
+
+    .fm-agent-gallery-detail {
+        background    : var(--fm-panel-2);
+        border        : 1px solid var(--fm-line);
+        border-radius : 8px;
+        box-sizing    : border-box;
+        display       : flex;
+        flex          : 0 0 264px;
+        flex-direction: column;
+        gap           : var(--fm-space-2);
+        max-height    : calc(100vh - 140px);
+        max-width     : 264px;
+        min-width     : 0;
+        overflow-x    : hidden;
+        overflow-y    : auto;
+        padding       : var(--fm-space-3);
+        position      : sticky;
+        top           : var(--fm-space-2);
+        width         : 264px;
+    }
+
+    .fm-gallery-detail-head {
+        gap: var(--fm-space-2);
+    }
+
+    .fm-gallery-detail-media {
+        align-items    : center;
+        background     : var(--fm-panel);
+        border         : 1px solid var(--fm-line);
+        border-radius  : 8px;
+        display        : flex;
+        flex           : none;
+        height         : 44px;
+        justify-content: center;
+        overflow       : hidden;
+        width          : 44px;
+    }
+
+    .fm-gallery-detail-icon {
+        background-color     : var(--fm-ink);
+        display              : block;
+        height               : 28px;
+        mask-image           : var(--fm-acp-icon);
+        mask-position        : center;
+        mask-repeat          : no-repeat;
+        mask-size            : contain;
+        -webkit-mask-image   : var(--fm-acp-icon);
+        -webkit-mask-position: center;
+        -webkit-mask-repeat  : no-repeat;
+        -webkit-mask-size    : contain;
+        width                : 28px;
+    }
+
+    .fm-gallery-detail-letter {
+        color      : var(--fm-signal);
+        font       : var(--fm-text-display);
+        line-height: 1;
+    }
+
+    .fm-gallery-detail-titles {
+        gap      : 2px;
+        min-width: 0;
+    }
+
+    .fm-gallery-detail-name {
+        color: var(--fm-ink);
+        font : var(--fm-text-display);
+    }
+
+    .fm-gallery-detail-maker {
+        color: var(--fm-ink-dim);
+        font : var(--fm-text-detail);
+    }
+
+    .fm-gallery-detail-desc {
+        color: var(--fm-ink);
+        font : var(--fm-text-body);
+    }
+
+    .fm-gallery-detail-unavailable {
+        background   : color-mix(in srgb, var(--fm-state-limited) 12%, var(--fm-panel));
+        border       : 1px solid color-mix(in srgb, var(--fm-state-limited) 45%, var(--fm-line));
+        border-radius: 6px;
+        color        : var(--fm-state-limited);
+        font         : var(--fm-text-detail);
+        font-weight  : 600;
+        padding      : var(--fm-space-1) var(--fm-space-2);
+    }
+
+    .fm-gallery-detail-actions {
+        gap: var(--fm-space-2);
+    }
+
+    /* Primary gallery CTA carries the Fleet Manager fm-fleet-start signal idiom (button hierarchy D1),
+       given full-width emphasis and stronger border/fill weight so it reads unambiguously as an action
+       button rather than an Installed/Free status chip. */
+    .neo-button.fm-gallery-cta {
+        --neo-button-background-color        : color-mix(in srgb, var(--fm-signal) 22%, var(--fm-panel));
+        --neo-button-background-color-active : color-mix(in srgb, var(--fm-signal) 34%, var(--fm-panel));
+        --neo-button-background-color-hover  : color-mix(in srgb, var(--fm-signal) 30%, var(--fm-panel));
+        --neo-button-background-image        : none;
+        --neo-button-border                  : 1.5px solid var(--fm-signal);
+        --neo-button-border-active           : 1.5px solid var(--fm-signal);
+        --neo-button-border-hover            : 1.5px solid var(--fm-signal);
+        --neo-button-border-radius           : 6px;
+        --neo-button-color                   : var(--fm-ink);
+        --neo-button-color-active            : var(--fm-ink);
+        --neo-button-color-hover             : var(--fm-ink);
+        --neo-button-margin                  : 0;
+        background                           : color-mix(in srgb, var(--fm-signal) 22%, var(--fm-panel));
+        border                               : 1.5px solid var(--fm-signal);
+        border-radius                        : 6px;
+        box-shadow                           : 0 1px 2px color-mix(in srgb, var(--fm-signal) 20%, transparent);
+        color                                : var(--fm-ink);
+        font-weight                          : 600;
+        min-height                           : 34px;
+        padding                              : var(--fm-space-1) var(--fm-space-3);
+        width                                : 100%;
+
+        &:hover:not([disabled]) {
+            background  : color-mix(in srgb, var(--fm-signal) 30%, var(--fm-panel));
+            border-color: var(--fm-signal);
+        }
+
+        &:focus-visible {
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--fm-signal) 40%, transparent);
+            outline   : none;
+        }
+
+        &[disabled] {
+            cursor : default;
+            opacity: .55;
+        }
+
+        .neo-button-text {
+            color      : inherit;
+            font       : var(--fm-text-body);
+            font-weight: 600;
+        }
+    }
+
+    .fm-gallery-detail-facts {
+        border-top    : 1px solid var(--fm-line-soft);
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--fm-space-2);
+        margin        : 0;
+        padding       : var(--fm-space-2) 0 0;
+    }
+
+    .fm-gallery-fact-row {
+        display       : flex;
+        flex-direction: column;
+        gap           : 2px;
+        min-width     : 0;
+    }
+
+    .fm-gallery-fact-label {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking);
+        text-transform: uppercase;
+    }
+
+    .fm-gallery-fact-value {
+        color         : var(--fm-ink);
+        display       : flex;
+        flex-direction: column;
+        font          : var(--fm-text-detail);
+        gap           : 2px;
+        margin        : 0;
+        overflow-wrap : break-word;
+        user-select   : text;
+        word-break    : normal;
+    }
+
+    .fm-gallery-fact-text {
+        color        : var(--fm-ink);
+        overflow-wrap: break-word;
+        user-select  : text;
+        word-break   : normal;
+    }
+
+    .fm-gallery-fact-subtext {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-micro);
+        overflow-wrap: break-word;
+        user-select  : text;
+        word-break   : normal;
+    }
+
+    .fm-gallery-fact-link {
+        color          : var(--fm-signal);
+        overflow-wrap  : break-word;
+        text-decoration: underline;
+        word-break     : normal;
+
+        &:hover {
+            color: var(--fm-ink);
+        }
+    }
+}
+
+/* Narrow containers (cockpit rail or 390px phone viewport): dock the selected detail panel at the
+   bottom edge of the scroll host so choosing either the first or last card keeps the inspector and
+   "Give it a seat" immediately visible on screen while preserving list -> detail tab order. */
+@container (max-width: 680px) {
+    .fm-agent-gallery .fm-gallery-body {
+        flex-direction: column;
+    }
+
+    .fm-agent-gallery .fm-agent-gallery-detail {
+        background   : var(--fm-panel);
+        border       : 1px solid var(--fm-line);
+        border-top   : 2px solid var(--fm-signal);
+        border-radius: 10px 10px 0 0;
+        bottom       : calc(-1 * var(--fm-space-2));
+        box-shadow   : 0 -6px 18px color-mix(in srgb, var(--fm-ground) 72%, transparent);
+        flex         : none;
+        gap          : 6px;
+        max-height   : 46vh;
+        max-width    : 100%;
+        padding      : 10px var(--fm-space-3) var(--fm-space-2);
+        position     : sticky;
+        top          : auto;
+        width        : 100%;
+        z-index      : 4;
+    }
+
+    .fm-agent-gallery .fm-gallery-detail-desc {
+        display           : -webkit-box;
+        overflow          : hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+    }
+
+    .fm-agent-gallery .fm-gallery-detail-facts {
+        display              : grid;
+        gap                  : 4px var(--fm-space-2);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        padding-top          : 6px;
+    }
+}

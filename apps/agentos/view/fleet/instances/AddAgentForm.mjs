@@ -1,5 +1,6 @@
 import AddAgentFlow           from '../../../util/AddAgentFlow.mjs';
 import AddAgentFormController from './AddAgentFormController.mjs';
+import AgentGalleryContainer  from './AgentGalleryContainer.mjs';
 import Button                 from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import FormContainer          from '../../../../../node_modules/neo.mjs/src/form/Container.mjs';
 import GitIdentityContainer   from '../shared/GitIdentityContainer.mjs';
@@ -45,6 +46,24 @@ class AddAgentForm extends FormContainer {
          */
         ntype: 'fm-add-agent-form',
         /**
+         * Selected ACP registry agent id chosen from the gallery, or null for built-in harnesses.
+         * @member {String|null} acpAgent_=null
+         * @reactive
+         */
+        acpAgent_: null,
+        /**
+         * Display metadata (`{id, name, version, maker, iconDataUri}`) for the chosen ACP agent.
+         * @member {Object|null} acpAgentMeta_=null
+         * @reactive
+         */
+        acpAgentMeta_: null,
+        /**
+         * Selected ACP registry agent version chosen from the gallery, or null.
+         * @member {String|null} acpVersion_=null
+         * @reactive
+         */
+        acpVersion_: null,
+        /**
          * Loads the shared selector-chip skin (`fleet/mailbox/Chips.css`) for forge and harness chips.
          * @member {String[]} additionalThemeFiles=['AgentOS.view.fleet.mailbox.Chips']
          */
@@ -89,24 +108,91 @@ class AddAgentForm extends FormContainer {
          */
         harnessType_: null,
         /**
+         * True once the ACP gallery catalog has loaded at least one agent entry.
+         * @member {Boolean} hasGalleryAgents_=false
+         * @reactive
+         */
+        hasGalleryAgents_: false,
+        /**
          * Provider-owned instance roster used to resolve the bound destination label.
          * @member {Neo.data.Store|null} instanceStore_=null
          * @reactive
          */
         instanceStore_: null,
         /**
-         * Form anatomy: pane head, account fields, optional existing-memory frame, working repo,
-         * harness chips, action slot, status line, plane commands, and inline commit-identity row.
-         * Every row uses `flex: 'none'` so rows keep natural height inside stretched hosts.
+         * Form anatomy: optional gallery first step, pane head, chosen ACP summary, account fields,
+         * optional existing-memory frame, working repo, harness chips, action slot, status line,
+         * plane commands, and inline commit-identity row. Every row uses `flex: 'none'` so rows keep
+         * natural height inside stretched hosts.
          * @member {Object[]} items
          * @reactive
          */
         items: [{
+            module   : AgentGalleryContainer,
+            flex     : 'none',
+            hidden   : true,
+            listeners: {
+                agentChosen: 'onGalleryAgentChosen',
+                skipGallery: 'onGallerySkipped'
+            },
+            reference: 'agent-gallery'
+        }, {
             ntype : 'container',
             cls   : ['fm-pane-head'],
             flex  : 'none',
             layout: {ntype: 'hbox', align: 'center', wrap: 'wrap'},
-            items : [{ntype: 'component', cls: ['fm-pane-title'], text: 'Add an agent'}]
+            items : [{
+                ntype: 'component',
+                cls  : ['fm-pane-title'],
+                flex : 1,
+                text : 'Add an agent'
+            }, {
+                module   : Button,
+                cls      : ['fm-add-gallery-trigger', 'neo-button-ghost'],
+                flex     : 'none',
+                handler  : 'onOpenGalleryClick',
+                hidden   : true,
+                reference: 'open-gallery-button',
+                text     : 'Choose from gallery'
+            }]
+        }, {
+            ntype    : 'container',
+            cls      : ['fm-add-acp-choice'],
+            flex     : 'none',
+            hidden   : true,
+            layout   : {ntype: 'hbox', align: 'center'},
+            reference: 'acp-choice-banner',
+
+            items: [{
+                ntype    : 'component',
+                cls      : ['fm-add-acp-choice-media'],
+                flex     : 'none',
+                reference: 'acp-choice-media'
+            }, {
+                ntype : 'container',
+                cls   : ['fm-add-acp-choice-info'],
+                flex  : 1,
+                layout: {ntype: 'vbox', align: 'stretch'},
+
+                items: [{
+                    ntype    : 'component',
+                    cls      : ['fm-add-acp-choice-name'],
+                    flex     : 'none',
+                    reference: 'acp-choice-name'
+                }, {
+                    ntype    : 'component',
+                    cls      : ['fm-add-acp-choice-meta'],
+                    flex     : 'none',
+                    reference: 'acp-choice-meta'
+                }]
+            }, {
+                module   : Button,
+                cls      : ['fm-chip', 'fm-add-acp-change'],
+                flex     : 'none',
+                handler  : 'onOpenGalleryClick',
+                reference: 'acp-change-button',
+                text     : 'Change'
+            }]
         }, {
             ntype    : 'component',
             cls      : ['fm-add-destination'],
@@ -343,7 +429,13 @@ class AddAgentForm extends FormContainer {
          * @member {String|null} shellPlaneBase_=null
          * @reactive
          */
-        shellPlaneBase_: null
+        shellPlaneBase_: null,
+        /**
+         * Active add-agent step: `'gallery'` shows the ACP agent picker; `'form'` shows seat details.
+         * @member {'form'|'gallery'} step_='form'
+         * @reactive
+         */
+        step_: 'form'
     }
 
     /**
@@ -372,6 +464,39 @@ class AddAgentForm extends FormContainer {
      */
     get memoryRead() {
         return this.controller?.memoryRead ?? null
+    }
+
+    /**
+     * @summary Refresh the chosen-ACP banner when `acpAgent` changes.
+     * @param {String|null} value    New ACP agent id
+     * @param {String|null} oldValue Previous ACP agent id
+     * @protected
+     */
+    afterSetAcpAgent(value, oldValue) {
+        if (oldValue !== undefined) {
+            this.syncAcpChoice();
+            this.syncStep()
+        }
+    }
+
+    /**
+     * @summary Refresh the chosen-ACP banner when display metadata changes.
+     * @param {Object|null} value    New ACP agent metadata
+     * @param {Object|null} oldValue Previous metadata
+     * @protected
+     */
+    afterSetAcpAgentMeta(value, oldValue) {
+        oldValue !== undefined && this.syncAcpChoice()
+    }
+
+    /**
+     * @summary Refresh the chosen-ACP banner when `acpVersion` changes.
+     * @param {String|null} value    New ACP agent version
+     * @param {String|null} oldValue Previous version
+     * @protected
+     */
+    afterSetAcpVersion(value, oldValue) {
+        oldValue !== undefined && this.syncAcpChoice()
     }
 
     /**
@@ -426,7 +551,20 @@ class AddAgentForm extends FormContainer {
      * @protected
      */
     afterSetHarnessType(value, oldValue) {
-        oldValue !== undefined && this.syncHarnessChips()
+        if (oldValue !== undefined) {
+            this.syncHarnessChips();
+            this.syncAcpChoice()
+        }
+    }
+
+    /**
+     * @summary Toggle the gallery shortcut button once gallery agents are available.
+     * @param {Boolean} value    Whether gallery agents are loaded
+     * @param {Boolean} oldValue Previous flag
+     * @protected
+     */
+    afterSetHasGalleryAgents(value, oldValue) {
+        oldValue !== undefined && this.syncStep()
     }
 
     /**
@@ -501,12 +639,41 @@ class AddAgentForm extends FormContainer {
     }
 
     /**
+     * @summary Toggle between the gallery picker step and the add-agent form step.
+     * @param {'form'|'gallery'} value    Active step
+     * @param {'form'|'gallery'} oldValue Previous step
+     * @protected
+     */
+    afterSetStep(value, oldValue) {
+        oldValue !== undefined && this.syncStep()
+    }
+
+    /**
+     * @summary Seeds the embedded ACP gallery from an explicit catalog snapshot (e.g. test fixtures).
+     * @param {Object} catalog           Raw or normalized catalog envelope
+     * @param {Object} [options={}]      Optional step behavior (`{openGallery}`)
+     * @returns {Number} Count of loaded agent records
+     */
+    applyGalleryCatalog(catalog, options={}) {
+        return this.controller?.applyGalleryCatalog(catalog, options) ?? 0
+    }
+
+    /**
      * @summary Render the plane-state line beneath the destination from `/fleet/probe`.
      * @param {Object|null} value Plane admission snapshot
      * @protected
      */
     applyPlaneAdmission(value) {
         PlaneAdmission.applyToForm(this, value)
+    }
+
+    /**
+     * @summary Delegate ACP registry gallery loading to the form controller.
+     * @param {Object} [options={}] Load options (`{refresh}`)
+     * @returns {Promise<Object>}
+     */
+    loadGallery(options={}) {
+        return this.controller?.loadGallery(options) ?? Promise.resolve({agents: [], state: 'unavailable'})
     }
 
     /**
@@ -527,6 +694,21 @@ class AddAgentForm extends FormContainer {
     }
 
     /**
+     * @summary Delegate gallery agent selection ("Give it a seat") to the form controller.
+     * @param {Object} data Gallery choice payload (`{agent}`)
+     */
+    onGalleryAgentChosen(data) {
+        this.controller?.onGalleryAgentChosen(data)
+    }
+
+    /**
+     * @summary Delegate gallery skip ("Built-in harnesses") to the form controller.
+     */
+    onGallerySkipped() {
+        this.controller?.onGallerySkipped()
+    }
+
+    /**
      * @summary Delegate memory candidate row selection to the form controller.
      * @param {Object} data List item click payload
      */
@@ -539,6 +721,13 @@ class AddAgentForm extends FormContainer {
      */
     onMemoryRetryClick() {
         this.controller?.onMemoryRetryClick()
+    }
+
+    /**
+     * @summary Delegate switching back to the ACP gallery step to the form controller.
+     */
+    onOpenGalleryClick() {
+        this.controller?.onOpenGalleryClick()
     }
 
     /**
@@ -611,6 +800,13 @@ class AddAgentForm extends FormContainer {
     }
 
     /**
+     * @summary Delegate chosen-ACP banner rendering to the form controller.
+     */
+    syncAcpChoice() {
+        this.controller?.syncAcpChoice()
+    }
+
+    /**
      * @summary Mark the selected forge chip, show the instance field only for GitLab, and let the
      * token and repository hints follow the forge.
      */
@@ -660,6 +856,13 @@ class AddAgentForm extends FormContainer {
                 chip[chip.runsAs === choice?.runsAs ? 'addCls' : 'removeCls']('is-selected')
             })
         }
+    }
+
+    /**
+     * @summary Delegate gallery/form step visibility toggling to the form controller.
+     */
+    syncStep() {
+        this.controller?.syncStep()
     }
 
     /**

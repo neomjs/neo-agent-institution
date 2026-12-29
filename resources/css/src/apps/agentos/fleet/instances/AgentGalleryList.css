@@ -1,0 +1,189 @@
+/* The ACP agent gallery card grid: responsive cards bound to Neo.list.Base, using only cockpit
+   --fm-* tokens so both dark and light skins inherit contrast and hierarchy without a second rule.
+   Unavailable cards stay visible, greyed, and focusable with their reason text underneath. */
+.fm-agent-gallery-list.neo-list {
+    --neo-list-item-background-color       : var(--fm-panel-2);
+    --neo-list-item-background-color-active: color-mix(in srgb, var(--fm-signal) 14%, var(--fm-panel-2));
+    --neo-list-item-background-color-hover : color-mix(in srgb, var(--fm-ink-dim) 10%, var(--fm-panel-2));
+    --neo-list-item-outline-focus          : none;
+    --neo-list-item-outline-offset-focus   : -1px;
+    background           : transparent;
+    border               : none;
+    box-sizing           : border-box;
+    display              : grid;
+    gap                  : var(--fm-space-2);
+    grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+    list-style           : none;
+    margin               : 0;
+    min-width            : 0;
+    padding              : 2px;
+    width                : 100%;
+
+    .neo-list-item.fm-gallery-card {
+        align-items    : flex-start;
+        background     : var(--fm-panel-2);
+        border         : 1px solid var(--fm-line);
+        border-radius  : 8px;
+        box-sizing     : border-box;
+        color          : var(--fm-ink);
+        cursor         : pointer;
+        display        : flex;
+        flex-direction : row;
+        gap            : var(--fm-space-2);
+        margin         : 0;
+        min-height     : 84px;
+        min-width      : 0;
+        overflow       : hidden;
+        padding        : var(--fm-space-2);
+        white-space    : normal;
+        width          : 100%;
+        transition     : background var(--fm-motion-fast) var(--neo-ease-out),
+                         border-color var(--fm-motion-fast) var(--neo-ease-out),
+                         box-shadow var(--fm-motion-fast) var(--neo-ease-out);
+
+        &:hover {
+            background  : color-mix(in srgb, var(--fm-signal) 6%, var(--fm-panel-2));
+            border-color: var(--fm-ink-dim);
+        }
+
+        &:focus-visible {
+            border-color: var(--fm-signal);
+            box-shadow  : 0 0 0 2px color-mix(in srgb, var(--fm-signal) 35%, transparent);
+            outline     : none;
+        }
+
+        &.neo-selected {
+            background  : color-mix(in srgb, var(--fm-signal) 12%, var(--fm-panel-2));
+            border-color: var(--fm-signal);
+            box-shadow  : var(--fm-shadow-selection);
+        }
+
+        &.is-unavailable {
+            background  : color-mix(in srgb, var(--fm-ground) 45%, var(--fm-panel));
+            border-style: dashed;
+            color       : var(--fm-ink-dim);
+            opacity     : .72;
+
+            .fm-gallery-card-name {
+                color: var(--fm-ink-dim);
+            }
+        }
+    }
+
+    .fm-gallery-card-media {
+        align-items    : center;
+        background     : var(--fm-panel);
+        border         : 1px solid var(--fm-line-soft);
+        border-radius  : 6px;
+        display        : flex;
+        flex           : none;
+        height         : 36px;
+        justify-content: center;
+        overflow       : hidden;
+        width          : 36px;
+    }
+
+    .fm-gallery-card-icon {
+        background-color     : var(--fm-ink);
+        display              : block;
+        height               : 24px;
+        mask-image           : var(--fm-acp-icon);
+        mask-position        : center;
+        mask-repeat          : no-repeat;
+        mask-size            : contain;
+        -webkit-mask-image   : var(--fm-acp-icon);
+        -webkit-mask-position: center;
+        -webkit-mask-repeat  : no-repeat;
+        -webkit-mask-size    : contain;
+        width                : 24px;
+    }
+
+    .fm-gallery-card-letter {
+        color      : var(--fm-signal);
+        font       : var(--fm-text-display);
+        line-height: 1;
+    }
+
+    .fm-gallery-card-body {
+        display       : flex;
+        flex          : 1;
+        flex-direction: column;
+        gap           : 2px;
+        min-width     : 0;
+    }
+
+    .fm-gallery-card-head {
+        align-items    : center;
+        display        : flex;
+        gap            : var(--fm-space-1);
+        justify-content: space-between;
+        min-width      : 0;
+    }
+
+    .fm-gallery-card-name {
+        color        : var(--fm-ink);
+        flex         : 1;
+        font         : var(--fm-text-body);
+        font-weight  : 600;
+        min-width    : 0;
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .fm-gallery-card-badge {
+        border       : 1px solid var(--fm-line);
+        border-radius: var(--fm-chip-radius);
+        color        : var(--fm-ink-dim);
+        flex         : none;
+        font         : var(--fm-text-micro);
+        padding      : 1px 6px;
+        white-space  : nowrap;
+
+        &.is-installed {
+            background  : color-mix(in srgb, var(--fm-state-ok) 14%, transparent);
+            border-color: color-mix(in srgb, var(--fm-state-ok) 45%, var(--fm-line));
+            color       : var(--fm-state-ok);
+        }
+
+        &.is-free {
+            background  : color-mix(in srgb, var(--fm-signal) 12%, transparent);
+            border-color: color-mix(in srgb, var(--fm-signal) 42%, var(--fm-line));
+            color       : var(--fm-signal);
+        }
+
+        &.is-unavailable {
+            background  : transparent;
+            border-color: var(--fm-line);
+            color       : var(--fm-ink-faint);
+        }
+    }
+
+    .fm-gallery-card-maker {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-detail);
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .fm-gallery-card-desc {
+        color             : var(--fm-ink-dim);
+        display           : -webkit-box;
+        font              : var(--fm-text-body);
+        overflow          : hidden;
+        white-space       : normal;
+        word-break        : break-word;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+    }
+
+    .fm-gallery-card-reason {
+        color      : var(--fm-state-limited);
+        font       : var(--fm-text-detail);
+        font-weight: 500;
+        margin-top : 2px;
+        white-space: normal;
+        word-break : break-word;
+    }
+}
