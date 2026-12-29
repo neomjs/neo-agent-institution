@@ -156,8 +156,8 @@ class LivenessFeedRead extends Base {
             stream     = owner.getReference('activity-stream'),
             {bridge}   = owner,
             provider   = owner.component.getStateProvider(),
+            profileId  = TargetBinding.bindPlaneReads(owner, bridge),
             generation = ++owner.streamReadGeneration,
-            profileId  = bridge?.profileId ?? null,
             selector   = ActivityObserver.selectorOf(owner),
             data, guidance, message, onWireSettled, partialEvents, read, reason, result;
 
@@ -240,8 +240,8 @@ class LivenessFeedRead extends Base {
             {bridge}   = owner,
             cockpit    = owner.component,
             provider   = cockpit.getStateProvider(),
+            profileId  = TargetBinding.bindPlaneReads(owner, bridge),
             generation = ++owner.gridReadGeneration,
-            profileId  = bridge?.profileId ?? null,
             data, initialShellRead, livenessGeneration, mapped, onWireSettled, read, result;
 
         if (!store || typeof bridge?.fleetRoster !== 'function') {
