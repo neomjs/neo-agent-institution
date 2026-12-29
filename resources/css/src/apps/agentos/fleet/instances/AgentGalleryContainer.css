@@ -1,0 +1,232 @@
+/* The ACP coding-agent gallery container + detail panel: responsive layout that shows cards beside
+   the selected detail panel on desktop and stacks cleanly on narrow/phone viewports, using cockpit
+   --fm-* tokens exclusively so both dark and light skins read cleanly without per-theme overrides. */
+.fm-agent-gallery {
+    color          : var(--fm-ink);
+    container-type : inline-size;
+    display        : flex;
+    flex-direction : column;
+    gap            : var(--fm-space-2);
+    min-width      : 0;
+    width          : 100%;
+
+    .fm-gallery-head {
+        gap: var(--fm-space-2);
+    }
+
+    .fm-gallery-skip {
+        margin-left: auto;
+    }
+
+    .fm-gallery-count {
+        color: var(--fm-ink-dim);
+        font : var(--fm-text-detail);
+    }
+
+    .fm-gallery-offline {
+        background   : color-mix(in srgb, var(--fm-state-idle) 12%, var(--fm-panel-2));
+        border       : 1px solid color-mix(in srgb, var(--fm-state-idle) 45%, var(--fm-line));
+        border-radius: 6px;
+        color        : var(--fm-ink);
+        font         : var(--fm-text-detail);
+        padding      : var(--fm-space-1) var(--fm-space-2);
+    }
+
+    .fm-gallery-search {
+        margin: 0;
+        width : 100%;
+    }
+
+    .fm-gallery-body {
+        align-items: flex-start;
+        display    : flex;
+        flex-flow  : row nowrap;
+        gap        : var(--fm-space-3);
+        min-width  : 0;
+        width      : 100%;
+    }
+
+    .fm-gallery-list-wrap {
+        flex     : 1 1 auto;
+        min-width: 0;
+    }
+
+    .fm-gallery-empty {
+        background   : var(--fm-panel-2);
+        border       : 1px dashed var(--fm-line);
+        border-radius: 8px;
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-body);
+        padding      : var(--fm-space-4);
+        text-align   : center;
+    }
+
+    .fm-agent-gallery-detail {
+        background    : var(--fm-panel-2);
+        border        : 1px solid var(--fm-line);
+        border-radius : 8px;
+        box-sizing    : border-box;
+        display       : flex;
+        flex          : 0 0 264px;
+        flex-direction: column;
+        gap           : var(--fm-space-2);
+        max-width     : 264px;
+        min-width     : 0;
+        overflow      : hidden;
+        padding       : var(--fm-space-3);
+        position      : sticky;
+        top           : var(--fm-space-2);
+        width         : 264px;
+    }
+
+    .fm-gallery-detail-head {
+        gap: var(--fm-space-2);
+    }
+
+    .fm-gallery-detail-media {
+        align-items    : center;
+        background     : var(--fm-panel);
+        border         : 1px solid var(--fm-line);
+        border-radius  : 8px;
+        display        : flex;
+        flex           : none;
+        height         : 44px;
+        justify-content: center;
+        overflow       : hidden;
+        width          : 44px;
+    }
+
+    .fm-gallery-detail-icon {
+        display   : block;
+        height    : 28px;
+        object-fit: contain;
+        width     : 28px;
+    }
+
+    .fm-gallery-detail-letter {
+        color      : var(--fm-signal);
+        font       : var(--fm-text-display);
+        line-height: 1;
+    }
+
+    .fm-gallery-detail-titles {
+        gap      : 2px;
+        min-width: 0;
+    }
+
+    .fm-gallery-detail-name {
+        color: var(--fm-ink);
+        font : var(--fm-text-display);
+    }
+
+    .fm-gallery-detail-maker {
+        color: var(--fm-ink-dim);
+        font : var(--fm-text-detail);
+    }
+
+    .fm-gallery-detail-desc {
+        color: var(--fm-ink);
+        font : var(--fm-text-body);
+    }
+
+    .fm-gallery-detail-unavailable {
+        background   : color-mix(in srgb, var(--fm-state-limited) 12%, var(--fm-panel));
+        border       : 1px solid color-mix(in srgb, var(--fm-state-limited) 45%, var(--fm-line));
+        border-radius: 6px;
+        color        : var(--fm-state-limited);
+        font         : var(--fm-text-detail);
+        font-weight  : 600;
+        padding      : var(--fm-space-1) var(--fm-space-2);
+    }
+
+    .fm-gallery-detail-actions {
+        gap: var(--fm-space-2);
+    }
+
+    .neo-button.fm-gallery-cta {
+        background   : color-mix(in srgb, var(--fm-signal) 14%, var(--fm-panel));
+        border       : 1px solid color-mix(in srgb, var(--fm-signal) 55%, var(--fm-line));
+        border-radius: 6px;
+        box-shadow   : none;
+        color        : var(--fm-signal);
+        font-weight  : 600;
+        min-height   : 32px;
+        padding      : var(--fm-space-1) var(--fm-space-3);
+
+        &:hover:not([disabled]) {
+            background  : color-mix(in srgb, var(--fm-signal) 24%, var(--fm-panel));
+            border-color: var(--fm-signal);
+        }
+
+        &:focus-visible {
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--fm-signal) 40%, transparent);
+            outline   : none;
+        }
+
+        &[disabled] {
+            cursor : default;
+            opacity: .55;
+        }
+
+        .neo-button-text {
+            color: inherit;
+            font : var(--fm-text-body);
+            font-weight: 600;
+        }
+    }
+
+    .fm-gallery-detail-facts {
+        border-top    : 1px solid var(--fm-line-soft);
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--fm-space-2);
+        margin        : 0;
+        padding       : var(--fm-space-2) 0 0;
+    }
+
+    .fm-gallery-fact-row {
+        display       : flex;
+        flex-direction: column;
+        gap           : 2px;
+        min-width     : 0;
+    }
+
+    .fm-gallery-fact-label {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking);
+        text-transform: uppercase;
+    }
+
+    .fm-gallery-fact-value {
+        color        : var(--fm-ink);
+        font         : var(--fm-text-detail);
+        margin       : 0;
+        overflow-wrap: anywhere;
+    }
+
+    .fm-gallery-fact-link {
+        color          : var(--fm-signal);
+        overflow-wrap  : anywhere;
+        text-decoration: underline;
+        word-break     : break-word;
+
+        &:hover {
+            color: var(--fm-ink);
+        }
+    }
+}
+
+/* Narrow containers (cockpit rail or 390px phone viewport): stack the detail panel below the list */
+@container (max-width: 680px) {
+    .fm-agent-gallery .fm-gallery-body {
+        flex-direction: column;
+    }
+
+    .fm-agent-gallery .fm-agent-gallery-detail {
+        flex     : none;
+        max-width: 100%;
+        position : static;
+        width    : 100%;
+    }
+}

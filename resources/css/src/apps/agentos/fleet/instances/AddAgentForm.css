@@ -14,6 +14,68 @@
     gap            : var(--fm-space-2);
     padding        : var(--fm-space-3);
 
+    /* While the ACP gallery step is active, hide form-step siblings cleanly without clobbering
+       any child's own reactive hidden state (forgeHost, memory-frame, runs-as-row, git-identity). */
+    &.is-gallery-step > :not(.fm-agent-gallery) {
+        display: none;
+    }
+
+    .fm-add-acp-choice {
+        background   : var(--fm-panel-2);
+        border       : 1px solid color-mix(in srgb, var(--fm-signal) 42%, var(--fm-line));
+        border-radius: 6px;
+        gap          : var(--fm-space-2);
+        padding      : var(--fm-space-2);
+    }
+
+    .fm-add-acp-choice-media {
+        align-items    : center;
+        background     : var(--fm-panel);
+        border         : 1px solid var(--fm-line-soft);
+        border-radius  : 6px;
+        display        : flex;
+        flex           : none;
+        height         : 32px;
+        justify-content: center;
+        overflow       : hidden;
+        width          : 32px;
+    }
+
+    .fm-add-acp-choice-icon {
+        display   : block;
+        height    : 22px;
+        object-fit: contain;
+        width     : 22px;
+    }
+
+    .fm-add-acp-choice-letter {
+        color      : var(--fm-signal);
+        font       : var(--fm-text-display);
+        line-height: 1;
+    }
+
+    .fm-add-acp-choice-info {
+        gap      : 2px;
+        min-width: 0;
+    }
+
+    .fm-add-acp-choice-name {
+        color        : var(--fm-ink);
+        font         : var(--fm-text-body);
+        font-weight  : 600;
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .fm-add-acp-choice-meta {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-detail);
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
     /* the inline-label fields ride the form's own gap — the stock field margin would double
        the rhythm. An invalid field's reason line hangs 16.3px below its fixed-height box, and
        the next field's inline label floats 5.4px above its own: 16px of room keeps the two

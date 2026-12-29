@@ -80,7 +80,14 @@ class FleetLanding extends Base {
          * One `/fleet/probe` plane-admission envelope to land as the owner's answer, `{snapshot}`.
          * @member {Object|null} planeAdmission_=null
          */
-        planeAdmission_: {[isDescriptor]: true, value: null, isEqual: () => false}
+        planeAdmission_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
+         * ACP gallery fixture `{catalog, icons?}` served through `AgentOS.fleet.registryBridge`
+         * (`listAcpRegistryAgents`, `inspectAcpRegistryAgent`, `getAcpRegistryIcon`) and pushed into
+         * any mounted `AddAgentForm` so browser specs exercise the real bridge path offline.
+         * @member {Object|null} acpGallery_=null
+         */
+        acpGallery_: {[isDescriptor]: true, value: null, isEqual: () => false}
     }
 
     /**
@@ -151,6 +158,13 @@ class FleetLanding extends Base {
         const provider = Neo.manager.Component.findFirst('className', 'AgentOS.view.Viewport')?.getStateProvider();
 
         return provider ? Object.fromEntries(['dataRoot', 'decisions', 'manualActions', 'planeId', 'preset', 'runId'].map(key => [key, provider.getData(`setupRun.${key}`)])) : null
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetAcpGallery(value) {
+        value && this.landAcpGallery(value)
     }
 
     /**
@@ -231,6 +245,45 @@ class FleetLanding extends Base {
      */
     afterSetTasks(value) {
         value && this.landTasks(value.snapshot)
+    }
+
+    /**
+     * @summary Wires `listAcpRegistryAgents`, `inspectAcpRegistryAgent`, and `getAcpRegistryIcon`
+     * onto `AgentOS.fleet.registryBridge` from a test-owned catalog + icon map, and pushes the
+     * catalog into any already-mounted `AddAgentForm` instances.
+     * @param {Object} data
+     * @param {Object} data.catalog `listAcpRegistryAgents` envelope (`{agents, fetchedAt, source, stale, lastError}`)
+     * @param {Object} [data.icons={}] Map of agentId -> `getAcpRegistryIcon` envelope
+     */
+    landAcpGallery({catalog, icons = {}} = {}) {
+        const
+            bridge   = AgentOS.fleet?.registryBridge,
+            byId     = new Map((catalog?.agents ?? []).map(agent => [agent.id, agent])),
+            existing = bridge ?? {};
+
+        (AgentOS.fleet ??= {}).registryBridge = {
+            ...existing,
+            profileId              : existing.profileId ?? null,
+            listAcpRegistryAgents  : async () => structuredClone(catalog),
+            inspectAcpRegistryAgent: async ({agentId} = {}) => {
+                const agent = byId.get(agentId);
+
+                return agent
+                    ? {agentId: agent.id, found: true, ...structuredClone(agent)}
+                    : {agentId: agentId ?? '', found: false}
+            },
+            getAcpRegistryIcon     : async ({agentId} = {}) => {
+                const reply = icons[agentId];
+
+                return reply ? structuredClone(reply) : {agentId: agentId ?? '', available: false, reason: 'no-icon'}
+            }
+        };
+
+        for (const component of Neo.manager.Component.items) {
+            if (component?.ntype === 'fm-add-agent-form' && !component.isDestroyed) {
+                component.applyGalleryCatalog(catalog)
+            }
+        }
     }
 
     /**

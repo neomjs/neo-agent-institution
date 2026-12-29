@@ -7,6 +7,7 @@ export {
 
 import {readdirSync}                                                         from 'node:fs';
 import path                                                                  from 'node:path';
+import {createSampleAcpGalleryCatalog, createSampleAcpIconResponse}          from './fixture/acpGallerySample.mjs';
 import {sampleActivity, sampleDefinitions, sampleExternalPeers, sampleRoster} from './fixture/fleetSample.mjs';
 
 /**
@@ -206,6 +207,32 @@ export async function landFleetExternalPeers(page, sample = sampleExternalPeers)
 }
 
 /**
+ * @summary Lands the 46-agent ACP gallery fixture through the cockpit's App-worker bridge seam
+ * (`listAcpRegistryAgents`, `inspectAcpRegistryAgent`, `getAcpRegistryIcon`) with zero foreign
+ * network calls. Supports offline/cached mode and per-agent SVG icon overrides (e.g. hostile SVGs).
+ * @param {Object}  page The Playwright page.
+ * @param {Object}  [options={}]
+ * @param {Object[]} [options.agents]        Optional custom agent array
+ * @param {String}  [options.fetchedAt]      Optional cached ISO date
+ * @param {Object}  [options.iconOverrides]  Optional map of agentId -> raw SVG string (or null)
+ * @param {Boolean} [options.offline=false]  Serve the catalog as offline/cached
+ * @returns {Promise<void>}
+ */
+export async function landAcpGallery(page, {agents, fetchedAt, iconOverrides = {}, offline = false} = {}) {
+    const
+        catalog = createSampleAcpGalleryCatalog({
+            ...(agents    !== undefined ? {agents} : {}),
+            ...(fetchedAt !== undefined ? {fetchedAt} : {}),
+            offline
+        }),
+        icons   = Object.fromEntries(
+            catalog.agents.map(agent => [agent.id, createSampleAcpIconResponse(agent.id, iconOverrides)])
+        );
+
+    await landFleet(page, {acpGallery: {catalog, icons}})
+}
+
+/**
  * @summary Lands the tests' sample fleet (`test/playwright/fixture/fleetSample.mjs`): eleven roster
  * cards and six activity events, as live answers. A spec that reads cards or events calls this after
  * the cockpit is visible; it resolves once the first card renders. GitHub avatar requests are
@@ -214,9 +241,10 @@ export async function landFleetExternalPeers(page, sample = sampleExternalPeers)
  * @param {Object} [options]
  * @param {Boolean} [options.roster=true] Land the roster.
  * @param {Boolean} [options.activity=true] Land the activity events.
+ * @param {Boolean|Object} [options.gallery=false] Land the 46-agent ACP gallery fixture (`true` or `landAcpGallery` options).
  * @returns {Promise<void>}
  */
-export async function landFleetSample(page, {roster = true, activity = true} = {}) {
+export async function landFleetSample(page, {roster = true, activity = true, gallery = false} = {}) {
     const
         directory = path.join(import.meta.dirname, 'fixture/avatars'),
         avatars   = new Map(readdirSync(directory)
@@ -234,6 +262,10 @@ export async function landFleetSample(page, {roster = true, activity = true} = {
         ...(roster   && {roster  : {rows  : sampleRoster}}),
         ...(activity && {activity: {events: sampleActivity}})
     });
+
+    if (gallery) {
+        await landAcpGallery(page, typeof gallery === 'object' ? gallery : {})
+    }
 
     roster && await page.locator('.fm-fleet-cards .fm-agent-card').first().waitFor({state: 'visible', timeout: 30000})
 }

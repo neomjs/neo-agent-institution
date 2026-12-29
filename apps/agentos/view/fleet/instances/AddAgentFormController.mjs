@@ -1,3 +1,4 @@
+import AcpGalleryFlow      from '../../../util/AcpGalleryFlow.mjs';
 import AddAgentFlow        from '../../../util/AddAgentFlow.mjs';
 import ComponentController from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
 import HarnessChoice       from '../../../util/HarnessChoice.mjs';
@@ -32,6 +33,18 @@ class AddAgentFormController extends ComponentController {
      */
     boundInstanceStore = null
     /**
+     * True once the operator picks an agent or skips the gallery so late reloads never yank focus away.
+     * @member {Boolean} galleryDismissed=false
+     * @protected
+     */
+    galleryDismissed = false
+    /**
+     * Monotonic fence for ACP gallery catalog loads owned by this form.
+     * @member {Number} galleryRequest=0
+     * @protected
+     */
+    galleryRequest = 0
+    /**
      * True once the operator clicks a memory candidate row, pausing username-driven preselection.
      * @member {Boolean} memoryChoicePicked=false
      * @protected
@@ -53,6 +66,36 @@ class AddAgentFormController extends ComponentController {
     memoryRequest = 0
 
     /**
+     * @summary Seeds the embedded ACP gallery from an explicit catalog snapshot (e.g. sample fleet).
+     * @param {Object}  catalog                 Raw or normalized catalog envelope
+     * @param {Object}  [options={}]            Step options
+     * @param {Boolean} [options.openGallery=true] Enter the gallery step when no choice has been made
+     * @returns {Number} Count of loaded agent records
+     */
+    applyGalleryCatalog(catalog, {openGallery=true}={}) {
+        let me      = this,
+            form    = me.component,
+            gallery = me.getReference('agent-gallery'),
+            count;
+
+        if (!me.isAlive() || !gallery) {
+            return 0
+        }
+
+        count = gallery.applyCatalog(catalog);
+
+        if (count > 0) {
+            form.hasGalleryAgents = true;
+
+            if (openGallery && !me.galleryDismissed && !form.acpAgent) {
+                form.step = 'gallery'
+            }
+        }
+
+        return count
+    }
+
+    /**
      * @summary Detach `git-identity` and `instanceStore` listeners and retire in-flight requests.
      * The provider retains ownership of `instanceStore`.
      * @param {...*} args Arguments passed to `super.destroy()`
@@ -67,6 +110,7 @@ class AddAgentFormController extends ComponentController {
             scope             : me
         });
         me.syncInstanceStore(null);
+        me.galleryRequest++;
         me.memoryRequest++;
         me.memoryRead = null;
 
@@ -91,6 +135,40 @@ class AddAgentFormController extends ComponentController {
     }
 
     /**
+     * @summary Loads the ACP gallery catalog from the Fleet bridge and opens Step 1 when agents arrive.
+     * @param {Object}  [options={}]
+     * @param {Boolean} [options.refresh=false] Request a fresh registry refresh on the Fleet
+     * @returns {Promise<Object>} Catalog load outcome
+     */
+    async loadGallery({refresh=false}={}) {
+        let me      = this,
+            form    = me.component,
+            gallery = me.getReference('agent-gallery'),
+            request, outcome;
+
+        if (!me.isAlive() || !gallery) {
+            return {agents: [], state: 'unavailable'}
+        }
+
+        request = ++me.galleryRequest;
+        outcome = await gallery.loadCatalog({refresh});
+
+        if (!me.isAlive() || request !== me.galleryRequest) {
+            return outcome
+        }
+
+        if (outcome.state === 'loaded' && outcome.agents?.length > 0) {
+            form.hasGalleryAgents = true;
+
+            if (!me.galleryDismissed && !form.acpAgent) {
+                form.step = 'gallery'
+            }
+        }
+
+        return outcome
+    }
+
+    /**
      * @summary Seat the first product's harness, drop the token field for shell ingress, bind
      * child/store listeners, and probe the bridge seam so an absent bridge renders `gated` up-front.
      */
@@ -98,10 +176,17 @@ class AddAgentFormController extends ComponentController {
         let me          = this,
             form        = me.component,
             bridge      = AddAgentFlow.resolveRegistryBridge(form.bridgeResolver),
+            gallery     = me.getReference('agent-gallery'),
             secretField = form.getReference('field-credential');
+
+        if (gallery) {
+            gallery.bridgeResolver = form.bridgeResolver
+        }
 
         form.harnessType ??= HarnessChoice.products()[0]?.defaultType ?? null;
         form.syncHarnessChips();
+        form.syncAcpChoice();
+        form.syncStep();
 
         if (AddAgentFlow.isShellCredentialIngress(bridge)) {
             // the shell owns credential entry (harness/credentialPrompt.mjs): the field goes, and its
@@ -153,6 +238,58 @@ class AddAgentFormController extends ComponentController {
     }
 
     /**
+     * @summary Advances from the ACP gallery to the form with the chosen agent preselected.
+     * @param {Object} data       Gallery choice payload
+     * @param {Object} data.agent Selected ACP agent metadata (`{id, name, version, maker, iconDataUri}`)
+     */
+    onGalleryAgentChosen({agent}={}) {
+        let me   = this,
+            form = me.component;
+
+        if (!me.isAlive() || !agent?.id) {
+            return
+        }
+
+        me.galleryDismissed = true;
+
+        form.set({
+            acpAgent    : agent.id,
+            acpAgentMeta: agent,
+            acpVersion  : agent.version || null,
+            harnessType : 'acp',
+            step        : 'form'
+        });
+
+        if (!Neo.config.unitTestMode) {
+            form.promiseUpdate().then(() => {
+                me.isAlive() && me.getReference('field-username')?.focus()
+            }).catch(() => {})
+        }
+    }
+
+    /**
+     * @summary Leaves the ACP gallery and opens the form directly for built-in harnesses.
+     */
+    onGallerySkipped() {
+        let me   = this,
+            form = me.component,
+            patch;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        me.galleryDismissed = true;
+        patch               = {step: 'form'};
+
+        if (form.harnessType === 'acp' && !form.acpAgent) {
+            patch.harnessType = HarnessChoice.products().find(entry => entry.product !== 'acp')?.defaultType ?? form.harnessType
+        }
+
+        form.set(patch)
+    }
+
+    /**
      * @summary Refresh the destination after the roster loads, mutates, or changes a record.
      * @protected
      */
@@ -196,11 +333,33 @@ class AddAgentFormController extends ComponentController {
 
         if (value) {
             bridge?.defineAgent && me.readMemory();
-            PlaneAdmission.hasProbe(bridge) && me.readPlaneAdmission()
+            PlaneAdmission.hasProbe(bridge) && me.readPlaneAdmission();
+            typeof bridge?.listAcpRegistryAgents === 'function' && !form.hasGalleryAgents && void me.loadGallery()
         } else if (oldValue) {
+            me.galleryRequest++;
             me.memoryRequest++;
             me.memoryRead = null;
             form.planeRequest++
+        }
+    }
+
+    /**
+     * @summary Opens the ACP gallery step from the form header or chosen-agent banner.
+     */
+    onOpenGalleryClick() {
+        let me   = this,
+            form = me.component;
+
+        if (!me.isAlive() || !form.hasGalleryAgents) {
+            return
+        }
+
+        form.step = 'gallery';
+
+        if (!Neo.config.unitTestMode) {
+            form.promiseUpdate().then(() => {
+                me.isAlive() && me.getReference('agent-gallery')?.focusSearch()
+            }).catch(() => {})
         }
     }
 
@@ -209,9 +368,22 @@ class AddAgentFormController extends ComponentController {
      * @param {Object} data Button click event payload
      */
     onProductChipClick(data) {
-        let form = this.component;
+        let me      = this,
+            form    = me.component,
+            product = data.component.product,
+            next    = HarnessChoice.typeFor(product, HarnessChoice.choiceOf(form.harnessType)?.runsAs) ?? form.harnessType;
 
-        form.harnessType = HarnessChoice.typeFor(data.component.product, HarnessChoice.choiceOf(form.harnessType)?.runsAs) ?? form.harnessType
+        if (product !== 'acp') {
+            form.set({
+                acpAgent    : null,
+                acpAgentMeta: null,
+                acpVersion  : null,
+                harnessType : next
+            })
+        } else {
+            form.harnessType = next;
+            form.hasGalleryAgents && !form.acpAgent && me.onOpenGalleryClick()
+        }
     }
 
     /**
@@ -267,6 +439,8 @@ class AddAgentFormController extends ComponentController {
         shellOwned = AddAgentFlow.isShellCredentialIngress(bridge);
         memory     = AddAgentFlow.memoryImportFor({discovery: form.memoryDiscovery, choice: form.memoryChoice});
         payload    = AddAgentFlow.createDefineAgentIntent({
+            acpAgent      : form.acpAgent,
+            acpVersion    : form.acpVersion,
             credential    : values.credential,
             forge         : form.forge,
             forgeHost     : values.forgeHost,
@@ -432,6 +606,53 @@ class AddAgentFormController extends ComponentController {
     }
 
     /**
+     * @summary Renders the chosen ACP agent banner when `harnessType === 'acp'` and an agent is selected.
+     */
+    syncAcpChoice() {
+        let me   = this,
+            form = me.component,
+            banner, media, nameEl, metaEl, change, active, meta, safeUri, name, version, parts;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        banner  = me.getReference('acp-choice-banner');
+        media   = me.getReference('acp-choice-media');
+        nameEl  = me.getReference('acp-choice-name');
+        metaEl  = me.getReference('acp-choice-meta');
+        change  = me.getReference('acp-change-button');
+        active  = form.harnessType === 'acp' && Boolean(form.acpAgent);
+        meta    = form.acpAgentMeta;
+        safeUri = AcpGalleryFlow.sanitizeSvgDataUri(meta?.iconDataUri);
+        name    = meta?.name || form.acpAgent || '';
+        version = form.acpVersion || meta?.version || '';
+        parts   = [meta?.maker || 'ACP Agent', version ? `v${version}` : ''].filter(Boolean);
+
+        if (banner) {
+            banner.hidden = !active
+        }
+
+        if (change) {
+            change.hidden = !form.hasGalleryAgents
+        }
+
+        if (!active) {
+            return
+        }
+
+        if (media) {
+            media.vdom.cn = [safeUri
+                ? {tag: 'img', alt: '', 'aria-hidden': 'true', cls: ['fm-add-acp-choice-icon'], src: safeUri}
+                : {tag: 'span', 'aria-hidden': 'true', cls: ['fm-add-acp-choice-letter'], text: AcpGalleryFlow.letterFor({id: form.acpAgent, name})}];
+            media.update()
+        }
+
+        nameEl?.set({text: name});
+        metaEl?.set({text: parts.join(' · ')})
+    }
+
+    /**
      * @summary Idempotently rebind the injected instance roster and refresh the destination label.
      * @param {Neo.data.Store|null} store Injected instance Store, or null to detach
      */
@@ -533,6 +754,38 @@ class AddAgentFormController extends ComponentController {
         me.getReference('memory-actions').hidden = !unavailable;
 
         me.syncMemoryDetails()
+    }
+
+    /**
+     * @summary Toggles the gallery step visibility and the form-header gallery shortcut button.
+     */
+    syncStep() {
+        let me        = this,
+            form      = me.component,
+            isGallery, gallery, openBtn, changeBtn;
+
+        if (!me.isAlive()) {
+            return
+        }
+
+        isGallery = form.step === 'gallery' && form.hasGalleryAgents;
+        gallery   = me.getReference('agent-gallery');
+        openBtn   = me.getReference('open-gallery-button');
+        changeBtn = me.getReference('acp-change-button');
+
+        form[isGallery ? 'addCls' : 'removeCls']('is-gallery-step');
+
+        if (gallery) {
+            gallery.hidden = !isGallery
+        }
+
+        if (openBtn) {
+            openBtn.hidden = !form.hasGalleryAgents || (form.harnessType === 'acp' && Boolean(form.acpAgent))
+        }
+
+        if (changeBtn) {
+            changeBtn.hidden = !form.hasGalleryAgents
+        }
     }
 }
 

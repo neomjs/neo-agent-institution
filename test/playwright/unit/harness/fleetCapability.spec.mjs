@@ -390,6 +390,48 @@ test.describe('harness Fleet capability', () => {
         expect(projectPublicAgentIntent({...intent, memoryImport: {source}})).toBeNull()
     });
 
+    test('native Add preserves acpAgent and acpVersion on public intent and rejects blank or shaped values (#1380)', async () => {
+        const
+            intent     = {
+                acpAgent      : 'cursor',
+                acpVersion    : '2026.12.23',
+                githubUsername: 'neo-cursor-seat',
+                harnessType   : 'acp',
+                launchOwner   : 'fleet',
+                memoryImport  : 'none'
+            },
+            calls      = [],
+            capability = createCapability({
+                isTrustedSender   : () => true,
+                getBrain          : async () => ({up: true, fleetPort: 8083}),
+                credentialProvider: async request => {
+                    expect(request.intent).toEqual(intent);
+                    return 'main-owned-acp-token'
+                },
+                fetchImpl: async (url, options) => {
+                    calls.push(JSON.parse(options.body));
+                    return {json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result: {id: 'neo-cursor-seat'}})}
+                }
+            });
+
+        await capability.request({}, {
+            method: 'defineAgent',
+            params: {
+                ...intent,
+                acpAgent  : ' cursor ',
+                acpVersion: ' 2026.12.23 ',
+                credential: 'discard-renderer-secret'
+            }
+        });
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0].params).toEqual({...intent, credential: 'main-owned-acp-token'});
+        expect(projectPublicAgentIntent({...intent, acpAgent: '   '})).toBeNull();
+        expect(projectPublicAgentIntent({...intent, acpAgent: {id: 'cursor'}})).toBeNull();
+        expect(projectPublicAgentIntent({...intent, acpVersion: ''})).toBeNull();
+        expect(projectPublicAgentIntent({...intent, acpVersion: 42})).toBeNull()
+    });
+
     test('a seat\'s plane credential projects to the seat id alone: no credential, plane or identity rides in from the renderer', () => {
         expect(projectPublicCredentialIntent('setPlaneCredential', {
             id        : ' neo-gpt-sophie ',
