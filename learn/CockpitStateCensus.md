@@ -1,8 +1,8 @@
 # The cockpit's state census
 
-What every Fleet Manager surface renders in each state the product can be in, as shipped — the
+What every Neo Agent Institution surface renders in each state the product can be in, as shipped — the
 state word, the reason it gives, the next step it names — with the file and symbol that own each
-sentence. Row 2 of the FM v1 ROADMAP ("truthful state and recovery guidance") reads against this
+sentence. Row 2 of the Neo Agent Institution v1 roadmap ("truthful state and recovery guidance") reads against this
 matrix on the installed candidate: the walkthrough provokes the states, this page says what the
 product claims to show. A disagreement between the two is a finding either way — a pin lag, or a
 cell that is wrong.
@@ -51,7 +51,7 @@ with one of its sources down while the others answer.
 | live | Hidden on an ordinary live read. A short recovered outage can show `plane recovered` with its local time window, cause and exact times in the title, and **Dismiss**. |
 | stale | `fleet degraded` with `Fleet feed degraded — showing last-known data · <reason>`. A failed roster connection can show `fleet unreachable` with `Roster connection unavailable — showing last-known data · <reason>`. The button is **Reconnect**. |
 | degraded (daemon fault) | `agent os degraded` or `agent os stopped` with `Agent OS <degraded/stopped> — <reason>`. Without a reason the sentence reads `Agent OS <degraded/stopped> — check the tray state and the daemon log`. **Reconnect** requests a fresh read. |
-| degraded (Agent OS stopped mid-session) | While the shell runs, an Agent OS that stops answering shows `agent os not answering` with `Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.` over the last-known data, and **Reconnect** stays the button. |
+| degraded (Agent OS stopped mid-session) | While the shell runs, an Agent OS that stops answering shows `agent os not answering` with `Your Agent OS doesn't answer. You see the last known data. Neo Agent Institution reconnects by itself.` over the last-known data, and **Reconnect** stays the button. |
 | unreachable | A failed roster connection shows `fleet unreachable` with `Roster connection unavailable — no fleet data yet` or `— showing last-known data`, the retained reason and **Reconnect**. The shell's plane probe instead shows `plane unreachable` with `No plane answered at that address. Bring that plane back and retry, or connect to another.` and **Retry**. |
 | one source failing | `feed partial` with the missing source beside it, e.g. `PR lanes unavailable`. The title adds the remaining source (`mailbox available`) and the failure reason when known. A recent recovery also contributes its time window and cause. **Recheck** reads the feed again. A cold stream over a live grid can show `feed pending` with `Activity feed pending — roster is live · <reason>`. |
 
@@ -178,11 +178,11 @@ card/recovery witness; source fixtures are not installed acceptance.
 | State | Rendered |
 |---|---|
 | cold | Status `Enter your GitHub or GitLab PAT in the window that opens. The plane checks it before anything changes.` after Connect. |
-| live | `Connected. The new PAT is in use, and the Fleet Manager keeps running.` (a running Fleet adopted it, or a refused boot ran again with it; the cockpit re-drives) · `Connected. The shell restarts to attach.` (no plane yet, or one from the environment) |
+| live | `Connected. The new PAT is in use, and Neo Agent Institution keeps running.` (a running Fleet adopted it, or a refused boot ran again with it; the cockpit re-drives) · `Connected. The shell restarts to attach.` (no plane yet, or one from the environment) |
 | stale | `cannot enter`. |
 | degraded | `cannot enter` — the card reports one attempt's verdict. |
 | unreachable | `No plane answered at that address. Bring the plane back or enter another address, then select Connect again.` The address stays in the field and **Connect** is available for another attempt. |
-| refusals | `The plane refused that PAT. Nothing was stored.` · `That address is not a Neo plane. Nothing was stored.` · `The plane accepted that PAT but named no identity for it. Nothing was stored.` · `The plane names that PAT as <identity>, not <expected identity>. Nothing was stored.` · `The running Fleet could not adopt that PAT and keeps its current one. Nothing was stored.` · `The running Fleet can no longer take a new PAT and keeps its current one. Nothing was stored. To use this PAT, reopen the Fleet Manager and connect it again.` (next step named) · `This Mac cannot store the PAT encrypted, so nothing was stored.` · `Use an https address, or http on this machine (127.0.0.1 or localhost).` (next step named) · `Connecting a plane needs the installed Fleet Manager; in a browser, add the plane through the instance switcher.` (next step named) · `Canceled. Nothing was stored.` · fallback `The plane could not be attached.` |
+| refusals | `The plane refused that PAT. Nothing was stored.` · `That address is not a Neo plane. Nothing was stored.` · `The plane accepted that PAT but named no identity for it. Nothing was stored.` · `The plane names that PAT as <identity>, not <expected identity>. Nothing was stored.` · `The running Fleet could not adopt that PAT and keeps its current one. Nothing was stored.` · `The running Fleet can no longer take a new PAT and keeps its current one. Nothing was stored. To use this PAT, reopen Neo Agent Institution and connect it again.` (next step named) · `This Mac cannot store the PAT encrypted, so nothing was stored.` · `Use an https address, or http on this machine (127.0.0.1 or localhost).` (next step named) · `To connect a plane, open the Neo Agent Institution desktop app. In a browser, add the plane through the instance switcher.` (next step named) · `Canceled. Nothing was stored.` · fallback `The plane could not be attached.` |
 
 ### Agent Detail status panes — `apps/agentos/view/fleet/detail/Container.mjs` (the ledger rows)
 
@@ -217,7 +217,7 @@ save status with four states — `pending · accepted · rejected · superseded`
 | live (an attempt) | `pending` `Saving configuration…` → `accepted` `Configuration saved.`; plane credential: `Waiting for the plane credential…` → `Plane credential stored.` |
 | stale | `cannot enter` — a change from another surface reads `superseded` · `Superseded by a newer change from another surface.` (non-terminal, never latched). |
 | degraded | `rejected` with the Fleet's reason when it names one; otherwise `Configuration response was invalid. Nothing was changed.` |
-| refusals (by mode) | `Configuration is unavailable in dev-server mode. Nothing was changed.` · `This Fleet does not take plane credentials yet. Nothing was changed.` · `Set the plane credential from the installed Fleet Manager. Nothing was changed.` (next step named) · `The plane credential was not stored.` |
+| refusals (by mode) | `Configuration is unavailable in dev-server mode. Nothing was changed.` · `This Fleet does not take plane credentials yet. Nothing was changed.` · `Set the plane credential from the installed Neo Agent Institution app. Nothing was changed.` (next step named) · `The plane credential was not stored.` |
 | one source failing | `cannot enter`. |
 
 Every rejection says what did not change; only the installed-shell line names a next step.
@@ -235,7 +235,7 @@ installed candidate.
 6. **Mailbox · denied — next step.** `Access denied: <viewer> holds no read grant for <subject>'s inbox` names the reason and not the action (request access).
 7. **Connect card · unreachable — next step.** The source now names when to use **Connect** again. Read the updated status on the installed walkthrough candidate.
 8. **Query-time panes (memories, tasks, Observatory, wake) · degraded / unavailable — next step.** Each names its reason; the only action is the `Refresh` / `Read routes` button, which is a retry, not guidance.
-9. **Accounts · rejected — next step.** Every rejection ends `Nothing was changed.`; only `Set the plane credential from the installed Fleet Manager` names an action. The dev-server refusal, the invalid-response and the catch-all leave the operator with the fact and no step.
+9. **Accounts · rejected — next step.** Every rejection ends `Nothing was changed.`; only `Set the plane credential from the installed Neo Agent Institution app` names an action. The dev-server refusal, the invalid-response and the catch-all leave the operator with the fact and no step.
 10. **Roster · scoped-empty** — `Add your first agent` for an answer of `0 agents shared with you` on a live plane is the one gap already filed by source: neomjs/neo#16824.
 
 ## Reading this page against the installed candidate

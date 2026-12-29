@@ -1,6 +1,6 @@
 # Run the Institution: start with a truthful page
 
-A first visit does not require a running Agent OS. It requires the Agent Institution source checkout, Node.js 24 or newer, and a browser. The [README browser quickstart](https://github.com/neomjs/neo-agent-institution/blob/dev/README.md#browser-quickstart) gives the current install and dev-server commands; open the route the server reports for `apps/agentos/index.html`. This is a useful way to learn the app without borrowing another team's credentials or mistaking a test fixture for a live fleet.
+A first visit does not require a running Agent OS. It requires the Neo Agent Institution source checkout, Node.js 24 or newer, and a browser. The [README browser quickstart](https://github.com/neomjs/neo-agent-institution/blob/dev/README.md#browser-quickstart) gives the current install and dev-server commands; open the route the server reports for `apps/agentos/index.html`. This is a useful way to learn the app without borrowing another team's credentials or mistaking a test fixture for a live fleet.
 
 On that source-only boot, expect a cold page. In my local run, the selected instance named a loopback Fleet endpoint but said **not connected**; the spine said **fleet offline**; roster and activity said **not answered yet**. The application itself had loaded. The Agent OS had not supplied those reads. That distinction is the first operational check: a rendered page proves the client is running, while a pane's own capability and state words say whether its producer answered.
 

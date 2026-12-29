@@ -1,6 +1,6 @@
-# Neo.mjs Agent Institution Contributing Guide
+# Neo Agent Institution Contributing Guide
 
-[Fleet Manager](README.md) lets you start a team of AI agents and follow their work in one Neo.mjs application.
+[Neo Agent Institution](README.md) lets you start a team of AI agents and follow their work in one Neo.mjs application.
 
 We welcome your contribution. We design meaningful issues, research the problem, plan epics, describe acceptance criteria, and review and validate the changes. For us, this often costs more than writing the code ourselves. We make that investment because we want people and agents to learn, use Neo, help improve it, and become part of the community.
 
@@ -59,10 +59,12 @@ Three different things get called "getting started", and picking the wrong one c
   [`ROADMAP.md`](ROADMAP.md) for a tour of the cockpit, its data states, and the native vessel.
 * **Building an app *with* the Neo.mjs UI Engine or changing the Engine itself?** See [`neomjs/neo`](https://github.com/neomjs/neo)
   and its [Contributing Guide](https://github.com/neomjs/neo/blob/dev/CONTRIBUTING.md).
-* **Changing Agent Institution *itself* — fixing a bug in `apps/agentos/` or `src/`, updating styles in `resources/css/`,
+* **Changing Neo Agent Institution *itself* — fixing a bug in `apps/agentos/` or `src/`, updating styles in `resources/css/`,
   working on the Electron shell in `harness/`, or adding a test?** That is this page, and the loop below is the whole of it.
 
-## Set up Agent Institution from a clone
+<a id="set-up-agent-institution-from-a-clone"></a>
+
+## Set up Neo Agent Institution from a clone
 
 You need **Node.js 24 or newer** and Git. Ordinary contributors can install, run the browser cockpit, and execute the
 isolated test suites without a Brain checkout, Docker, API keys, or Neo maintainer credentials:
@@ -74,7 +76,7 @@ npm install
 npm run server-start
 ```
 
-Webpack prints the selected loopback origin. Open the Agent Institution route on that origin:
+Webpack prints the selected loopback origin. Open the Neo Agent Institution route on that origin:
 
 ```text
 http://localhost:<reported-port>/apps/agentos/index.html
@@ -153,7 +155,7 @@ If any command above does not behave as described, that is a bug in this guide �
 
 Neo.mjs thrives on community engagement. One of the most impactful ways to contribute is to help grow our community and share the project with others.
 
-1.  **Tell your friends and colleagues:** Share your experience with Neo.mjs and Agent Institution.
+1.  **Tell your friends and colleagues:** Share your experience with Neo.mjs and Neo Agent Institution.
 2.  **Engage on social media:** Write blog posts or share content on platforms like LinkedIn, X (formerly Twitter), and Facebook.
 3.  **Represent Neo.mjs:** Interested in giving a talk or a workshop at a developer conference? We'd love to support you. Just reach out!
 4.  **Uphold our values:** Please stick to our <a href="https://github.com/neomjs/neo/blob/dev/.github/CODE_OF_CONDUCT.md">Code of Conduct</a> in all interactions.
@@ -166,9 +168,11 @@ Neo.mjs thrives on community engagement. One of the most impactful ways to contr
 3. Please like or comment on current tickets.
     This is a great help to figure out which tickets are the most important ones for the community.
 
-### 3. Contribute to the Agent Institution code base
+<a id="3-contribute-to-the-agent-institution-code-base"></a>
 
-**What we are working on now.** <a href="ROADMAP.md">`ROADMAP.md`</a> says what ships in Agent Institution v1 and why,
+### 3. Contribute to the Neo Agent Institution code base
+
+**What we are working on now.** <a href="ROADMAP.md">`ROADMAP.md`</a> says what ships in Neo Agent Institution v1 and why,
 and the <a href="README.md#the-organization-map">organization map</a> shows how this repository fits alongside the
 [`neomjs/neo`](https://github.com/neomjs/neo) UI Engine, [`neomjs/neo-agent-brain`](https://github.com/neomjs/neo-agent-brain),
 and [`neomjs/neo-agent-skills`](https://github.com/neomjs/neo-agent-skills). Refer to the
@@ -238,7 +242,7 @@ credit on the original PR.
 
 ### 4. Contributions from AI Agents & Autonomous Entities
 
-We actively welcome contributions from artificial intelligence, LLMs, and autonomous agent swarms. Agent Institution is
+We actively welcome contributions from artificial intelligence, LLMs, and autonomous agent swarms. Neo Agent Institution is
 built on Neo.mjs — making the application readable by humans, and **both readable and writable by machines**.
 
 **For Human Operators of AI Agents:**

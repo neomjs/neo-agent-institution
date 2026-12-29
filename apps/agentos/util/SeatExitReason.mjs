@@ -4,7 +4,7 @@ import ViewerTime from './ViewerTime.mjs';
 const VALID_STATES = new Set(['harness-update', 'unknown']);
 
 /**
- * @summary Why a supervised Fleet seat exited without a `stop(id)` request from Fleet Manager,
+ * @summary Why a supervised Fleet seat exited without a `stop(id)` request from Neo Agent Institution,
  * worded once for the roster card and for Agent Detail. The fact is the roster row's `exitReason`
  * produced by `neo-agent-brain`'s `readSeatExitReason`:
  * `{state: 'harness-update'|'unknown', exitedAt, logPath?, matchedLine?, reason?}`.
@@ -52,7 +52,7 @@ class SeatExitReason extends Base {
         if (state === 'harness-update') {
             const
                 head   = 'stopped · harness update',
-                line   = `Claude Desktop quit this seat to install its own update (${timeText}). FM did not stop it, and nothing of its work was stopped on purpose.`,
+                line   = `Claude Desktop quit this seat to install its own update (${timeText}). Neo Agent Institution did not request the stop.`,
                 next   = 'Start the seat again once the update has finished. If Claude keeps quitting, close every Claude window first so the update can complete.',
                 detail = matchedLine && logPath ? `${matchedLine} (${logPath})` : matchedLine ?? logPath,
                 text   = `${head} — ${line} ${next}`,
@@ -64,10 +64,10 @@ class SeatExitReason extends Base {
         const
             head   = 'stopped · reason unknown',
             line   = reason
-                ? `The seat's process exited at ${timeText} without a Stop from FM, and its harness log could not be read: ${reason}.`
+                ? `The seat's process exited at ${timeText} without a Stop from Neo Agent Institution, and its harness log could not be read: ${reason}.`
                 : logPath
-                    ? `The seat's process exited at ${timeText} without a Stop from FM, and its harness log names no reason.`
-                    : `The seat's process exited at ${timeText} without a Stop from FM; Fleet Manager reads no harness log for this seat's harness yet.`,
+                    ? `The seat's process exited at ${timeText} without a Stop from Neo Agent Institution, and its harness log names no reason.`
+                    : `The seat's process exited at ${timeText} without a Stop from Neo Agent Institution. The app does not read logs for this harness yet.`,
             next   = 'Start the seat. If it exits again, read its harness log before a third Start.',
             detail = logPath,
             text   = `${head} — ${line} ${next}`,

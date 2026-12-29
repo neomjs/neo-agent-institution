@@ -594,10 +594,10 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
             runningFn: () => !quitSent ? running : ++postQuitReads === 1 ? [] : running
         }).catch(caught => caught);
         expect(error.message.split('\n')).toEqual([
-            'Update stopped before the Fleet Manager was replaced.',
+            'Update stopped before Neo Agent Institution was replaced.',
             'Reason: checking that nothing still holds the old bundle failed.',
             '  bundle users appeared after planning or Quit; refusing package mutation',
-            'Nothing was changed, and your Fleet Manager is open again.',
+            'Nothing was changed, and Neo Agent Institution is open again.',
             `Next: quit ${APP_NAME}, then run the same install command again.`
         ]);
         expect(calls.map(call => [call.command, ...call.args.slice(0, 1)])).toEqual([['ditto', artifact], ['osascript', '-e'], ['open', '-a']]);
@@ -697,10 +697,10 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
             const plan    = planInstall({...slots(), ...(arm.custody ? {custodyDir: userData} : {}), running, flags: {quit: true}});
             const error   = await executePlan(plan.steps, arm.options(calls)).catch(caught => caught);
             expect(error.message.split('\n')).toEqual([
-                'Update stopped before the Fleet Manager was replaced.',
+                'Update stopped before Neo Agent Institution was replaced.',
                 arm.reason,
                 arm.detail(),
-                'Nothing was changed, and your Fleet Manager is open again.',
+                'Nothing was changed, and Neo Agent Institution is open again.',
                 arm.next
             ]);
             expect(calls.map(call => call.command)).toEqual(arm.commands);
@@ -722,10 +722,10 @@ test.describe('harness/install.mjs — the executor on real directories', () => 
             })
         }).catch(caught => caught);
         expect(error.message.split('\n')).toEqual([
-            'Update stopped before the Fleet Manager was replaced.',
+            'Update stopped before Neo Agent Institution was replaced.',
             'Reason: checking that nothing still holds the old bundle failed.',
             '  bundle users appeared after planning or Quit; refusing package mutation',
-            'Nothing was changed, but reopening the Fleet Manager failed: LSOpenURLsWithRole() failed.',
+            'Nothing was changed, but reopening Neo Agent Institution failed: LSOpenURLsWithRole() failed.',
             `Next: open "${installed}", then run the same install command again.`
         ]);
         expect(error.cause.message).toMatch(/bundle users appeared/)

@@ -379,7 +379,7 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
                 action: null,
                 hidden: false,
                 kind  : 'degraded',
-                lead  : "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.",
+                lead  : "Your Agent OS doesn't answer. You see the last known data. Neo Agent Institution reconnects by itself.",
                 text  : 'agent os not answering'
             });
             expect(verdict.title.startsWith(verdict.lead)).toBe(true);

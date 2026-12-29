@@ -900,7 +900,7 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         // their only accessible name — and it must reach the DOM through the vdom ROOT (changeVdomRootKey),
         // because `ariaLabel` is undeclared in Neo and sets a memory property with ZERO DOM effect (this
         // arm falsifies the memory-only claim). The power verb is CONTEXTUAL, matching the toggle; every
-        // verb names its subject (the FM roster names what it acts on).
+        // verb names its subject (the roster names what it acts on).
         const card = createCard({agentId: 'vega', state: 'off'});
 
         const toggle  = card.down({reference: 'control-toggle'}),
@@ -1946,7 +1946,7 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(status().cls).toContain('is-exit-harness-update');
         expect(card.cls).toContain('fm-control-live');
         expect(status().text).toContain('stopped · harness update — Claude Desktop quit this seat to install its own update (');
-        expect(status().text).toContain('08:00:00Z). FM did not stop it, and nothing of its work was stopped on purpose.');
+        expect(status().text).toContain('08:00:00Z). Neo Agent Institution did not request the stop.');
         expect(status().text).toContain('Start the seat again once the update has finished. If Claude keeps quitting, close every Claude window first so the update can complete.');
         expect(status().vdom.title).toContain('2026-10-16 07:59:58 [info] AutoUpdater: quitAndInstall (/Users/ada/Library/Logs/Claude/main.log)');
 
@@ -1955,16 +1955,16 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(cardState().vdom.title).toBe('stopped · reason unknown');
         expect(status().cls).toContain('is-exit-unknown');
         expect(status().text).toContain('stopped · reason unknown — The seat\'s process exited at ');
-        expect(status().text).toContain('08:00:00Z without a Stop from FM, and its harness log names no reason. Start the seat. If it exits again, read its harness log before a third Start.');
+        expect(status().text).toContain('08:00:00Z without a Stop from Neo Agent Institution, and its harness log names no reason. Start the seat. If it exits again, read its harness log before a third Start.');
         expect(status().vdom.title).toContain('/Users/ada/Library/Logs/Claude/main.log');
 
         // AC-2: unknown when the harness log could not be read
         applySet(card, {exitReason: unknownUnreadable});
-        expect(status().text).toContain('without a Stop from FM, and its harness log could not be read: ENOENT: no such file or directory.');
+        expect(status().text).toContain('without a Stop from Neo Agent Institution, and its harness log could not be read: ENOENT: no such file or directory.');
 
         // AC-2: unknown when no harness log path exists (non-Claude-Desktop harnesses)
         applySet(card, {exitReason: unknownNoLog});
-        expect(status().text).toContain('08:00:00Z without a Stop from FM; Fleet Manager reads no harness log for this seat\'s harness yet. Start the seat. If it exits again, read its harness log before a third Start.');
+        expect(status().text).toContain('08:00:00Z without a Stop from Neo Agent Institution. The app does not read logs for this harness yet. Start the seat. If it exits again, read its harness log before a third Start.');
         expect(status().text).not.toContain('its harness log names no reason');
         expect(status().vdom.title).not.toContain('/Users/');
 

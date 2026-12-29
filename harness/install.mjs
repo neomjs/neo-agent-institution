@@ -11,9 +11,9 @@
 //     with a running app, staging, staged receipt verification, and destination runtime preparation
 //     run BEFORE quitting so the live Fleet keeps answering seats until the atomic slot swap, and any
 //     pre-quit failure cleans up the staged copy and leaves the running app and seats untouched;
-//   - detached desktop harnesses survive FM quit. Their local MCP processes can still use the
+//   - detached desktop harnesses survive quitting Neo Agent Institution. Their local MCP processes can still use the
 //     bundle, so the census includes every executable inside ANY `Neo Harness*.app` bundle;
-//     `--quit` only asks the canonical FM app to quit and remaining bundle users still refuse;
+//     `--quit` only asks the canonical app to quit and remaining bundle users still refuse;
 //   - a swap is several renames, and a process can die between two of them. Every intermediate
 //     state is a slot the next run recognizes and completes, never an absence it refuses.
 //
@@ -766,11 +766,11 @@ export function describeStoppedUpdate(error, bundle, reopenError = null) {
     const holders = error?.holders ?? error?.cause?.holders;
 
     return [
-        'Update stopped before the Fleet Manager was replaced.',
+        'Update stopped before Neo Agent Institution was replaced.',
         `Reason: ${entry.reason}`,
         `  ${detail}`,
-        reopenError ? `Nothing was changed, but reopening the Fleet Manager failed: ${reopenError.message}.`
-            : 'Nothing was changed, and your Fleet Manager is open again.',
+        reopenError ? `Nothing was changed, but reopening Neo Agent Institution failed: ${reopenError.message}.`
+            : 'Nothing was changed, and Neo Agent Institution is open again.',
         `Next: ${reopenError ? `open "${bundle}", then run the same install command again.` : entry.next(holders)}`
     ].join('\n');
 }

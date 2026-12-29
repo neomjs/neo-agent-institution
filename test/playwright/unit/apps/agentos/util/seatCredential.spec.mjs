@@ -124,7 +124,7 @@ test.describe('AgentOS.util.SeatCredential (#902)', () => {
 
         const nonShell = await SeatCredential.replace({replaceSeatCredential: async () => ({status: 'replaced'})}, {id: 'clio', scope: 'forge'});
         expect(nonShell.ok).toBe(false);
-        expect(nonShell.reason).toContain('installed Fleet Manager')
+        expect(nonShell.reason).toContain('installed Neo Agent Institution app')
     });
 
     test('AC-4: nextStep matches all three Fix-3 cases and returns null for other refusals', () => {

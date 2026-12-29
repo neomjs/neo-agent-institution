@@ -381,7 +381,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
         }
 
         if (!packaged) {
-            return refuse('not-packaged: the recipe runs on the host only from the installed Fleet Manager')
+            return refuse('not-packaged: the recipe runs on the host only from the installed Neo Agent Institution app')
         }
 
         if (refusalReason) {

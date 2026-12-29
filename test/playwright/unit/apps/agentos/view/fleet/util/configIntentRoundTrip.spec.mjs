@@ -564,6 +564,6 @@ test.describe('configIntentRoundTrip — a seat\'s plane credential', () => {
             worker = await run({bridge: {credentialIngress: 'worker', setPlaneCredential: async () => { throw new Error('must stay dark') }}});
 
         expect(absent.statuses).toEqual([['ada', 'rejected', 'This Fleet does not take plane credentials yet. Nothing was changed.']]);
-        expect(worker.statuses).toEqual([['ada', 'rejected', 'Set the plane credential from the installed Fleet Manager. Nothing was changed.']])
+        expect(worker.statuses).toEqual([['ada', 'rejected', 'Set the plane credential from the installed Neo Agent Institution app. Nothing was changed.']])
     });
 });

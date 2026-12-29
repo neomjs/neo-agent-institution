@@ -466,9 +466,9 @@ class SpineBanner extends Base {
                       SpineBanner.connectionVerdict(deciding, 'degraded', deciding === grid ? 'fleet' : 'feed', 'showing last-known data');
 
             // A plane that stops answering while the shell runs is not a credential fault: the last-known
-            // data is still on screen and the Fleet Manager reconnects by itself, so the button stays Reconnect.
+            // data is still on screen and Neo Agent Institution reconnects by itself, so the button stays Reconnect.
             if (plane?.cause === 'plane-unreachable') {
-                return verdict('degraded', 'agent os not answering', "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.", reason)
+                return verdict('degraded', 'agent os not answering', "Your Agent OS doesn't answer. You see the last known data. Neo Agent Institution reconnects by itself.", reason)
             }
 
             if (connection) return connection;

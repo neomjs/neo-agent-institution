@@ -11,7 +11,7 @@
     {"name": "0020 The Agent Harness", "parentId": "agentos/decisions", "id": "agentos/decisions/0020-agent-harness-concept"},
     {"name": "0032 Institution-Cockpit Render-Model", "parentId": "agentos/decisions", "id": "agentos/decisions/0032-institution-cockpit-render-model"},
     {"name": "0034 Electron Shell Architecture", "parentId": "agentos/decisions", "id": "agentos/decisions/0034-electron-shell-architecture"},
-    {"name": "0037 Fleet Manager Outward-Door Topology", "parentId": "agentos/decisions", "id": "agentos/decisions/0037-fleet-manager-outward-door-topology"},
-    {"name": "0038 Fleet Manager Client Topology", "parentId": "agentos/decisions", "id": "agentos/decisions/0038-fm-client-topology"}
+    {"name": "0037 Neo Agent Institution Outward-Door Topology", "parentId": "agentos/decisions", "id": "agentos/decisions/0037-fleet-manager-outward-door-topology"},
+    {"name": "0038 Neo Agent Institution Client Topology", "parentId": "agentos/decisions", "id": "agentos/decisions/0038-fm-client-topology"}
   ]
 }

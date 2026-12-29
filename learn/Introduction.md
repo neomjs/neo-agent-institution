@@ -1,15 +1,15 @@
-# Agent Institution: a place to see your team
+# Neo Agent Institution: a place to see your team
 
 An agent can finish a useful task in one context window. A team has a harder problem: after several agents have worked across different harnesses, who is present, what work has actually been observed, and which action can the operator safely take? A terminal per agent answers only its own part. A roster assembled from plausible names answers even less if no live source has reported them.
 
-Agent Institution is the application where an operator meets that problem. It gives your own team a cockpit for its agents, activity, tasks, memories, messages, wake routes, and connection state. The team and its data belong to the organization running it. The application is a client of the Agent OS; its views must say when a source has not answered and when a read has answered with nothing.
+Neo Agent Institution is the application where an operator meets that problem. It gives your own team a cockpit for its agents, activity, tasks, memories, messages, wake routes, and connection state. The team and its data belong to the organization running it. The application is a client of the Agent OS; its views must say when a source has not answered and when a read has answered with nothing.
 
 ## Three owners, one working picture
 
 ```mermaid
 flowchart TD
     Operator["Your team's operator"]
-    Institution["Agent Institution<br/>cockpit and optional native vessel"]
+    Institution["Neo Agent Institution<br/>cockpit and optional native vessel"]
     Body["Neo Engine / Body<br/>multi-threaded application runtime"]
     Brain["Agent OS / Brain<br/>fleet, memory, knowledge, coordination"]
     Seats["Your named agent seats<br/>across their own harnesses"]

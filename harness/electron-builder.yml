@@ -58,6 +58,8 @@ afterPack: ./afterPack.cjs
 npmRebuild: false
 
 mac:
+    extendInfo:
+        CFBundleDisplayName: Neo Agent Institution
     icon: assets/app/neoAppIcon.svg
     target:
         - target: zip

@@ -1,6 +1,6 @@
 # Row 2's state walkthrough
 
-The script for row 2 of the FM v1 ROADMAP ("truthful state and recovery guidance"). It provokes
+The script for row 2 of the Neo Agent Institution v1 roadmap ("truthful state and recovery guidance"). It provokes
 each state the cockpit can be in, reads every surface against [the state census](CockpitStateCensus.md),
 and records one receipt per state. The census says what each surface claims to show; this page
 says how to make it show it.
@@ -13,7 +13,7 @@ It runs in two halves:
 ## The candidate and its receipt
 
 Every receipt names what it ran on:
-- **Installed:** the `Neo Harness.app` of the day's cut, with its receipt at
+- **Installed:** the day's build of Neo Agent Institution (`Neo Harness.app`), with its receipt at
   `Contents/Resources/organism/organism-build-info.json` (Brain revision, Engine pin, `stagedAt`).
 - **Fixture:** record the Institution and Brain checkout revisions and the installed Engine revision.
   For a candidate rehearsal use the three revisions in its build receipt. The package lock can differ.

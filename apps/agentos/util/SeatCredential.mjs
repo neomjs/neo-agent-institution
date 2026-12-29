@@ -196,7 +196,7 @@ class SeatCredential extends Base {
                 ok     : false,
                 status : 'rejected',
                 cause  : 'indeterminate',
-                reason : 'Replace the token from the installed Fleet Manager. Nothing was changed.',
+                reason : 'Replace the token from the installed Neo Agent Institution app. Nothing was changed.',
                 receipt: null,
                 scope
             }

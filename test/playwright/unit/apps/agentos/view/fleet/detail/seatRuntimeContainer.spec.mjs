@@ -285,7 +285,7 @@ test('a stopped seat with exitReason shows the full Detail wording + matched log
     record.set({exitReason: unknownNoLog});
     group.updateRecord(record);
     detail.applyRecord();
-    expect(feedback().text).toContain('08:00:00Z without a Stop from FM; Fleet Manager reads no harness log for this seat\'s harness yet. Start the seat. If it exits again, read its harness log before a third Start.');
+    expect(feedback().text).toContain('08:00:00Z without a Stop from Neo Agent Institution. The app does not read logs for this harness yet. Start the seat. If it exits again, read its harness log before a third Start.');
     expect(feedback().text).not.toContain('its harness log names no reason');
     expect(feedback().text).not.toContain('/Users/');
     expect(sessionRow().text).toBe('stopped · reason unknown');

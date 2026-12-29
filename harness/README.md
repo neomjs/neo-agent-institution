@@ -1,4 +1,8 @@
-# harness/ — the Agent Harness's native vessel
+# Neo Agent Institution for macOS
+
+The window and tray say **Neo Agent Institution**. The app file and executable keep the name
+`Neo Harness`. Use `/Applications/Neo Harness.app` in commands and look for the existing name
+when macOS identifies the executable in a permission prompt.
 
 The Electron packaging root (#13033 under epic #13377): boots the harness app inside the shell
 ADR 0034 specifies. This directory wraps explicitly allowlisted Body source and generated assets —
@@ -40,7 +44,7 @@ After launch, check the agent's window and the capability you need. A **working*
 proves neither that a model turn ran nor that every tool is ready. If the chat is blank and waiting,
 send its first prompt. If necessary access remains blocked, review the matching permission above;
 after changing it, follow any macOS relaunch request and retry the affected feature. **Provisioned
-desktop app harnesses run detached and survive an FM quit or restart.** Fleet re-adopts their
+desktop app harnesses run detached and survive when you quit or restart the app.** Fleet re-adopts their
 matching process leases when it returns. Stopping or restarting a seat is a separate, explicit
 Fleet action; retain its existing profile and login. This desktop survival contract does not
 describe CLI harnesses whose launcher holds their stdio pipes. Closing the cockpit window only
@@ -73,7 +77,7 @@ installed bundle; `--artifact <bundle.app>` names a bundle explicitly. Equal rec
 with nothing replaced.
 
 The installer's census includes every process executing from a `Neo Harness….app` bundle.
-`--quit` asks the canonical FM app to quit by path (an identifier-addressed quit could pick another
+`--quit` asks the canonical app to quit by path (an identifier-addressed quit could pick another
 registered copy); it does not stop detached desktop harnesses. A process using a different bundle
 path is refused with or without `--quit`. When a step fails after `--quit` and before the swap moves
 the installed bundle, the installer opens that unchanged bundle again and says so, with the next step.
@@ -83,12 +87,12 @@ Generation-capable builds copy and verify their execution payload under
 holds a read-only reference for its lifetime, and each managed Start retains its original runtime
 and admission binding. Replacing the installed package does not migrate a surviving seat.
 Older seats may still execute launchers or MCP servers from the replaceable bundle; the installer
-continues to refuse those holders. Repositories and profiles outside FM do not remove that file
+continues to refuse those holders. Repositories and profiles outside the app do not remove that file
 dependency. Any separately planned seat shutdown requires a checkpoint and an explicit Stop or
-harness quit; `--open` only reopens FM and does not prove a stopped seat resumed.
+harness quit; `--open` reopens Neo Agent Institution. Confirm each stopped seat separately.
 
 The installer publishes its installed, rollback and interrupted-restore slot record before
-opening the successor. Normal packaged FM maintenance retires only verified generations whose
+opening the successor. Packaged app maintenance retires only verified generations whose
 complete admission snapshot and process census prove no holder, excluding new reference
 acquisition throughout the decision. Installed and rollback packages, retained prior locations,
 the current host, seats, remaining children and unknown evidence prevent removal. An interrupted
@@ -294,7 +298,7 @@ green.
 
 The Electron main supervises system-Node children: the orchestrator daemon (which supervises the
 rest of the Agent OS through its own `ProcessSupervisorService`) and the fleet HTTP transport the
-Fleet Manager window consumes (`devFleetServer.mjs`, `POST /fleet`). Arm A (in-process) is
+Neo Agent Institution window consumes (`devFleetServer.mjs`, `POST /fleet`). Arm A (in-process) is
 falsified in this repo by the native-ABI split: `better-sqlite3` builds for one ABI, and the
 shared `node_modules` must keep serving the system-Node dev loop (the verdict + reproduction
 probe live on the hosting-spike ticket).

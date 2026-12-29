@@ -22,18 +22,18 @@ class ConnectContainer extends Container {
     static reasonText = {
         canceled                : 'Canceled. Nothing was stored.',
         'encryption-unavailable': 'This Mac cannot store the PAT encrypted, so nothing was stored.',
-        'fleet-closed'          : 'The running Fleet can no longer take a new PAT and keeps its current one. Nothing was stored. To use this PAT, reopen the Fleet Manager and connect it again.',
+        'fleet-closed'          : 'The running Fleet can no longer take a new PAT and keeps its current one. Nothing was stored. To use this PAT, reopen Neo Agent Institution and connect it again.',
         'fleet-refused'         : 'The running Fleet could not adopt that PAT and keeps its current one. Nothing was stored.',
         'invalid-plane-base'    : 'Use an https address, or http on this machine (127.0.0.1 or localhost).',
         'no-identity'           : 'The plane accepted that PAT but named no identity for it. Nothing was stored.',
-        'no-shell'              : 'Connecting a plane needs the installed Fleet Manager; in a browser, add the plane through the instance switcher.',
+        'no-shell'              : 'To connect a plane, open the Neo Agent Institution desktop app. In a browser, add the plane through the instance switcher.',
         'not-a-plane'           : 'That address is not a Neo plane. Nothing was stored.',
         rejected                : 'The plane refused that PAT. Nothing was stored.',
         unreachable             : 'No plane answered at that address. Bring the plane back or enter another address, then select Connect again.'
     }
 
     /**
-     * @summary The line for a PAT the plane names as another account than the one this Fleet Manager
+     * @summary The line for a PAT the plane names as another account than the one this app
      * runs as: the shell refuses it rather than switch accounts.
      * @param {{identity: String, expectedIdentity: String}} reply
      * @returns {String}
@@ -124,7 +124,7 @@ class ConnectContainer extends Container {
         button.disabled = false;
 
         if (reply?.ok) {
-            status.text = 'Connected. The new PAT is in use, and the Fleet Manager keeps running.';
+            status.text = 'Connected. The new PAT is in use, and Neo Agent Institution keeps running.';
             me.fire('connected', {});
             return
         }

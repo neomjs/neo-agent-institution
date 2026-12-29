@@ -283,7 +283,7 @@ class ConfigIntentRoundTrip extends Base {
         }
 
         if (bridge.credentialIngress !== 'shell') {
-            setSaveStatus(agentId, 'rejected', 'Set the plane credential from the installed Fleet Manager. Nothing was changed.');
+            setSaveStatus(agentId, 'rejected', 'Set the plane credential from the installed Neo Agent Institution app. Nothing was changed.');
             return
         }
 

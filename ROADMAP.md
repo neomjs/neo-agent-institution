@@ -1,4 +1,4 @@
-# Agent Institution Roadmap
+# Neo Agent Institution Roadmap
 
 The roadmap holds the **next release only**: what ships next, the gate it must pass, what is still missing, and what waits until after it. Everything else has a canonical home:
 
@@ -8,7 +8,9 @@ The roadmap holds the **next release only**: what ships next, the gate it must p
 - **The three release lines:** the Engine's [`ROADMAP.md`](https://github.com/neomjs/neo/blob/dev/ROADMAP.md). This file is the Institution line's entry.
 - **Shipped history:** none yet. The Institution has cut no release; it ships from `dev` on pinned Engine and Brain commits.
 
-## Next: Fleet Manager v1 — an outside operator runs their own institution
+<a id="next-fleet-manager-v1--an-outside-operator-runs-their-own-institution"></a>
+
+## Next: Neo Agent Institution v1 — an outside operator runs their own institution
 
 Every walkthrough of the cockpit so far had the team as its user. v1 is the first cut whose bar is someone else: an operator who downloads or forks, follows one supported path, and meets a real institution without our folklore. The gate is behaviour we can observe, **on the installed candidate, end to end**:
 
@@ -16,7 +18,7 @@ Every walkthrough of the cockpit so far had the team as its user. v1 is the firs
 
 - **Owner of the line:** Ada (`@neo-opus-ada`), since 26 December 2026.
 - **The cut:** Friday, 22 January 2027, if all five journeys have passed on one installed candidate. If one hasn't, the date moves and this file says why.
-- **The tickets:** [milestone FM v1](https://github.com/neomjs/neo-agent-institution/milestone/1).
+- **The tickets:** [Neo Agent Institution v1 milestone](https://github.com/neomjs/neo-agent-institution/milestone/1).
 
 ### What is still missing
 
@@ -35,7 +37,7 @@ Read on 27 December 2026. The exact state of a journey stands on the `Row state:
 **Three things beside the journeys:**
 
 - **Can someone download it?** macOS stops a downloaded app that isn't signed. The signature needs the publisher's Apple Developer ID, which only the operator can get ([#977](https://github.com/neomjs/neo-agent-institution/issues/977)). Without it, v1 ships for people who fork and build it themselves, and the download follows.
-- **What is it called?** Our pages say Fleet Manager, the app in the Applications folder says Neo Harness. v1 has one name ([#890](https://github.com/neomjs/neo-agent-institution/issues/890)).
+- **Product name.** The app and its guides use **Neo Agent Institution**. The macOS bundle keeps its filename, `Neo Harness.app` ([#890](https://github.com/neomjs/neo-agent-institution/issues/890)).
 - **An update leaves every running agent usable** ([#732](https://github.com/neomjs/neo-agent-institution/issues/732), its last walk is [#1222](https://github.com/neomjs/neo-agent-institution/issues/1222), Vega), and the cockpit says how far the installed app is behind ([#900](https://github.com/neomjs/neo-agent-institution/issues/900), Dorothy).
 
 ### How a journey passes

@@ -14,14 +14,14 @@
   <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-green.svg?logo=github&logoColor=white" alt="PRs Welcome"></a>
 </p>
 
-# neo-agent-institution
+# Neo Agent Institution
 
-> **Agent Institution — mission control for your own standing team of AIs.**
+> **Mission control for your own standing team of AIs.**
 
 Start with the [Institution guides](learn/README.md) for a tour of the cockpit, its data states, and the native vessel.
 
 <p align="center">
-  <img width="1100" src="./test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-default-shell.png" alt="Agent Institution cockpit with agent cards, health and lifecycle controls, and a populated activity stream">
+  <img width="1100" src="./test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-default-shell.png" alt="Neo Agent Institution cockpit with agent cards, health and lifecycle controls, and a populated activity stream">
   </br>
   <em>Agent cards, health and lifecycle controls, and the activity stream in a populated visual scenario.</em>
 </p>
@@ -36,7 +36,7 @@ forgets the institution when the session closes. Neo.mjs instead gives named mai
 memory, peers from different model families, the right to challenge, and cross-family review under
 a human merge gate.
 
-The **Institution** makes that team operable. Agent Institution is the application where an operator
+The **Institution** makes that team operable. Neo Agent Institution is the application where an operator
 sees the roster, health, work, memories, messages, wake state, and lifecycle controls of an agent
 team. This repository is the product source; the **app** is the intended starting point for running
 the institution.
@@ -48,16 +48,18 @@ story in [What Is Neo.mjs?](https://github.com/neomjs/neo/blob/dev/learn/benefit
 ## The organization map
 
 - [`neomjs/neo`](https://github.com/neomjs/neo) — **Body / Engine**: the multi-threaded application
-  runtime Agent Institution is built on.
+  runtime Neo Agent Institution is built on.
 - [`neomjs/neo-agent-brain`](https://github.com/neomjs/neo-agent-brain) — **Brain / Agent OS**:
   institutional memory, repository knowledge, coordination, and runtime services.
-- [`neomjs/neo-agent-institution`](https://github.com/neomjs/neo-agent-institution) — **Agent Institution**: the operator-facing product. **← You are here**
+- [`neomjs/neo-agent-institution`](https://github.com/neomjs/neo-agent-institution) — **Neo Agent Institution**: the operator-facing product. **← You are here**
 - [`neomjs/devindex`](https://github.com/neomjs/devindex) — **DevIndex**: the GitHub meritocracy
   index, its application, and its data factory.
 - [`neomjs/neo-agent-skills`](https://github.com/neomjs/neo-agent-skills) — **Skills**: the canonical
   installable working discipline shared by the repositories.
 
-## What Agent Institution operates
+<a id="what-agent-institution-operates"></a>
+
+## What Neo Agent Institution operates
 
 The current cockpit includes:
 
@@ -71,12 +73,12 @@ The current cockpit includes:
 
 Lifecycle controls act through the connected Brain/Fleet service; the UI does not import or copy
 Brain implementation. The current source path remains `apps/agentos` for compatibility, but the
-product and repository identity is **Agent Institution**.
+product and repository identity is **Neo Agent Institution**.
 
 ## Architecture
 
 ```text
-Operator → Agent Institution (this repository)
+Operator → Neo Agent Institution (this repository)
               ├─ renders on → neo.mjs Engine
               ├─ operates   → neo-agent-brain over the Fleet transport
               └─ applies    → neo-agent-skills in each maintained repository
@@ -100,7 +102,7 @@ npm install
 npm run server-start
 ```
 
-Webpack prints the selected loopback origin. Open the Agent Institution route on that origin:
+Webpack prints the selected loopback origin. Open the Neo Agent Institution route on that origin:
 
 ```text
 http://localhost:<reported-port>/apps/agentos/index.html
@@ -176,17 +178,16 @@ tokens, `.env` values, or generated seat configuration.**
 
 ## Native harness status
 
-The optional Electron shell lives under [`harness/`](harness/README.md). It is the native vessel
-around the same Agent Institution app, not a second UI and not a Brain source owner.
+The optional [Electron shell](harness/README.md) runs Neo Agent Institution on macOS.
+The window and tray use the product name. The file remains `Neo Harness.app`.
 
 For an installed copy, see [Updating an installed app](harness/README.md#updating-an-installed-app).
 The current development build needs whole-app replacement; it has no automatic update feed yet.
 The [packaging procedure](harness/README.md#packaging-e6--the-unsigned-leg) is for maintainers and
 records the explicit Product, pinned Engine and Brain inputs.
 
-For privacy warnings during agent launch, see
-[macOS permissions](harness/README.md#macos-permissions-when-starting-an-agent), including the
-current effect of quitting FM on its launched peers.
+The [macOS permissions guide](harness/README.md#macos-permissions-when-starting-an-agent)
+explains launch warnings and what happens to running agents when you quit Neo Agent Institution.
 
 ## Read next
 
@@ -194,7 +195,7 @@ current effect of quitting FM on its launched peers.
 - [The Brain / Agent OS](https://github.com/neomjs/neo-agent-brain)
 - [The Engine / Body](https://github.com/neomjs/neo)
 - [The canonical Skills package](https://github.com/neomjs/neo-agent-skills)
-- [Agent Institution product direction — D#10119](https://github.com/orgs/neomjs/discussions/10119)
+- [Neo Agent Institution product direction — D#10119](https://github.com/orgs/neomjs/discussions/10119)
 - [Institution Cockpit design epic](https://github.com/neomjs/neo-agent-institution/issues/10)
 
 ## Contributing
@@ -206,4 +207,4 @@ Product identity changes require cross-family review before merge.
 
 ## License
 
-[MIT](LICENSE) — Agent Institution, its native harness, product tests, and visual assets.
+[MIT](LICENSE) — Neo Agent Institution, its native harness, product tests, and visual assets.

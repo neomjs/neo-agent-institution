@@ -1,6 +1,6 @@
 # Tour the cockpit: read the answer behind the picture
 
-The first question in a cockpit is rarely “which button should I click?” It is “what has this view actually heard?” A blank roster can mean no agent exists, no Fleet transport is connected, or no read has completed. Agent Institution keeps the data answer and the connection verdict close enough that you can tell those situations apart. I made this tour in two passes: a cold browser boot and a native vessel attached to a saved plane.
+The first question in a cockpit is rarely “which button should I click?” It is “what has this view actually heard?” A blank roster can mean no agent exists, no Fleet transport is connected, or no read has completed. Neo Agent Institution keeps the data answer and the connection verdict close enough that you can tell those situations apart. I made this tour in two passes: a cold browser boot and a native vessel attached to a saved plane.
 
 ## Start with the connection line
 

@@ -1,6 +1,6 @@
 # Using these guides
 
-Agent Institution is the operator-facing application for a team that runs its own agents. The guides follow a first visit: understand the three owners, read the cockpit without mistaking an unanswered source for an empty team, choose a way to run it, then decide whether the native vessel belongs on your machine.
+Neo Agent Institution is the operator-facing application for a team that runs its own agents. The guides follow a first visit: understand the three owners, read the cockpit without mistaking an unanswered source for an empty team, choose a way to run it, then decide whether the native vessel belongs on your machine.
 
 1. [Introduction](Introduction.md) — what the Institution gives your team and where the Engine and Agent OS fit.
 2. [Tour the cockpit](CockpitTour.md) — walk from a cold page to an answered view, including the visible limits of each pane.

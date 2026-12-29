@@ -63,7 +63,7 @@ apps/agentos/fleet/redeemFleetBearerHandshake.mjs
     d625519d3d198a6c7b46ccc21d2bcd37dd112099
 
 apps/agentos/index.html
-    9ab6324cf458c8002667cd12b4ba1dd928ee33b6
+    403d37677404fb14e4aa7476279255e254ca5ccd
 
 apps/agentos/model/AgentDefinition.mjs
     a6396d35412249db4913196f5fe7562aa41385a6
@@ -258,7 +258,7 @@ apps/agentos/util/CockpitVesselBridge.mjs
     a0d0824f7ff961e1b5289ea590c9aa5ebb2d9adc
 
 apps/agentos/util/ConfigIntentRoundTrip.mjs
-    bb126d8d2699b975233af379a48c0c67c403665d
+    02736bfc1eeabacb659c7c7c78be408877853c2a
 
 apps/agentos/util/DeploymentStateRead.mjs
     5d84be772490acc366f3fb9e2b54c481ed3cae11
@@ -357,13 +357,13 @@ apps/agentos/util/RosterRow.mjs
     a158ebf555683ddf09740b1389c45ab5f077a806
 
 apps/agentos/util/SeatCredential.mjs
-    06b5df76fe54a915182c0baf763ce1486f006add
+    2763ed502fd7bf26c17f7cba02646e1b30bfe088
 
 apps/agentos/util/SeatDependencies.mjs
     45f6624f0a0e8340c362b72399dcf9badba1e396
 
 apps/agentos/util/SeatExitReason.mjs
-    a7dab0197169a09e8179bd570fe7751eb1d0c7cb
+    a826292ebcb40ac02ebf2b0fb743edc00e7981e3
 
 apps/agentos/util/SeatGitIdentity.mjs
     e5f2fd15b53dfad573bafa4c68156a3f66e1c269
@@ -393,7 +393,7 @@ apps/agentos/util/SpineAction.mjs
     8f63343daf118af6eb4e18ced4c3b00b8ab42f46
 
 apps/agentos/util/SpineBanner.mjs
-    09753839201391ed4111a93f0f415121e70a2aee
+    670397d1f75872e3dd4ebd8dfb290764c47b7559
 
 apps/agentos/util/StageWindow.mjs
     3a7d9e3626185ac8020073e9e926b7140a4a0b01
@@ -411,7 +411,7 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    24bcc4296208444654f82b5a9e9ebe82af4a9c9c
+    5b0a925020faddd4ca806ec5f75f46e1fabc574e
 
 apps/agentos/view/ViewportController.mjs
     ca43c4bce87639bafec025652ef2aff4dc32375f
@@ -723,7 +723,7 @@ apps/agentos/view/home/Container.mjs
     171779faa814c63e04f3b9a1761dabb4c86fee9d
 
 apps/agentos/view/setup/ConnectContainer.mjs
-    c34f840252fbeccf3220951e71e1e58f97571e83
+    88a281e7e06d9b2e78300eb350c84bb3a7316fb5
 
 apps/agentos/view/setup/CreateContainer.mjs
     37adac7a458a77cad69014b26814fbe7d79848d8
@@ -1083,22 +1083,22 @@ test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
-    ecbfca15d8c9792b8911a60270515973eb32cce2
+    a5993c065aea4dab13c7306540e8cc2884f7ae3c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280x800.png
-    92981f0d94f869135b6313cf5d94af38cbe8b841
+    2b219b0eeba823596b250da9f24779278ec4764c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
-    52b7e3b1c59ec84039f822c6bb9a46c64df90627
+    faaf6655246deebb228fddbae4a507c59ede795d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1280x800.png
-    78b2758b7ccf684ef3940893787024d5e31b9531
+    e00b39ce9816088324d28dd849e1ef32d5d82157
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1000x640.png
-    49ebf59197e73eecb79cc706adc0b9a47c817a0d
+    f53f0a279edaafe83205b1130ce765511c539f07
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1280x800.png
-    fd1d97efb28e5fc50cb14f4c63c79f8dfd39fba3
+    b5af44184403299054560718a6d7b7d1b1b7101c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-config-surface.png
     dde4980d253fad2643d3e24acbda6bc0a3cc941f
@@ -1149,10 +1149,10 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty
     2cc72c42665cde522f700debdea9695e642bf6f3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-intermediate-720.png
-    bad95e07fe7f70e774895bc4f36d843f6b1b21fb
+    23a99a93de1e84fa990ecdac9d159468a60f140a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-review-1280.png
-    50353c81f2d1117592d28c00bae1ed6d1767a558
+    71e57b50478559bc22ddb66c15f1897b8e8d4ef2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-vessel-314.png
     b6d1ed2d76c264f387ec9e616fcb0868aa2d48d5

@@ -5,7 +5,7 @@
     "treeMount": {
         "parentId": "AgentInterfaces",
         "id"      : "institution",
-        "name"    : "Agent Institution"
+        "name"    : "Neo Agent Institution"
     },
     "entries"  : [
         {"file": "learn/README.md",                  "route": "/learn/institution/README"},

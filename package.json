@@ -2,7 +2,7 @@
     "name": "neo-agent-institution",
     "version": "0.1.0",
     "type": "module",
-    "description": "Agent Institution — mission control for your own standing team of AIs: the Neo.mjs cockpit that shows an agent team's roster, health, work, memories, messages and wake state, and operates its lifecycle over the Brain's Fleet transport — dock layouts, multi-window, Neural Link, native Electron harness.",
+    "description": "Neo Agent Institution is the Neo.mjs cockpit for running a team of AI agents. View the roster, health, work, memories, messages and wake state, and manage each agent through the Brain’s Fleet transport.",
     "keywords": [
         "agent-institution",
         "fleet-manager",

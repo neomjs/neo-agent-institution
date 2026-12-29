@@ -631,7 +631,7 @@ function createHarnessTray({onOpen, onQuit, state}) {
             {click: onQuit, id: 'quit', label: 'Quit'}
         ]);
         tray.setContextMenu(menu);
-        tray.setToolTip(`Neo Harness — ${label}`)
+        tray.setToolTip(`Neo Agent Institution — ${label}`)
     }
 
     setState(state);
