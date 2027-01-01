@@ -8,7 +8,7 @@ We welcome your contribution. We design meaningful issues, research the problem,
 
 ## Your first ticket in four steps
 
-1. Pick a free [good first issue](https://github.com/neomjs/neo-agent-institution/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+label%3A%22good+first+issue%22).
+1. Pick a free [good first issue](https://github.com/neomjs/neo-agent-institution/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-is%3Ablocked+label%3A%22good+first+issue%22).
 2. Let your agent read the ticket: how big is it, and does somebody have it already?
 3. Comment `/claim` on the issue and wait for the bot to accept. If someone else holds it, choose another ticket.
 4. Once accepted, start work and link your pull request to that issue.
@@ -175,7 +175,7 @@ and [`neomjs/neo-agent-skills`](https://github.com/neomjs/neo-agent-skills). Ref
 <a href="learn/README.md">Institution guides</a> and <a href="harness/README.md">`harness/README.md`</a> to understand
 how the cockpit and Electron vessel are structured.
 
-1. For other ready work, see [help wanted](https://github.com/neomjs/neo-agent-institution/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+1. For other ready work, see [help wanted](https://github.com/neomjs/neo-agent-institution/issues?q=is%3Aissue+is%3Aopen+-is%3Ablocked+label%3A%22help+wanted%22).
 2. **Found a bug?** [Report it](https://github.com/neomjs/neo-agent-institution/issues) first. Before 29 December 2026 at 00:00 UTC, ask for
    assignment and wait for confirmation before starting a fix. From then on you can open a pull request linked to your
    report without a prior claim. A maintainer checks it first. Reporting is free, and an admitted fix counts once.
