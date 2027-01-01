@@ -366,7 +366,8 @@ draws all the same: connect to the debugging port to press, read and capture, an
 there to end the run. A line `HARNESS_SMOKE_HIDDEN_SHOWN` in the log names a window that appeared
 anyway. Leave the flag out to walk in a visible window. Without a held run it refuses to start,
 because a harness nobody can see must never run a real organism. For a packaged app, start its
-binary with the variables of `smoke:plane` and these two, and give `walkControl.mjs` `--packaged`.
+binary with the variables of `smoke:plane` and these two, add `--use-mock-keychain` so that macOS
+doesn't ask for yours, and give `walkControl.mjs` `--packaged`.
 
 **Readiness is service readiness, never PID existence.** The daemon writes its PID file before
 config load and `Orchestrator.start()`, so the up-gates are: the orchestrator's own
