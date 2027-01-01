@@ -115,9 +115,9 @@ import {
     viewerSeedScript,
     writeReceipt
 } from './rehearsal.mjs';
-import {resolveSmokeHold, watchPlaneControl, writeWalkManifest}      from './walkControl.mjs';
-import {carriesSecret, createBootTimer, createMainLog}               from './mainLog.mjs';
-import {readExternalPeers}                                           from './externalPeers.mjs';
+import {keepWindowHidden, resolveSmokeHold, watchPlaneControl, writeWalkManifest} from './walkControl.mjs';
+import {carriesSecret, createBootTimer, createMainLog}                            from './mainLog.mjs';
+import {readExternalPeers}                                                        from './externalPeers.mjs';
 import {
     createPlaneBroker,
     launchedPlaneRecord,
@@ -197,6 +197,15 @@ if (rehearsal.refusal) {
 }
 
 smokeRoot && app.setPath('userData', path.join(smokeRoot, 'userData'));
+
+// A hidden held run shows nothing on the machine it runs on: no Dock icon, and every window is created hidden and
+// stays so. One that the platform shows all the same leaves a line in the run's log.
+const hiddenWindow = smokeHold.hidden ? {show: false} : {};
+
+if (smokeHold.hidden) {
+    app.dock?.hide();
+    app.on('browser-window-created', (event, win) => keepWindowHidden(win, () => console.log(`HARNESS_SMOKE_HIDDEN_SHOWN ${win.getTitle()}`)))
+}
 
 let
     agentosRuntimeRoot     = null,
@@ -500,14 +509,14 @@ function configureWebContents(contents) {
 
         if (disposition.action === 'deny') {
             // An allowlisted https link leaves for the operator's browser; the shell still opens
-            // nothing for it (shell ADR §2.3 item 2, the external hand-off).
-            disposition.openExternal && shell.openExternal(target);
+            // nothing for it (shell ADR §2.3 item 2, the external hand-off). A hidden run only names it.
+            disposition.openExternal && (smokeHold.hidden ? console.log('HARNESS_SMOKE_HIDDEN_LINK ' + target) : shell.openExternal(target));
             return {action: 'deny'}
         }
 
         return {
             action                      : 'allow',
-            overrideBrowserWindowOptions: {webPreferences: getSecureWebPreferences()}
+            overrideBrowserWindowOptions: {...hiddenWindow, webPreferences: getSecureWebPreferences()}
         }
     });
 
@@ -574,8 +583,8 @@ const MACOS_TITLE_BAR = Object.freeze({
 });
 
 /**
- * Creates a visible harness window. Hidden windows do not mount because Neo's main-thread delta
- * application rides requestAnimationFrame; background throttling is disabled for the same reason.
+ * Neo applies its deltas in requestAnimationFrame, so background throttling is disabled: a covered window
+ * keeps up, and one that a hidden held run never shows still mounts, draws and can be captured.
  * @summary Creates a primary harness BrowserWindow with the explicit secure renderer posture.
  * @param {String} url
  * @returns {BrowserWindow}
@@ -585,6 +594,7 @@ function createHarnessWindow(url) {
         backgroundColor: HARNESS_WINDOW_BACKGROUND,
         height         : 900,
         width          : 1400,
+        ...hiddenWindow,
         ...(process.platform === 'darwin' ? MACOS_TITLE_BAR : {}),
         webPreferences : getSecureWebPreferences()
     });
@@ -2095,7 +2105,8 @@ function readHeldCandidate() {
  * the window stays open for a walker, instead of the teardown and the verdict. It names its candidate and
  * auth mode, writes the walk manifest `walkControl.mjs` acts on, and answers plane stop/start through the
  * fixture plane's own handles. Closing the window quits through `window-all-closed` → `will-quit`, which
- * runs the same owned-Brain teardown `exitTerminal` runs, so the organism and the plane stop with it.
+ * runs the same owned-Brain teardown `exitTerminal` runs, so the organism and the plane stop with it. In a
+ * hidden run the walker closes the page over the debugging port, with the same effect.
  * @returns {Promise<never>}
  */
 async function holdForWalk() {
@@ -2115,7 +2126,13 @@ async function holdForWalk() {
         }});
 
     brainState.walkControl = watchPlaneControl({handlers: {'plane-start': plane.startPlane, 'plane-stop': plane.stopPlane}, onLog: brainLog, smokeRoot});
-    console.log('HARNESS_SMOKE_HOLD ' + JSON.stringify({auth: manifest.auth, candidate: manifest.candidate, planeBase: manifest.planeBase, smokeRoot: manifest.smokeRoot}));
+    console.log('HARNESS_SMOKE_HOLD ' + JSON.stringify({
+        auth          : manifest.auth,
+        candidate     : manifest.candidate,
+        planeBase     : manifest.planeBase,
+        smokeRoot     : manifest.smokeRoot,
+        visibleWindows: BrowserWindow.getAllWindows().filter(win => win.isVisible()).length
+    }));
 
     return new Promise(() => {})
 }
@@ -2466,23 +2483,18 @@ app.whenReady().then(async () => {
     const getSetupBroker = () => setupBrokerPromise ??= (hasConfiguredBrainRoot
         ? ensureLauncherRuntime().then(() => null, error => error)
         : Promise.resolve(null)
-    ).then(runtimeError => {
-        const homeDir = app.getPath('home');
-
-        return createSetupBroker({
-            configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
-            homeDir,
-            isTrustedSender : isTrustedIpcSender,
-            loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
-            now             : launchClock.now,
-            onPersistence   : onSetupPersistence,
-            packaged        : packagedMode,
-            promptCredential: promptFleetCredential,
-            refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
-            runtime         : packagedMode ? buildPackagedSetupRuntime(launcherRuntime) : null,
-            ...resolveSetupRoots({env: process.env, homeDir})
-        })
-    });
+    ).then(runtimeError => createSetupBroker({
+        configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
+        isTrustedSender : isTrustedIpcSender,
+        loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
+        now             : launchClock.now,
+        onPersistence   : onSetupPersistence,
+        packaged        : packagedMode,
+        promptCredential: promptFleetCredential,
+        refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
+        runtime         : packagedMode ? buildPackagedSetupRuntime(launcherRuntime) : null,
+        ...resolveSetupRoots({env: process.env, homeDir: app.getPath('home'), smokeRoot})
+    }));
 
     registerSetupChannels({
         getBroker      : getSetupBroker,

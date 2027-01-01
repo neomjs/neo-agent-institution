@@ -193,8 +193,34 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
     });
 
     test('the roots follow the CLI\'s environment names, with the host state root\'s defaults', () => {
-        expect(resolveSetupRoots({env: {}, homeDir: '/Users/op'})).toEqual({setupRoot: '/Users/op/.neo-ai/setup', stateRoot: '/Users/op/.neo-ai'});
-        expect(resolveSetupRoots({env: {NEO_HOST_STATE_ROOT: '/srv/state', NEO_HOST_SETUP_RECORD_ROOT: '/srv/records'}, homeDir: '/Users/op'})).toEqual({setupRoot: '/srv/records', stateRoot: '/srv/state'})
+        expect(resolveSetupRoots({env: {}, homeDir: '/Users/op'})).toEqual({homeDir: '/Users/op', setupRoot: '/Users/op/.neo-ai/setup', stateRoot: '/Users/op/.neo-ai'});
+        expect(resolveSetupRoots({env: {NEO_HOST_STATE_ROOT: '/srv/state', NEO_HOST_SETUP_RECORD_ROOT: '/srv/records'}, homeDir: '/Users/op'}))
+            .toEqual({homeDir: '/Users/op', setupRoot: '/srv/records', stateRoot: '/srv/state'})
+    });
+
+    test('a diagnostic run keeps every path the setup writes under its own root, whatever the environment names', async () => {
+        const
+            {homeDir, setupRoot, stateRoot} = resolveSetupRoots({
+                env      : {NEO_HOST_SETUP_RECORD_ROOT: '/Users/op/.neo-ai/setup', NEO_HOST_STATE_ROOT: '/Users/op/.neo-ai'},
+                homeDir  : '/Users/op',
+                smokeRoot: '/tmp/smoke'
+            }),
+            {cli}  = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
+            layout = cli.hostLayout({homeDir, stateRoot});
+
+        expect(setupRoot).toBe('/tmp/smoke/home/.neo-ai/setup');
+        expect(layout).toMatchObject({
+            envFile                 : '/tmp/smoke/home/.neo-ai/config/local-agent-os.env',
+            homeDir                 : '/tmp/smoke/home',
+            receiverlessWakeStateDir: '/tmp/smoke/home/.neo-ai/wake-receiver-disabled',
+            secretsDir              : '/tmp/smoke/home/.neo-ai/secrets',
+            stateRoot               : '/tmp/smoke/home/.neo-ai',
+            tenantFamilyRosterDir   : '/tmp/smoke/home/.neo-ai/tenant-family-roster',
+            wakeManifestPath        : '/tmp/smoke/home/.neo-ai/wake-receiver/manifest.json',
+            wakePlistPath           : `/tmp/smoke/home/Library/LaunchAgents/${WAKE_RECEIVER_LAUNCH_AGENT}`,
+            wakeStateDir            : '/tmp/smoke/home/.neo-ai/wake-receiver'
+        });
+        expect(JSON.stringify(layout), 'nothing else in the layout leads to the person\'s own home').not.toContain('/Users/op')
     });
 
     test('a step that ran and a fresh evaluation tell the shell to look at the host again, after the card has its reply', async () => {
@@ -1883,10 +1909,11 @@ test.describe('harness/setupBroker — AC-2 packaged runtime forwarding & isolat
         }
     });
 
-    test('harness/main.mjs forwards packaged setup runtime and wake-receiver retention paths', () => {
+    test('harness/main.mjs forwards packaged setup runtime, a diagnostic run\'s root, and wake-receiver retention paths', () => {
         const mainSource = readFileSync(fileURLToPath(new URL('../../../../harness/main.mjs', import.meta.url)), 'utf8');
 
         expect(mainSource).toContain('buildPackagedSetupRuntime(launcherRuntime)');
+        expect(mainSource).toContain("...resolveSetupRoots({env: process.env, homeDir: app.getPath('home'), smokeRoot})");
         expect(mainSource).toContain('wakeReceiverPlistPath');
         expect(mainSource).toContain('wakeReceiverCustodyPath')
     })

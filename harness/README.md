@@ -350,6 +350,25 @@ verdict requires the boot fact `{mode: 'plane-attach', up: true}`, `planeStatus(
 sink where main receives it (a Brain log line, a renderer console error, an IPC reply), never into
 the renderer; each must record a `secretLeaks` entry, so that run fails by design.
 
+**A held run lets you walk the app on that plane, without touching your own setup.** It keeps the
+organism up instead of posting a verdict. All it writes lies under the smoke root, the setup's
+record, its credential files and the wake receiver's launch agent included, so you can enter a token
+and choose a model there.
+
+```
+NEO_HARNESS_SMOKE_HOLD=1 NEO_HARNESS_SMOKE_HIDDEN=1 npm run smoke:plane -- --remote-debugging-port=9333
+node walkControl.mjs plane stop    # or: plane start, token revoke, token remap <identity>
+node walkControl.mjs cleanup       # after the run has ended
+```
+
+`NEO_HARNESS_SMOKE_HIDDEN=1` keeps every window off the screen and the app out of the Dock. The page
+draws all the same: connect to the debugging port to press, read and capture, and close the page
+there to end the run. A line `HARNESS_SMOKE_HIDDEN_SHOWN` in the log names a window that appeared
+anyway. Leave the flag out to walk in a visible window. Without a held run it refuses to start,
+because a harness nobody can see must never run a real organism. For a packaged app, start its
+binary with the variables of `smoke:plane` and these two, add `--use-mock-keychain` so that macOS
+doesn't ask for yours, and give `walkControl.mjs` `--packaged`.
+
 **Readiness is service readiness, never PID existence.** The daemon writes its PID file before
 config load and `Orchestrator.start()`, so the up-gates are: the orchestrator's own
 `[Orchestrator] Started.` poll-loop marker, the isolated Chroma actually serving on its allocated

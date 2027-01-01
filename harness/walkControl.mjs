@@ -34,22 +34,45 @@ export const WALK_DIR = 'walk';
 export const PLANE_COMMANDS = Object.freeze(['plane-stop', 'plane-start']);
 
 /**
- * @summary Whether this boot holds. Hold acts only in the fixture-plane arm; set anywhere else it is a
- * refusal with its reason, because a held harness without a plane of its own would attach to, or take
- * over, the organism already running on this machine.
+ * @summary Whether this boot holds, and whether it holds without a window. Hold acts only in the
+ * fixture-plane arm; set anywhere else it is a refusal with its reason, because a held harness without a
+ * plane of its own would attach to, or take over, the organism already running on this machine. Hidden
+ * acts only on a held run, by the same rule: a harness nobody can see must never run a real organism.
  * @param {Object} options
  * @param {Object} options.env
  * @param {Boolean} options.smokePlaneMode The fixture-plane arm: smoke, the Brain leg, and its own plane.
- * @returns {{hold: Boolean, refusal: String|null}}
+ * @returns {{hidden: Boolean, hold: Boolean, refusal: String|null}}
  */
 export function resolveSmokeHold({env, smokePlaneMode}) {
+    const hidden = env.NEO_HARNESS_SMOKE_HIDDEN === '1';
+
     if (env.NEO_HARNESS_SMOKE_HOLD !== '1') {
-        return {hold: false, refusal: null}
+        return {
+            hidden : false,
+            hold   : false,
+            refusal: hidden ? 'NEO_HARNESS_SMOKE_HIDDEN=1 hides only a held run (NEO_HARNESS_SMOKE_HOLD=1); a harness nobody can see does not start on its own' : null
+        }
     }
 
     return smokePlaneMode
-        ? {hold: true, refusal: null}
-        : {hold: false, refusal: 'NEO_HARNESS_SMOKE_HOLD=1 holds only a smoke run on its own fixture plane (NEO_HARNESS_SMOKE=1, the Brain leg on, NEO_HARNESS_SMOKE_PLANE=1); without one this harness would attach to or take over the organism running here, so it does not start'}
+        ? {hidden, hold: true, refusal: null}
+        : {hidden: false, hold: false, refusal: 'NEO_HARNESS_SMOKE_HOLD=1 holds only a smoke run on its own fixture plane (NEO_HARNESS_SMOKE=1, the Brain leg on, NEO_HARNESS_SMOKE_PLANE=1); without one this harness would attach to or take over the organism running here, so it does not start'}
+}
+
+/**
+ * @summary Keeps one window of a hidden held run off the screen. It is created with `show: false`; here
+ * every call that would bring it up later, from the cockpit's own `openCockpit()` to the credential
+ * prompt's `ready-to-show`, does nothing. The page still mounts, draws and can be captured. A window that
+ * the platform shows all the same is reported, so a run can prove that none was.
+ * @param {Electron.BrowserWindow} win
+ * @param {Function} onShown `(win) => void`
+ */
+export function keepWindowHidden(win, onShown) {
+    for (const method of ['focus', 'maximize', 'restore', 'show', 'showInactive']) {
+        win[method] = () => {}
+    }
+
+    win.on('show', () => onShown(win))
 }
 
 /**
