@@ -121,6 +121,18 @@
         margin    : var(--fm-space-3) var(--fm-space-3) 0;
     }
 
+    /* the token block's quiet link beside its button: text, underlined, on the detail role */
+    .fm-setup-token-link {
+        color                 : var(--fm-ink-dim);
+        font                  : var(--fm-text-detail);
+        text-decoration       : underline;
+        text-underline-offset: 2px;
+
+        &:hover {
+            color: var(--fm-ink);
+        }
+    }
+
     /* the preset choices: one grid, as many columns as the width holds, one at the vessel's */
     .fm-setup-presets {
         display              : grid;

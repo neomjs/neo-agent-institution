@@ -2170,7 +2170,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await expect(card.locator('.fm-setup-ask-token')).toHaveClass(/is-open/);
         await expect(card.locator('.fm-setup-ask-where')).toHaveClass(/is-next/);
         await expect(card.locator('.fm-setup-steps'), 'the ledger is folded').toHaveCount(0);
-        await expect(page.locator('.agent-setup-progress')).toHaveText(`${expected.filter(status => status === 'ok').length} of ${expected.length} observed ok · next: preset`);
+        await expect(page.locator('.agent-setup-progress')).toBeHidden();
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(300);
 
@@ -2232,6 +2232,25 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         expect(paint.words).toEqual(expected);
         // an unknown row is an indicator: the dim ink, never the faint one
         expect(paint.unknownColor).toBe(paint.dimInk);
+
+        // the fixture gives each run its own temp roots; the reason names them, so the capture
+        // normalizes just those paths — the rest of the reason and the real app stay as rendered
+        await card.locator('.fm-setup-step-reason').evaluateAll((nodes, roots) => {
+            for (const node of nodes) {
+                let text = node.textContent;
+
+                for (const root of roots) {
+                    text = text.split(root).join('<tmp>')
+                }
+
+                node.textContent = text
+            }
+        }, [run.setupRoot, run.stateRoot, run.homeDir]);
+
+        const reasons = await card.locator('.fm-setup-step-reason').allTextContents();
+
+        expect(reasons.join('\n'), 'the temp roots are normalized for the capture').not.toMatch(/pinned-setup-/);
+        expect(reasons.join('\n'), 'the temp path stays in the reason, normalized').toContain('<tmp>');
 
         await page.mouse.move(0, 0);
         await page.waitForTimeout(300);

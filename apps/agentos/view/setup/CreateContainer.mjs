@@ -1,4 +1,5 @@
 import Button                                      from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Component                                   from '../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container                                   from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import CreateController                            from './CreateController.mjs';
 import {isDescriptor}                              from '../../../../node_modules/neo.mjs/src/core/ConfigSymbols.mjs';
@@ -8,7 +9,7 @@ import SetupSteps                                  from '../../store/SetupSteps.
 import StepList, {BLOCK_CONFIRM_LINES, actionsFor} from './StepList.mjs';
 import TextArea                                    from '../../../../node_modules/neo.mjs/src/form/field/TextArea.mjs';
 
-const COLD_LEDE = 'Three questions, then one action at a time. Nothing is written until you say so, and every step says what it observed.';
+const COLD_LEDE = 'You need a GitHub token and Docker. A few questions, then one step at a time. Nothing is written until you say so.';
 
 /**
  * @summary The setup card's **Create** door: projects the first-run recipe inline as three question blocks with a step ledger under Details.
@@ -119,9 +120,12 @@ class CreateContainer extends Container {
                     changeable: true,
                     id        : 'token',
                     title     : 'Your GitHub token',
-                    line      : {reference: 'credential-line', text: 'One token. It lets your agents read and write your repositories, and it signs you in here.'},
-                    controls  : [{module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-credential-button'], handler: 'onCredentialClick', reference: 'credential-button', text: 'Enter your token'}],
-                    tail      : [{ntype: 'component', cls: ['fm-setup-ask-help'], flex: 'none', reference: 'credential-help', text: 'Entered in the app\'s own window and kept as an owner-only file; this card only ever shows its path.'}]
+                    line      : {reference: 'credential-line', text: 'It tells your Agent OS who you are, and it needs no permissions. Your agents get their own tokens later.'},
+                    controls  : [
+                        {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-credential-button'], handler: 'onCredentialClick', reference: 'credential-button', text: 'Enter your token'},
+                        {module: Component, cls: ['fm-setup-link', 'fm-setup-token-link'], reference: 'token-create-link', text: 'Create one on GitHub', vdom: {tag: 'a', href: SetupAsks.TOKEN_CREATE_URL, target: '_blank', rel: 'noopener noreferrer'}}
+                    ],
+                    tail      : [{ntype: 'component', cls: ['fm-setup-ask-help'], flex: 'none', reference: 'credential-help', text: 'Entered in the app\'s own window and kept as an owner-only file.'}]
                 }),
                 CreateContainer.askBlock({
                     changeable: true,
@@ -336,7 +340,8 @@ class CreateContainer extends Container {
                 done            : store.get('done'),
                 progress        : store.describeProgress(),
                 start,
-                startRow
+                startRow,
+                stepNumber      : startRow ? store.items.indexOf(startRow) + 1 : null
             });
 
         me.applyAskState('token', token);
@@ -345,6 +350,7 @@ class CreateContainer extends Container {
 
         me.getReference('credential-line').text = SetupAsks.tokenLine(store.get('plane-credential'));
         me.getReference('token-change').hidden  = token !== 'answered';
+        me.getReference('token-create-link').hidden = token !== 'open';
 
         if (whereState.placement && !whereState.recommended && !whereState.chosen) {
             me.otherChoicesOpen = true

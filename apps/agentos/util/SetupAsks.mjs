@@ -3,6 +3,19 @@ import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 const GiB = 1073741824;
 
 /**
+ * @summary The last non-empty line of a multi-line error, so the front shows the cause and Details
+ * keeps the whole command. A bare `Command failed: …` line is never shown on the front.
+ * @param {*} text
+ * @returns {String}
+ */
+const lastLine = text => {
+    const lines = String(text ?? '').trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+          last  = lines.at(-1) ?? '';
+
+    return last.startsWith('Command failed:') ? (lines.slice(0, -1).at(-1) ?? 'The command failed.') : last
+};
+
+/**
  * @summary The Create door's pure readings of one recipe evaluation: a preset's verdict, a run's
  * density, the recommendation sentence, and the three question blocks' states. Rows in, words out;
  * nothing here touches a view or a store's lifecycle, so the door and its tests read the same facts.
@@ -25,6 +38,14 @@ class SetupAsks extends Base {
      * @static
      */
     static CLI_COMMAND = 'node ai/scripts/setup/firstRun.mjs --json'
+
+    /**
+     * @summary GitHub's new fine-grained token form, prefilled with the Agent OS name and the longest
+     * duration and with no permission: the setup token only tells the Agent OS who the operator is.
+     * @member {String} TOKEN_CREATE_URL
+     * @static
+     */
+    static TOKEN_CREATE_URL = 'https://github.com/settings/personal-access-tokens/new?name=Neo+Agent+OS&description=Signs+me+in+to+my+own+Agent+OS&expires_in=366'
 
     /**
      * @summary The Start block's words for a row's action. The action sent is the chip's own verb, so
@@ -150,15 +171,15 @@ class SetupAsks extends Base {
      */
     static ledeText(evaluation, freshRun, coldLede) {
         if (evaluation?.runId && freshRun?.runId === evaluation.runId) {
-            return `Fresh run ${evaluation.runId}${freshRun.retiredRunId ? ` — the run ${freshRun.retiredRunId} stays on disk as history` : ''}. Nothing was deleted; a step whose result the host shows reads ok, the others ask again.`
+            return `Fresh run${freshRun.retiredRunId ? ' — the previous run stays on disk as history' : ''}. Nothing was deleted; a step whose result the host shows reads ok, the others ask again.`
         }
 
         if (evaluation?.binding && evaluation.binding !== 'bound' && evaluation.binding !== 'no-record') {
-            return `Resumed from the run record (${evaluation.runId ?? 'unknown run'}): ${evaluation.bindingReason ?? evaluation.binding}. Prior consents and receipts are history now; every step reads fresh.`
+            return 'Picked up where you stopped, but the saved run no longer matches this setup. Prior consents and receipts are history now; every step reads fresh.'
         }
 
         if (evaluation?.runId && evaluation.steps?.some(step => step.kind === 'effect' && step.receipt)) {
-            return `Resumed from the run record (${evaluation.runId}, bound to ${evaluation.target?.planeId ?? 'this plane'} at ${evaluation.target?.dataRoot ?? 'its data root'}). An interrupted effect is never run again; a fresh observation that matches the plane settles it.`
+            return 'Picked up where you stopped. What is done stays done.'
         }
 
         return coldLede
@@ -205,7 +226,7 @@ class SetupAsks extends Base {
             wakeDeclineHidden: !(wakeNeeded || wakeFlipAnswer === 'declined'),
             wakeEnableHidden : !(wakeNeeded || wakeFlipAnswer === 'enabled'),
             wakeNeeded,
-            wakeText         : wakeNeeded ? `Desktop wakes — ${wake.reason ?? 'unanswered'}` : ''
+            wakeText         : wakeNeeded ? 'May the Agent OS wake your agents when there is work for them? It installs a small background service on this Mac. You can change this later.' : ''
         }
     }
 
@@ -216,8 +237,24 @@ class SetupAsks extends Base {
      */
     static tokenLine(credential) {
         return credential?.status === 'ok'
-            ? `consented · ${credential.answer ?? 'a kept file'}${credential.consentedAt ? ` · ${credential.consentedAt}` : ''}`
-            : 'One token. It lets your agents read and write your repositories, and it signs you in here.'
+            ? 'Kept in a file that only you can read.'
+            : 'It tells your Agent OS who you are, and it needs no permissions. Your agents get their own tokens later.'
+    }
+
+    /**
+     * @summary The chrome's setup progress line: nothing until the first step has run, then the
+     * done count, or the step that needs the operator after a failure.
+     * @param {Object|null} progress `{blocking, blockingStep, ok, started, total}`
+     * @returns {String}
+     */
+    static progressText(progress) {
+        const {blocking, blockingStep, ok, started, total} = progress ?? {};
+
+        if (total === null || total === undefined || !started) return '';
+
+        return blocking
+            ? `Setup: step ${blockingStep ?? ok + 1} of ${total} needs you`
+            : `Setup: ${ok} of ${total} steps done`
     }
 
     /**
@@ -225,19 +262,25 @@ class SetupAsks extends Base {
      * @param {Object} options
      * @returns {{buttonText: String, help: String, line: String}}
      */
-    static describeStart({action = null, confirmLines = {}, confirming = false, confirmingAction = null, done = null, progress, start, startRow}) {
+    static describeStart({action = null, confirmLines = {}, confirming = false, confirmingAction = null, done = null, progress, start, startRow, stepNumber = null}) {
         const
+            number  = stepNumber ?? progress.ok + 1,
+            summary = startRow?.summary ?? 'this step',
             line = done?.status === 'ok'
                 ? 'Your institution is running. Add your first agent.'
                 : startRow
-                    ? `${startRow.summary ?? startRow.id} · ${progress.ok} of ${progress.total}`
+                    ? startRow.status === 'failed'
+                        ? `Step ${number} of ${progress.total} didn't work. When it is done: ${summary}.`
+                        : `Step ${number} of ${progress.total}. When it is done: ${summary}.`
                     : start === 'open'
                         ? `${progress.ok} of ${progress.total} — waiting for the plane`
                         : 'Two answers, then one action at a time.',
             help = startRow
                 ? confirming
                     ? confirmLines[confirmingAction] ?? confirmLines['write again']
-                    : `${startRow.status} · ${startRow.reason ?? ''}`
+                    : startRow.status === 'failed' || startRow.status === 'reconcile-required'
+                        ? lastLine(startRow.reason)
+                        : ''
                 : '';
 
         return {
