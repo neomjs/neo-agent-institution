@@ -14,6 +14,7 @@ import Provider            from '../../../../../../../node_modules/neo.mjs/src/s
 import DeploymentStateRead from '../../../../../../../apps/agentos/util/DeploymentStateRead.mjs';
 import FleetInstances      from '../../../../../../../apps/agentos/store/FleetInstances.mjs';
 import SystemView          from '../../../../../../../apps/agentos/view/system/Container.mjs';
+import {projectDeploymentStateForFleet} from '../../../../../../../node_modules/neo-agent-brain/ai/services/fleet/projectDeploymentStateForFleet.mjs';
 
 /** The wire's picture for a plane with one serving and one degraded service, the backup lane exhausted. */
 const projection = () => ({
@@ -139,10 +140,14 @@ test.describe('AgentOS.view.system.Container — the engine room reads the provi
               runtimeRevision = {revision: a, behindBy: 7, comparedTo: 'dev', checkedAt, reason: null};
         try {
             expect(panel.getReference('plane-mc-server').text).toBe('Memory Core Brain: not observed');
-            provider.setData({deploymentState: {...projection(), services: [
+            const snapshot = {generatedAt: projection().generatedAt, services: [
                 {serviceKey: 'mc-server', runtimeRevision},
-                {serviceKey: 'kb-server', runtimeRevision: {...runtimeRevision, revision: b, behindBy: 0}}
-            ]}});
+                {serviceKey: 'kb-server', runtimeRevision: {...runtimeRevision, revision: b, behindBy: 0}},
+                {serviceKey: 'chroma', runtimeRevision}
+            ]};
+            const fromPinnedProducer = projectDeploymentStateForFleet(snapshot, {ageMs: 12000});
+            expect(fromPinnedProducer.services[2]).not.toHaveProperty('runtimeRevision');
+            provider.setData({deploymentState: fromPinnedProducer});
             expect(panel.getReference('plane-mc-server').text).toContain(`${a} · 7 commits behind dev`);
             expect(panel.getReference('plane-kb-server').text).toContain(`${b} · 0 commits behind dev`);
             provider.setData({systemConnection: {state: 'degraded', reason: 'wire lost'}});
