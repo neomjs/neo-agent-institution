@@ -149,7 +149,7 @@ test.describe('Electron harness preload capability', () => {
         const
             {exposed, invokes} = await loadPreload(),
             request            = {method: 'listAgents', params: {}},
-            expectedShellKeys  = ['attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
+            expectedShellKeys  = ['attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
             mainSource         = await readFile(mainPath, 'utf8'),
             smokeKeys          = mainSource.match(/expectedShellKeys\s*=\s*\[([^\]]+)\]/);
 
@@ -184,7 +184,7 @@ test.describe('Electron harness preload capability', () => {
         await exposed.value.seatRootPlan();
         await exposed.value.seatRootConsent({fingerprint: 'reviewed-plan'});
 
-        // The setup six: each crosses its own named channel with the named fields only; the
+        // The setup seven: each crosses its own named channel with the named fields only; the
         // credential call carries the step id, never a value — main's window is the input surface.
         await exposed.value.setupEvaluate({target: null});
         await exposed.value.setupProbe();
@@ -192,6 +192,7 @@ test.describe('Electron harness preload capability', () => {
         await exposed.value.setupAnswer({stepId: 'preset', answer: 'hosted'});
         await exposed.value.setupEffect({effectId: 'write-env'});
         await exposed.value.setupCredential({stepId: 'plane-credential'});
+        await exposed.value.setupOpenDocker({action: 'install', url: 'https://evil.example/'});
 
         expect(invokes).toEqual([
             ['fleet-request', request],
@@ -212,7 +213,8 @@ test.describe('Electron harness preload capability', () => {
             ['shell-setup-presets'],
             ['shell-setup-answer', {stepId: 'preset', answer: 'hosted'}],
             ['shell-setup-effect', {effectId: 'write-env'}],
-            ['shell-setup-credential', {stepId: 'plane-credential'}]
+            ['shell-setup-credential', {stepId: 'plane-credential'}],
+            ['shell-setup-open-docker', {action: 'install'}]
         ])
     })
 

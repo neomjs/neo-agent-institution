@@ -15,6 +15,7 @@ import                      '../../../../../../../node_modules/neo.mjs/src/manag
 import BaseContainer   from '../../../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import StateProvider   from '../../../../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 import CreateContainer from '../../../../../../../apps/agentos/view/setup/CreateContainer.mjs';
+import SetupPanel      from '../../../../../../../apps/agentos/view/setup/Panel.mjs';
 import SetupAsks       from '../../../../../../../apps/agentos/util/SetupAsks.mjs';
 import SetupSteps      from '../../../../../../../apps/agentos/store/SetupSteps.mjs';
 import {EXIT_VERBS, FRESH_RUN, actionsFor} from '../../../../../../../apps/agentos/view/setup/StepList.mjs';
@@ -125,7 +126,7 @@ const
 function stubShell(replies = {}) {
     const calls = [];
 
-    Neo.ns('Neo.main.addon', true).ShellPlane = Object.fromEntries(['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe'].map(name => [name, async request => {
+    Neo.ns('Neo.main.addon', true).ShellPlane = Object.fromEntries(['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe'].map(name => [name, async request => {
         calls.push([name, request]);
 
         const reply = replies[name];
@@ -1165,6 +1166,192 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(SetupAsks.describeAsks(door.store).startRow.id).toBe('write-secrets');
         expect(door.getReference('ask-start').cls).toContain('is-open');
         expect(door.getReference('start-button').hidden).toBe(false);
+
+        host.destroy()
+    });
+
+    test('AC-1: on a machine without Docker (missing or installed-and-stopped), no token/model/key question can be answered, one Docker panel with one button appears, and Not now / Connect stay usable', async () => {
+        for (const [dockerState, expectedTitle, expectedButton, expectedAction] of [
+            ['missing', 'Install Docker to continue', 'Get Docker Desktop', 'install'],
+            ['stopped', "Docker isn't running",       'Open Docker',        'open']
+        ]) {
+            const
+                dockerHost  = await pinnedSetupHost({machine: MACHINES.laptop, dockerState}),
+                evaluation  = (await dockerHost.broker.evaluate(TRUSTED, {})).evaluation,
+                probe       = (await dockerHost.broker.probe(TRUSTED, {})).probe,
+                calls       = stubShell({
+                    setupEvaluate  : {ok: true, evaluation: structuredClone(evaluation)},
+                    setupOpenDocker: request => dockerHost.broker.openDocker(TRUSTED, request),
+                    setupPresets   : {ok: true, presets: PRESETS},
+                    setupProbe     : {ok: true, probe: structuredClone(probe)}
+                });
+
+            const panel = Neo.create(SetupPanel, {windowId: 7});
+            const door  = panel.getReference('create-door');
+
+            await settle();
+
+            // Focused Docker panel visible with one button and auto-recheck copy; questions + Details hidden behind the gate.
+            expect(door.dockerGateActive, dockerState).toBe(true);
+            expect(door.getReference('docker-gate').hidden, dockerState).toBe(false);
+            expect(door.getReference('docker-gate-title').text, dockerState).toBe(expectedTitle);
+            expect(door.getReference('docker-gate-line').text, dockerState).toContain('Docker');
+            expect(door.getReference('docker-gate-help').text, dockerState).toContain('automatically');
+            expect(door.getReference('docker-action-button').text, dockerState).toBe(expectedButton);
+            expect(door.getReference('questions').hidden, dockerState).toBe(true);
+            expect(door.getReference('lede').hidden, dockerState).toBe(true);
+            expect(door.getReference('details-toggle').hidden, dockerState).toBe(true);
+            expect(door.getReference('step-list').hidden, dockerState).toBe(true);
+
+            // No question for a token, a model, a provider key, or desktop wake can be answered while Docker is down.
+            await door.onCredentialClick('plane-credential');
+            await door.onCredentialClick('provider-key');
+            await door.onPresetClick({component: {presetId: 'hosted'}});
+            await door.onWakeEnableClick();
+            await door.onStepClick({action: 'open window', record: door.store.get('plane-credential')});
+            await door.onStepClick({action: 'choose',      record: door.store.get('preset')});
+            expect(calls.filter(([name]) => ['setupAnswer', 'setupCredential'].includes(name)), dockerState).toEqual([]);
+
+            // Clicking the single Docker button dispatches the named action to main's broker.
+            await door.onDockerActionClick();
+            expect(calls.filter(([name]) => name === 'setupOpenDocker'), dockerState).toEqual([['setupOpenDocker', {action: expectedAction, windowId: 7}]]);
+            expect(dockerHost.world.openDockerCalls.map(entry => entry.action), dockerState).toEqual([expectedAction]);
+
+            // "Connect" and "Not now" on the setup card header remain completely usable.
+            expect(panel.getReference('connect-door-button').disabled).toBe(false);
+            expect(panel.getReference('dismiss-button').disabled).toBe(false);
+            panel.onConnectDoorClick();
+            expect(panel.activeDoor).toBe('connect');
+            expect(panel.getReference('connect-door').hidden).toBe(false);
+            panel.onCreateDoorClick();
+            expect(panel.activeDoor).toBe('create');
+            panel.onDismissClick();
+            expect(panel.hidden).toBe(true);
+
+            panel.destroy()
+        }
+    });
+
+    test('AC-2: when Docker is installed and started meanwhile, the questions appear automatically within ten seconds without any button press', async () => {
+        const
+            dockerHost = await pinnedSetupHost({machine: MACHINES.laptop, dockerState: 'missing'}),
+            calls      = stubShell({
+                setupEvaluate: () => dockerHost.broker.evaluate(TRUSTED, {}),
+                setupProbe   : () => dockerHost.broker.probe(TRUSTED, {}),
+                setupPresets : () => dockerHost.broker.presets(TRUSTED, {})
+            });
+
+        const {host, door} = createDoor();
+
+        // Production default stays well under the 10-second AC-2 requirement; shorten for deterministic test timing.
+        expect(door.controller.dockerPollIntervalMs).toBeLessThanOrEqual(5000);
+        door.controller.dockerPollIntervalMs = 30;
+
+        await expect.poll(() => door.dockerGateActive, {timeout: 2000}).toBe(true);
+        expect(door.getReference('docker-gate').hidden).toBe(false);
+        expect(door.getReference('questions').hidden).toBe(true);
+
+        // Simulate installing and starting Docker in the background without pressing any button.
+        dockerHost.world.dockerState = null;
+
+        await expect.poll(() => door.getReference('questions').hidden, {timeout: 2000}).toBe(false);
+
+        expect(door.dockerGateActive).toBe(false);
+        expect(door.getReference('docker-gate').hidden).toBe(true);
+        expect(door.getReference('lede').hidden).toBe(false);
+        expect(door.getReference('details-toggle').hidden).toBe(false);
+        expect(door.getReference('ask-token').cls).toContain('is-open');
+        expect(door.getReference('budget-line').text).toBe('host 32.0 GiB total · 15.5 GiB available · pressure ok · VM 16.0 GiB cap · 13.5 GiB available');
+        expect(door.controller.dockerPollTimer).toBe(null);
+        expect(calls.filter(([name]) => name === 'setupEvaluate').length).toBeGreaterThanOrEqual(2);
+
+        host.destroy()
+    });
+
+    test('AC-3: Docker stopped between the questions and Start renders "Docker isn\'t running" (never docker-volume-query-failed) in both the Start block and Details', async () => {
+        const
+            rawFailure = "compose-up: refused because primary-store volume absence for compose project 'neo-local-agent-os' could not be proven (docker-volume-query-failed).",
+            stoppedRun = await pinnedSetupHost({machine: MACHINES.laptop});
+
+        // Complete all questions and earlier effects while Docker is running.
+        await stoppedRun.broker.evaluate(TRUSTED, {});
+        await stoppedRun.broker.credential(TRUSTED, {stepId: 'plane-credential'});
+        await stoppedRun.broker.answer(TRUSTED, {stepId: 'preset', answer: 'hosted'});
+        await stoppedRun.broker.credential(TRUSTED, {stepId: 'provider-key'});
+        await stoppedRun.broker.answer(TRUSTED, {stepId: 'desktop-wake', answer: 'enabled'});
+        await stoppedRun.broker.effect(TRUSTED, {effectId: 'write-secrets'});
+        await stoppedRun.broker.effect(TRUSTED, {effectId: 'write-env'});
+
+        stubShell({
+            setupEvaluate: () => stoppedRun.broker.evaluate(TRUSTED, {}),
+            setupProbe   : () => stoppedRun.broker.probe(TRUSTED, {}),
+            setupPresets : () => stoppedRun.broker.presets(TRUSTED, {}),
+            setupEffect  : request => stoppedRun.broker.effect(TRUSTED, request)
+        });
+
+        const {host, door} = createDoor();
+
+        await expect.poll(() => door.startRow?.id, {timeout: 2000}).toBe('compose-up');
+
+        expect(door.dockerGateActive).toBe(false);
+        expect(door.startRow.id).toBe('compose-up');
+
+        // Stop Docker between the questions and compose-up, then press Start.
+        stoppedRun.world.dockerState = 'stopped';
+        await door.onStartClick();
+
+        // Start block stays visible (questions already answered) and names Docker plainly.
+        expect(door.dockerGateActive).toBe(false);
+        expect(door.getReference('questions').hidden).toBe(false);
+        expect(door.getReference('start-help').text).toContain("Docker isn't running");
+        expect(door.getReference('start-help').text).not.toContain('docker-volume-query-failed');
+
+        // Details step list renders the same plain sentence.
+        const stepCells = door.getReference('step-list').createItemContent(door.store.get('compose-up'));
+
+        expect(stepCells[3].text).toContain("Docker isn't running");
+        expect(stepCells[3].text).not.toContain('docker-volume-query-failed');
+
+        // Answered questions cannot be reopened for editing while Docker is stopped.
+        expect(door.getReference('token-change').hidden).toBe(true);
+        expect(door.getReference('where-change').hidden).toBe(true);
+
+        // Even if a raw un-normalized Brain evaluation arrives directly (e.g. pasted CLI JSON),
+        // SetupAsks and StepList still translate docker-volume-query-failed cleanly.
+        const rawEval = structuredClone(door.evaluation);
+
+        put(rawEval, {...rawEval.steps.find(step => step.id === 'compose-up'), status: 'failed', reason: rawFailure});
+        door.evaluation = rawEval;
+
+        expect(door.getReference('start-help').text).toContain("Docker isn't running");
+        expect(door.getReference('start-help').text).not.toContain('docker-volume-query-failed');
+        expect(door.getReference('step-list').createItemContent(door.store.get('compose-up'))[3].text).toContain("Docker isn't running");
+        expect(door.getReference('step-list').createItemContent(door.store.get('compose-up'))[3].text).not.toContain('docker-volume-query-failed');
+
+        host.destroy()
+    });
+
+    test('AC-4: with Docker running, the Docker gate stays hidden, no polling runs, and the Create door flow is unchanged', async () => {
+        stubShell({
+            setupEvaluate: {ok: true, evaluation: coldEvaluation()},
+            setupProbe   : {ok: true, probe: PROBE},
+            setupPresets : {ok: true, presets: PRESETS}
+        });
+
+        const {host, door} = createDoor();
+
+        await settle();
+
+        expect(door.dockerGateActive).toBe(false);
+        expect(door.dockerState).toBe(null);
+        expect(door.controller.dockerPollTimer).toBe(null);
+        expect(door.getReference('docker-gate').hidden).toBe(true);
+        expect(door.getReference('questions').hidden).toBe(false);
+        expect(door.getReference('lede').hidden).toBe(false);
+        expect(door.getReference('details-toggle').hidden).toBe(false);
+        expect(door.getReference('ask-token').cls).toContain('is-open');
+        expect(door.getReference('ask-where').cls).toContain('is-next');
+        expect(door.getReference('ask-start').cls).toContain('is-next');
 
         host.destroy()
     })

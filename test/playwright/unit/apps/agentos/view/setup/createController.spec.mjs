@@ -28,7 +28,7 @@ function stubShell(replies = {}) {
     const calls = [];
 
     Neo.ns('Neo.main.addon', true).ShellPlane = Object.fromEntries(
-        ['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe'].map(name => [name, async request => {
+        ['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe'].map(name => [name, async request => {
             calls.push([name, request]);
 
             const reply = replies[name];
@@ -101,6 +101,7 @@ test.describe('AgentOS.view.setup.CreateController — controller attachment, ha
         const buttonRefs = [
             ['credential-button',    'onCredentialClick'],
             ['details-toggle',       'onDetailsClick'],
+            ['docker-action-button', 'onDockerActionClick'],
             ['fresh-run-button',     'onFreshRunClick'],
             ['other-choices-toggle', 'onOtherChoicesClick'],
             ['project-button',       'onProjectPastedClick'],
@@ -196,6 +197,7 @@ test.describe('AgentOS.view.setup.CreateController — controller attachment, ha
         const shims = [
             ['onChangeClick',       [{component: {askId: 'token'}}]],
             ['onCredentialClick',   ['provider-key']],
+            ['onDockerActionClick', []],
             ['onFreshRunClick',     []],
             ['onOtherChoicesClick', []],
             ['onPresetClick',       [{component: {presetId: 'hosted'}}]],
@@ -251,5 +253,83 @@ test.describe('AgentOS.view.setup.CreateController — controller attachment, ha
         await settle();
 
         expect(door.evaluation).toBe(null)
+    });
+
+    test('Docker gate polling starts only while gated, avoids overlapping polls, clears automatically when Docker answers, and cleans up on teardown', async () => {
+        const
+            missingHost = await pinnedSetupHost({machine: MACHINES.laptop, dockerState: 'missing'}),
+            missingEval = (await missingHost.broker.evaluate(TRUSTED, {})).evaluation,
+            missingProbe = (await missingHost.broker.probe(TRUSTED, {})).probe;
+
+        let dockerReady = false,
+            holdSecond  = false,
+            releasePoll = null,
+            evalCount   = 0;
+
+        stubShell({
+            setupEvaluate: () => {
+                evalCount += 1;
+
+                if (holdSecond && evalCount === 2) {
+                    return new Promise(resolve => {
+                        releasePoll = () => resolve({ok: true, evaluation: structuredClone(missingEval)})
+                    })
+                }
+
+                return {ok: true, evaluation: structuredClone(dockerReady ? COLD : missingEval)}
+            },
+            setupProbe  : () => ({ok: true, probe: structuredClone(dockerReady ? PROBE : missingProbe)}),
+            setupPresets: {ok: true, presets: PRESETS}
+        });
+
+        const {host, door, controller} = createDoor();
+
+        // Default poll interval stays well inside AC-2's 10-second recovery window.
+        expect(controller.dockerPollIntervalMs).toBeLessThanOrEqual(5000);
+        controller.dockerPollIntervalMs = 25;
+        holdSecond = true;
+
+        await settle();
+
+        expect(door.dockerGateActive).toBe(true);
+        expect(controller.dockerPollTimer).not.toBe(null);
+
+        // Wait past multiple interval ticks while the second poll is held: in-flight guard blocks overlap.
+        await new Promise(resolve => setTimeout(resolve, 90));
+        expect(evalCount).toBe(2);
+        expect(controller.dockerPollInFlight).toBe(true);
+
+        // Release the in-flight poll and flip Docker to running: the next tick clears the gate and stops polling.
+        dockerReady = true;
+        releasePoll();
+
+        await expect.poll(() => door.dockerGateActive, {timeout: 2000}).toBe(false);
+        expect(controller.dockerPollTimer).toBe(null);
+        expect(door.getReference('docker-gate').hidden).toBe(true);
+        expect(door.getReference('questions').hidden).toBe(false);
+
+        const settledCount = evalCount;
+
+        await new Promise(resolve => setTimeout(resolve, 80));
+        expect(evalCount, 'polling stops once Docker answers').toBe(settledCount);
+
+        host.destroy();
+
+        // Teardown while actively gated clears the interval timer immediately.
+        dockerReady = false;
+        holdSecond  = false;
+
+        const second = createDoor();
+
+        second.controller.dockerPollIntervalMs = 25;
+        await settle();
+        expect(second.controller.dockerPollTimer).not.toBe(null);
+
+        second.host.destroy();
+        const countAtDestroy = evalCount;
+
+        expect(second.controller.dockerPollTimer == null).toBe(true);
+        await new Promise(resolve => setTimeout(resolve, 80));
+        expect(evalCount, 'destroyed controller triggers zero further polls').toBe(countAtDestroy)
     })
 });

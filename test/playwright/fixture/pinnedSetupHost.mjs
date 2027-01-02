@@ -67,16 +67,17 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
  * @param {String}       [options.homeDir] The home directory root, a temp directory (never the real home)
  * @param {String}       [options.configSourcePath] The config a preset's env set is checked against
  * @param {Object}       [options.machine=MACHINES.roomy] The placement probe's facts
+ * @param {String|null}  [options.dockerState=null] Optional `'missing'` | `'stopped'` Docker state simulated on the host
  * @param {String}       [options.platform='darwin'] Scripted host OS platform (`'darwin'` | `'linux'`)
  * @param {Boolean|null} [options.running=null] The compose project's state; `null` follows the recorded `up`
  * @param {Object|null}  [options.served=null] A plane that answers whatever the run did; `null` follows the run: nothing answers until the project is up, then the profile's plane
  * @returns {Promise<{broker: Object, homeDir: String, profile: Object, setupRoot: String, stateRoot: String, world: Object}>} `profile` is the target the pinned Brain's layout declares
  */
-export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null} = {}) {
+export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, dockerState = null, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null} = {}) {
     const
         real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
         {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
-        world                   = {commands: [], dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
+        world                   = {commands: [], dockerState, dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, openDockerCalls: [], recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
         layout                  = real.cli.hostLayout({stateRoot, homeDir}),
         wakeService             = {loaded: false, plistPath: null, running: false},
         envRecordsDir           = () => {
@@ -201,6 +202,13 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                 }
             }
 
+            if (command === 'docker' && args[0] === 'volume' && world.dockerState) {
+                world.commands.push([command, ...args].join(' '));
+                throw new Error(world.dockerState === 'missing'
+                    ? 'spawn docker ENOENT'
+                    : 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?')
+            }
+
             if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
                 world.commands.push([command, ...args].join(' '));
 
@@ -218,7 +226,32 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
 
             return {stdout: '', stderr: ''}
         },
-        probe   = async () => ({...machine, observed: {}, runningPlane: isUp() ? {project: layout.composeProject} : null}),
+        probe   = async () => {
+            if (world.dockerState === 'missing' || world.dockerState === 'stopped') {
+                const
+                    isMissing = world.dockerState === 'missing',
+                    cause     = isMissing ? 'Docker is not installed' : 'Docker Desktop is not running',
+                    nextStep  = isMissing ? 'install Docker Desktop, then re-read' : 'start Docker Desktop, then re-read',
+                    reason    = isMissing ? 'spawn docker ENOENT' : 'failed to connect to the docker API';
+
+                return {
+                    ...machine,
+                    guest       : null,
+                    host        : {
+                        ...machine.host,
+                        availableBytes        : null,
+                        complete              : false,
+                        missingReaders        : ['vmInfo'],
+                        observedAvailableBytes: machine.host.availableBytes
+                    },
+                    observed    : {hostUse: true, loadedModels: true, totalmem: true, vmInfo: false},
+                    runningPlane: null,
+                    uncertainty : [{cause, nextStep, reader: 'vmInfo', reason}]
+                }
+            }
+
+            return {...machine, observed: {}, runningPlane: isUp() ? {project: layout.composeProject} : null}
+        },
         modules = {
             ...real,
             hostEffects  : {...real.hostEffects, createHost: options => real.hostEffects.createHost({
@@ -275,6 +308,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
             stateRoot,
             now,
             onPersistence,
+            openDocker      : async request => { world.openDockerCalls.push(request); return {ok: true} },
             verifyCredential: options => (world.verifyCredential ?? defaultVerify)(options)
         });
 
@@ -285,7 +319,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
  * The preload key of each broker channel the page-side shell forwards.
  * @type {Object}
  */
-const PAGE_CHANNELS = Object.freeze({setupAnswer: 'answer', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupPresets: 'presets', setupProbe: 'probe'});
+const PAGE_CHANNELS = Object.freeze({setupAnswer: 'answer', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupOpenDocker: 'openDocker', setupPresets: 'presets', setupProbe: 'probe'});
 
 /**
  * @summary Installs `window.neoShell` in a page before the app boots: a packaged, unconfigured shell

@@ -17,6 +17,7 @@
 //   §2.1.5   one retained cockpit + tray; explicit quit owns exact-once Brain teardown
 
 import {app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, session, shell, Tray} from 'electron';
+import {execFile}                                                                                                 from 'node:child_process';
 import crypto                                                                                        from 'node:crypto';
 import {createReadStream, readFileSync, rmSync}                                                      from 'node:fs';
 import {fileURLToPath, pathToFileURL}                                                                from 'node:url';
@@ -2507,6 +2508,31 @@ app.whenReady().then(async () => {
         loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
         now             : launchClock.now,
         onPersistence   : onSetupPersistence,
+        openDocker      : async ({action, url}) => {
+            if (action === 'install') {
+                if (smokeHold.hidden) {
+                    console.log('HARNESS_SMOKE_HIDDEN_LINK ' + url);
+                    return {ok: true}
+                }
+
+                await shell.openExternal(url);
+                return {ok: true}
+            }
+
+            if (smokeHold.hidden) {
+                console.log('HARNESS_SMOKE_HIDDEN_APP Docker');
+                return {ok: true}
+            }
+
+            if (process.platform === 'darwin') {
+                await new Promise((resolve, reject) => {
+                    execFile('open', ['-a', 'Docker'], error => error ? reject(error) : resolve())
+                });
+                return {ok: true}
+            }
+
+            return {ok: false, reason: 'Open Docker manually on this machine; setup checks again automatically.'}
+        },
         packaged        : packagedMode,
         promptCredential: promptFleetCredential,
         refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
@@ -2824,7 +2850,7 @@ app.whenReady().then(async () => {
                 expectedShellKeys = [
                     'attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
-                    'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe',
+                    'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe',
                     'shellVersion', 'subscribeFleetEvents', 'verifyPlane'
                 ],
                 probes            = [primary, popup, primaryAfterPopup, forgedSender],

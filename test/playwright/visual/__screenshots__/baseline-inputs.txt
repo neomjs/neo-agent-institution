@@ -786,7 +786,7 @@ apps/agentos/view/setup/CreateContainer.mjs
     0d1234a2ecab88d3ab3699c615f35179d0ed213b
 
 apps/agentos/view/setup/CreateController.mjs
-    adbf4ae16d5ca5aa952ab5eeada89fd5bacea881
+    4127b438d75d95824209fc5b224bef47c8a3e852
 
 apps/agentos/view/setup/Panel.mjs
     cc93139f9e13dd29f9014e741fb6343af2d0cba7
@@ -993,7 +993,7 @@ resources/css/src/apps/agentos/home/Container.css
     8cd342191539ac4796d0d4f5769e1a98e0ec79af
 
 resources/css/src/apps/agentos/setup/CreateContainer.css
-    7aa817a5b822566979159465af1a9c41938b683c
+    f3cd0907303ae502cdb59b1d9ba269164c1b5a58
 
 resources/css/src/apps/agentos/setup/Panel.css
     ca1ddfbb7207da541bcca10016cad921e90f60e4

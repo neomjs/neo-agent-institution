@@ -306,9 +306,10 @@ adoption.
 10. **The first-run setup broker is a named broker** *(amended 2026-10-02, #19366 — for
     neomjs/neo-agent-institution#384; 2026-10-03, #19377 — the effect channel is wired,
     neomjs/neo-agent-institution#440; 2026-10-17, #19382 — a fresh run can be requested,
-    neomjs/neo-agent-institution#475)*: the cockpit's setup card projects the first-run recipe
+    neomjs/neo-agent-institution#475; 2027-01-02 — `setupOpenDocker` added for
+    neomjs/neo-agent-institution#1441)*: the cockpit's setup card projects the first-run recipe
     (ADR 0041) inline, and only the shell's main process has host authority to evaluate it, record
-    a consent, keep a credential and run a host effect. The preload exposes six capabilities, each
+    a consent, keep a credential and run a host effect. The preload exposes seven capabilities, each
     `ipcRenderer.invoke('shell-setup-<name>')`. Every handler validates the sender per §2.3.4 — an
     untrusted sender rejects the invoke — and answers one envelope shape: `{ok: true, …}` with the
     named result, or a named refusal `{ok: false, reason, …}`; a browser boot refuses
@@ -352,7 +353,14 @@ adoption.
       (`not-packaged`, `no-brain-root`) turns the card's row into the operator's instruction: run
       the CLI on the host, then re-check. No second implementation of the effects exists in main.
 
-    Across these six channels no credential value crosses the IPC in either direction; the window
+    - `setupOpenDocker({action})` → `{ok: true, action}`: invoked from the setup card's machine-first
+      Docker gate when Docker is not installed (`action: 'install'`, opening the hardcoded Docker
+      Desktop download page in the system browser via `shell.openExternal`, without widening item 2's
+      renderer URL allowlist) or installed and stopped (`action: 'open'`, opening Docker Desktop on
+      the host). Main accepts only those two named actions — never a URL, path, or command from the
+      renderer.
+
+    Across these seven channels no credential value crosses the IPC in either direction; the window
     of item 9 remains the one renderer that holds one.
 
     **Custody:** the record is ADR 0041's one host record per run under the host state root

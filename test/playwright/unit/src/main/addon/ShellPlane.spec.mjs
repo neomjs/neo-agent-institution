@@ -56,16 +56,16 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
         expect(calls, 'the window id stays in the App worker\'s envelope').toEqual([[]])
     });
 
-    test('the six setup remotes forward their named request shapes, and answer the one no-shell refusal in a browser', async () => {
-        const {setupAnswer, setupCredential, setupEffect, setupEvaluate, setupPresets, setupProbe} = ShellPlane.prototype;
+    test('the seven setup remotes forward their named request shapes, and answer the one no-shell refusal in a browser', async () => {
+        const {setupAnswer, setupCredential, setupEffect, setupEvaluate, setupOpenDocker, setupPresets, setupProbe} = ShellPlane.prototype;
 
-        for (const call of [setupAnswer({stepId: 'preset', answer: 'hosted'}), setupCredential({stepId: 'plane-credential'}), setupEffect({effectId: 'write-env'}), setupEvaluate(), setupPresets(), setupProbe()]) {
+        for (const call of [setupAnswer({stepId: 'preset', answer: 'hosted'}), setupCredential({stepId: 'plane-credential'}), setupEffect({effectId: 'write-env'}), setupEvaluate(), setupOpenDocker({action: 'install'}), setupPresets(), setupProbe()]) {
             expect(await call).toEqual({ok: false, reason: 'no-shell'})
         }
 
         const calls = [];
 
-        globalThis.neoShell = Object.fromEntries(['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe'].map(name => [name, async request => { calls.push([name, request]); return {ok: true, name} }]));
+        globalThis.neoShell = Object.fromEntries(['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe'].map(name => [name, async request => { calls.push([name, request]); return {ok: true, name} }]));
 
         expect(await setupAnswer({stepId: 'preset', answer: 'hosted', windowId: 7})).toEqual({ok: true, name: 'setupAnswer'});
         await setupCredential({stepId: 'plane-credential', windowId: 7});
@@ -75,6 +75,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
         await setupEvaluate({target: {planeId: 'p'}, windowId: 7});
         await setupEvaluate({windowId: 7});
         await setupEvaluate({target: {planeId: 'p'}, fresh: true, windowId: 7});
+        await setupOpenDocker({action: 'open', url: 'https://evil.example/', windowId: 7});
         await setupPresets({windowId: 7});
         await setupProbe({windowId: 7});
 
@@ -87,6 +88,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
             ['setupEvaluate',   {target: {planeId: 'p'}}],
             ['setupEvaluate',   {target: null}],
             ['setupEvaluate',   {target: {planeId: 'p'}, fresh: true}],
+            ['setupOpenDocker', {action: 'open'}],
             ['setupPresets',    {}],
             ['setupProbe',      {}]
         ])
