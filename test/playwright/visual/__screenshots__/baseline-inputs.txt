@@ -861,7 +861,7 @@ resources/css/src/apps/agentos/fleet/cockpit/SpineBannerComponent.css
     78396fee2f02dc6f9be60acb5144170b269178ce
 
 resources/css/src/apps/agentos/fleet/conversation/Container.css
-    eac63fe8b53a6b808a81453a2f4ff7697e71ae9d
+    1d83c5fd3eb8f35d038d376fbe62c0186813b8cd
 
 resources/css/src/apps/agentos/fleet/conversation/PlanPartComponent.css
     400d419733c28867ebf0f47eda6827904bb6885c

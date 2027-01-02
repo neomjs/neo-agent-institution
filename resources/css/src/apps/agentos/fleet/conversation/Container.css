@@ -177,17 +177,6 @@
             }
         }
 
-        &.is-asking,
-        &.is-login {
-            background  : color-mix(in srgb, var(--fm-state-starting) 18%, var(--fm-panel));
-            border-color: color-mix(in srgb, var(--fm-state-starting) 55%, var(--fm-line));
-            color       : var(--fm-ink);
-
-            &::before {
-                background: var(--fm-state-starting);
-            }
-        }
-
         &.is-queued {
             background  : color-mix(in srgb, var(--fm-signal) 15%, var(--fm-panel));
             border-color: color-mix(in srgb, var(--fm-signal) 48%, var(--fm-line));
@@ -195,6 +184,17 @@
 
             &::before {
                 background: var(--fm-signal);
+            }
+        }
+
+        &.fm-conversation-badge.is-asking,
+        &.fm-conversation-badge.is-login {
+            background  : color-mix(in srgb, var(--fm-state-idle) 18%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-idle) 58%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-idle);
             }
         }
     }
@@ -606,7 +606,7 @@
             line-height  : 1.45;
             list-style   : none;
             margin       : 0;
-            max-height   : 140px;
+            max-height   : 168px;
             max-width    : 100%;
             overflow     : auto;
             padding      : var(--fm-space-2) var(--fm-space-3);
@@ -734,6 +734,12 @@
                 color: var(--fm-ink);
             }
         }
+
+        .neo-chat-composer-submit.neo-disabled {
+            background  : var(--fm-panel-2);
+            border-color: var(--fm-line);
+            opacity     : 0.72;
+        }
     }
 }
 
@@ -775,10 +781,13 @@
         }
 
         .fm-conversation-interrupt .neo-chat-part-interrupt-actions {
-            justify-content: stretch;
+            display              : grid;
+            gap                  : var(--fm-space-1);
+            grid-template-columns: repeat(2, minmax(0, 1fr));
 
             .neo-chat-part-interrupt-action {
-                flex: 1 1 auto;
+                justify-content: center;
+                width          : 100%;
             }
         }
 
