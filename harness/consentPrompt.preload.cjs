@@ -24,7 +24,10 @@ window.addEventListener('DOMContentLoaded', () => {
         cancelBtn  = document.querySelector('[data-action="cancel"]'),
         confirmBtn = document.querySelector('[data-action="confirm"]');
 
-    let settled = false;
+    let settled      = false,
+        resized      = false,
+        sized        = false,
+        targetHeight = null;
 
     const sendAction = action => {
         if (settled) return;
@@ -35,16 +38,48 @@ window.addEventListener('DOMContentLoaded', () => {
         ipcRenderer.send('consent-prompt-action', action)
     };
 
-    const enableConfirm = () => {
-        if (!settled && confirmBtn) {
-            confirmBtn.disabled = false
+    const updateOverflowCue = () => {
+        if (!scrollBody || !scrollCue || !sized) return;
+
+        // Measure natural fit with the cue hidden so the cue's own height never holds itself open.
+        if (!scrollCue.hidden) {
+            scrollCue.hidden = true
+        }
+
+        if (scrollBody.scrollHeight - scrollBody.clientHeight <= 2) {
+            return
+        }
+
+        if (scrollBody.scrollHeight - scrollBody.clientHeight - scrollBody.scrollTop > 2) {
+            scrollCue.hidden = false;
+
+            if (scrollBody.scrollHeight - scrollBody.clientHeight - scrollBody.scrollTop <= 2) {
+                scrollCue.hidden = true
+            }
         }
     };
 
-    const updateOverflowCue = () => {
-        if (!scrollBody || !scrollCue) return;
+    const tryJudgeAfterSize = () => {
+        const viewportHeight = window.innerHeight;
 
-        scrollCue.hidden = !(scrollBody.scrollHeight - scrollBody.clientHeight - scrollBody.scrollTop > 2)
+        if (!resized && targetHeight !== null && typeof viewportHeight === 'number' && viewportHeight > 0 &&
+            Math.abs(viewportHeight - targetHeight) > 2) {
+            return
+        }
+
+        sized = true;
+        updateOverflowCue()
+    };
+
+    const enableConfirm = () => {
+        if (!sized) {
+            sized = true;
+            updateOverflowCue()
+        }
+
+        if (!settled && confirmBtn) {
+            confirmBtn.disabled = false
+        }
     };
 
     onReady = enableConfirm;
@@ -59,6 +94,10 @@ window.addEventListener('DOMContentLoaded', () => {
         ? Math.ceil(top.offsetHeight + bodyInner.offsetHeight + bottom.offsetHeight) + 2
         : document.body.scrollHeight;
 
+    ipcRenderer.once('consent-prompt-size', (ipcEvent, appliedHeight) => {
+        targetHeight = Number.isFinite(appliedHeight) ? appliedHeight : null;
+        tryJudgeAfterSize()
+    });
     ipcRenderer.send('consent-prompt-size', naturalHeight);
 
     if (scrollBody) {
@@ -66,15 +105,21 @@ window.addEventListener('DOMContentLoaded', () => {
         scrollBody.addEventListener('scroll', updateOverflowCue)
     }
 
-    updateOverflowCue();
-    window.addEventListener('resize', updateOverflowCue);
+    window.addEventListener('resize', () => {
+        resized = true;
+
+        if (targetHeight !== null || sized) {
+            sized = true;
+            updateOverflowCue()
+        }
+    });
 
     document.addEventListener('click', event => {
         const action = event.target?.closest?.('[data-action]')?.dataset?.action;
 
         if (action === 'cancel') {
             sendAction('cancel')
-        } else if (action === 'confirm' && mainReady && confirmBtn && !confirmBtn.disabled) {
+        } else if (action === 'confirm' && event.isTrusted === true && mainReady && confirmBtn && !confirmBtn.disabled) {
             sendAction('confirm')
         }
     });

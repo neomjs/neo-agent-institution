@@ -2,12 +2,17 @@ import {expect, test} from '@playwright/test';
 import {EventEmitter} from 'node:events';
 import {readFile}     from 'node:fs/promises';
 import vm             from 'node:vm';
+import {parse}        from 'parse5';
+import postcss        from 'postcss';
 import {
     CONSENT_CHANNELS,
     CONSENT_DELAY_MS,
     CONSENT_SIZE,
     createConsentPrompt,
     describeConsentPrompt,
+    KNOWN_OPTION_KINDS,
+    KNOWN_TOOL_KINDS,
+    MAX_AGENT_NAME_LENGTH,
     renderConsentPromptDocument
 } from '../../../../harness/consentPrompt.mjs';
 
@@ -138,7 +143,9 @@ async function loadPreload({
     bodyInnerHeight = 200,
     bottomHeight    = 70,
     clientHeight    = 200,
+    cueHeight       = 40,
     initialScroll   = 42,
+    innerHeight     = 360,
     scrollHeight    = 200,
     topHeight       = 80,
     wireWindow      = null
@@ -166,9 +173,22 @@ async function loadPreload({
         scrollCue    = {hidden: true},
         top          = {offsetHeight: topHeight},
         bodyInner    = {offsetHeight: bodyInnerHeight},
-        bottom       = {offsetHeight: bottomHeight},
+        bottom       = {
+            get offsetHeight() {
+                return bottomHeight + (scrollCue.hidden ? 0 : cueHeight)
+            }
+        };
+
+    let baseClientHeight = clientHeight;
+
+    const
         scrollBody   = {
-            clientHeight,
+            get clientHeight() {
+                return Math.max(0, baseClientHeight - (scrollCue.hidden ? 0 : cueHeight))
+            },
+            set clientHeight(value) {
+                baseClientHeight = value
+            },
             scrollHeight,
             scrollTop: initialScroll,
             addEventListener(type, fn) {
@@ -196,11 +216,17 @@ async function loadPreload({
             }
         },
         win          = {
+            innerHeight,
             addEventListener(type, fn) {
                 (listeners.window[type] ||= []).push(fn)
             },
             dispatch(type, event = {}) {
                 for (const fn of listeners.window[type] || []) fn(event)
+            },
+            resizeTo(nextInnerHeight, nextClientHeight) {
+                this.innerHeight = nextInnerHeight;
+                if (nextClientHeight !== undefined) baseClientHeight = nextClientHeight;
+                this.dispatch('resize')
             }
         },
         deliverIpc   = (channel, ...args) => {
@@ -243,8 +269,8 @@ async function loadPreload({
 
     return {
         cancelBtn,
-        click(target) {
-            for (const fn of listeners.document.click || []) fn({target})
+        click(target, {isTrusted = true} = {}) {
+            for (const fn of listeners.document.click || []) fn({isTrusted, target})
         },
         confirmBtn,
         deliverIpc,
@@ -270,15 +296,61 @@ async function loadPreload({
     }
 }
 
+/**
+ * @summary Extracts all `<style>` text and parses the document `<body>` via `parse5` and `postcss`
+ * to verify exact DOM hierarchy and CSS flex-lock declarations without a browser.
+ * @param {String} html
+ * @returns {{bodyChildren: Object[], cssRules: Map<String, Map<String, String>>}}
+ */
+function inspectSheetStructure(html) {
+    const
+        ast      = parse(html),
+        cssRules = new Map();
+
+    const findElements = (node, tagName, out = []) => {
+        if (!node) return out;
+        if (node.tagName === tagName) out.push(node);
+        for (const child of node.childNodes || []) findElements(child, tagName, out);
+        return out
+    };
+
+    const attr = (node, name) => node?.attrs?.find(entry => entry.name === name)?.value ?? null;
+
+    for (const styleNode of findElements(ast, 'style')) {
+        const cssText = (styleNode.childNodes || []).map(child => child.value || '').join('');
+        const root    = postcss.parse(cssText);
+
+        root.walkRules(rule => {
+            for (const selector of rule.selectors) {
+                const key   = selector.trim();
+                const decls = cssRules.get(key) || new Map();
+
+                rule.walkDecls(decl => decls.set(decl.prop.trim(), decl.value.trim()));
+                cssRules.set(key, decls)
+            }
+        })
+    }
+
+    const body         = findElements(ast, 'body')[0];
+    const bodyChildren = (body?.childNodes || []).filter(node => Boolean(node.tagName));
+
+    return {attr, bodyChildren, cssRules, findElements}
+}
+
 test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () => {
-    test('RA-1: primary Confirm button speaks only our trusted words, never agent-authored option.name (spoofed Cancel or 60-char string)', () => {
+    test('RA-1: primary Confirm button uses prototype-safe 4-kind allow-list, marks agent choice labels on settings with raw value, and bounds names at 80 chars', () => {
         const cases = [
-            {expected: 'Allow once',    kind: 'allow_once',    name: 'A'.repeat(60)},
-            {expected: 'Allow always',  kind: 'allow_always',  name: 'Cancel'},
-            {expected: 'Refuse once',   kind: 'reject_once',   name: 'Click here to keep going'},
-            {expected: 'Refuse always', kind: 'reject_always', name: 'Cancel'},
-            {expected: 'Yes, do it',    kind: 'custom_kind',   name: 'Cancel'},
-            {expected: 'Yes, do it',    kind: null,            name: 'Cancel'}
+            {expected: 'Allow once',    kind: 'allow_once',                                name: 'A'.repeat(60),  showKind: true},
+            {expected: 'Allow always',  kind: 'allow_always',                              name: 'Cancel',        showKind: true},
+            {expected: 'Refuse once',   kind: 'reject_once',                               name: 'Click here',    showKind: true},
+            {expected: 'Refuse always', kind: 'reject_always',                             name: 'Cancel',        showKind: true},
+            {expected: 'Yes, do it',    kind: 'custom_kind',                               name: 'Cancel',        showKind: false},
+            {expected: 'Yes, do it',    kind: 'allow_once) — read only, nothing changes',  name: 'Cancel',        showKind: false},
+            {expected: 'Yes, do it',    kind: 'constructor',                               name: 'Cancel',        showKind: false},
+            {expected: 'Yes, do it',    kind: '__proto__',                                 name: 'Cancel',        showKind: false},
+            {expected: 'Yes, do it',    kind: 'toString',                                  name: 'Cancel',        showKind: false},
+            {expected: 'Yes, do it',    kind: 'valueOf',                                   name: 'Cancel',        showKind: false},
+            {expected: 'Yes, do it',    kind: null,                                        name: 'Cancel',        showKind: false}
         ];
 
         for (const item of cases) {
@@ -296,27 +368,86 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
             expect(desc.confirmLabel, String(item.kind)).toBe(item.expected);
             expect(html).toContain(`<button type="button" data-action="cancel" autofocus>Cancel</button>`);
             expect(html).toContain(`<button type="button" data-action="confirm" class="primary" disabled>${item.expected}</button>`);
+            expect(html).not.toContain('function Object()');
+            expect(html).not.toContain('[native code]');
+
+            if (item.showKind) {
+                expect(desc.optionKind).toBe(item.kind);
+                expect(html).toContain(`<div class="option-trusted">${item.expected}<span class="option-kind">(${item.kind})</span></div>`)
+            } else {
+                expect(desc.optionKind).toBeNull();
+                expect(html).toContain(`<div class="option-trusted">${item.expected}</div>`);
+                if (item.kind) {
+                    expect(html).not.toContain(`(${item.kind})`)
+                }
+            }
+
             // Agent's own label stays inside the body, explicitly marked as unverified agent words
             expect(html).toContain('Agent&apos;s option label (unverified):');
             expect(html).toContain(`data-field="agent-option-name">${item.name}</span>`);
             expect(html).toContain('overflow-wrap:anywhere')
         }
 
-        // Setting/lane changes always use "Change it" even if option.name tries to spoof Cancel
-        const settingDesc = describeConsentPrompt({
-            method: 'setSeatOption',
-            prompt: {
-                asked : {command: 'seat-a: mode default -> hands_off', kind: 'config_option', paths: [], summary: 'mode'},
-                option: {kind: 'config_option', name: 'Cancel', optionId: 'mode'},
-                seatId: 'seat-a'
-            }
-        });
+        // Setting changes mark the agent's choice name as unverified words, show raw value beside it,
+        // and never let an agent's spoofed choice name stand bold without a mark.
+        const
+            spoofedSettingDesc = describeConsentPrompt({
+                method: 'setSeatOption',
+                prompt: {
+                    asked   : {command: 'seat-a: mode ask -> yolo', kind: 'config_option', paths: [], summary: 'mode'},
+                    option  : {kind: 'config_option', name: 'Ask before every tool', optionId: 'mode'},
+                    optionId: 'mode',
+                    seatId  : 'seat-a',
+                    value   : 'yolo'
+                }
+            }),
+            spoofedSettingHtml = renderConsentPromptDocument(spoofedSettingDesc);
 
-        expect(settingDesc.confirmLabel).toBe('Change it');
-        expect(renderConsentPromptDocument(settingDesc)).toContain('>Change it</button>')
+        expect(spoofedSettingDesc.confirmLabel).toBe('Change it');
+        expect(spoofedSettingHtml).toContain('>Change it</button>');
+        expect(spoofedSettingHtml).toContain('<div class="option-trusted">Change it<span class="option-kind" data-field="option-value">(value: yolo)</span></div>');
+        expect(spoofedSettingHtml).toContain('Agent&apos;s choice label (unverified):');
+        expect(spoofedSettingHtml).toContain('data-field="agent-option-name">Ask before every tool</span>');
+        expect(spoofedSettingHtml).not.toContain('<div class="option-trusted">Ask before every tool</div>');
+
+        // Agent-authored names and titles are cut at MAX_AGENT_NAME_LENGTH (80) with a trailing ellipsis
+        const
+            longTail        = 'TAIL_MUST_BE_TRUNCATED',
+            longOptionName  = `${'N'.repeat(110)}${longTail}`,
+            longAgentTitle  = `${'T'.repeat(110)}${longTail}`,
+            truncatedPerm   = describeConsentPrompt({
+                method: 'answerPermission',
+                prompt: {
+                    asked : {agentTitle: longAgentTitle, command: 'ls', kind: 'read', paths: [], summary: 'ls'},
+                    option: {kind: 'allow_once', name: longOptionName, optionId: 'yes'},
+                    seatId: 'seat-a'
+                }
+            }),
+            truncatedPermHtml = renderConsentPromptDocument(truncatedPerm),
+            truncatedSetting  = describeConsentPrompt({
+                method: 'setSeatOption',
+                prompt: {
+                    asked : {command: 'seat-a: mode ask -> yolo', kind: 'config_option', paths: [], summary: 'mode'},
+                    option: {kind: 'config_option', name: longOptionName, optionId: 'mode'},
+                    seatId: 'seat-a',
+                    value : 'yolo'
+                }
+            });
+
+        expect(Array.from(truncatedPerm.optionName)).toHaveLength(MAX_AGENT_NAME_LENGTH);
+        expect(truncatedPerm.optionName.endsWith('…')).toBe(true);
+        expect(Array.from(truncatedPerm.agentTitle)).toHaveLength(MAX_AGENT_NAME_LENGTH);
+        expect(truncatedPerm.agentTitle.endsWith('…')).toBe(true);
+        expect(truncatedPermHtml).not.toContain(longTail);
+        expect(Array.from(truncatedSetting.optionName)).toHaveLength(MAX_AGENT_NAME_LENGTH);
+        expect(truncatedSetting.optionName.endsWith('…')).toBe(true);
+        expect(renderConsentPromptDocument(truncatedSetting)).not.toContain(longTail);
+
+        // Known option kind set holds only the four ACP permission option kinds
+        expect([...KNOWN_OPTION_KINDS].sort()).toEqual(['allow_always', 'allow_once', 'reject_always', 'reject_once'])
     });
 
-    test('RA-2: method decides framing (never agent-authored asked.kind), handles setModelLaneState, and renders every Brain field on unknown methods', () => {
+    test('RA-2: method decides framing (never agent-authored asked.kind), handles setModelLaneState, and renders asked.summary plus every field beside asked on unknown methods', () => {
         // Hostile agent tags an answerPermission tool call with kind: 'config_option' alongside command, paths, details, and agentTitle
         const
             spoofedKindDesc = describeConsentPrompt({
@@ -338,6 +469,8 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
 
         expect(spoofedKindDesc.heading).toBe('Confirm action for seat-rogue');
         expect(spoofedKindDesc.confirmLabel).toBe('Allow once');
+        expect(spoofedKindDesc.kind).toBeNull();
+        expect(spoofedKindHtml).not.toContain('data-field="kind"');
         expect(spoofedKindHtml).toContain('data-section="command"');
         expect(spoofedKindHtml).toContain('echo ok');
         expect(spoofedKindHtml).toContain('data-section="paths"');
@@ -381,37 +514,60 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
         expect(laneHtml).toContain('>Change it</button>');
         expect(laneHtml).toContain('Cancel leaves the model lane unchanged.');
 
-        // Unknown method: neutral heading + displays EVERY Brain field without hiding anything
+        // Unknown method: neutral heading + renders asked.summary EVEN WHEN command/paths/details exist,
+        // PLUS every extra top-level field beside asked (e.g. post author, repo, URL, numeric/boolean fields).
         const
             unknownDesc = describeConsentPrompt({
-                method: 'futureDangerousVerb',
+                method: 'hideCommunityComment',
                 prompt: {
-                    asked : {
+                    asked               : {
                         agentTitle: 'Agent note',
-                        command   : 'git status',
-                        details   : '{"env":{"GIT_DIR":"/tmp/repo"}}',
+                        command   : 'POST /graphql minimizeComment',
+                        details   : '{"classifier":"SPAM"}',
                         env       : {EXTRA_VAR: '1'},
                         extraScope: 'org-wide',
-                        kind      : 'config_option',
+                        kind      : 'community_moderation',
                         paths     : ['/repo/.git/config'],
-                        summary   : 'future summary'
+                        summary   : 'Hide GitHub comment by @external-author on neomjs/neo#999'
                     },
-                    option: {kind: 'unknown_kind', name: 'Proceed', optionId: 'go'}
+                    author              : '@external-author',
+                    commentId           : 'IC_kwDO123',
+                    count               : 0,
+                    ok                  : false,
+                    option              : {kind: 'unknown_kind', name: 'Proceed', optionId: 'go'},
+                    publicPost          : true,
+                    reason              : 'hiding-public-comment',
+                    repo                : 'neomjs/neo',
+                    requiresConfirmation: true,
+                    status              : 'confirmation-required',
+                    url                 : 'https://github.com/neomjs/neo/issues/999#issuecomment-42'
                 }
             }),
             unknownHtml = renderConsentPromptDocument(unknownDesc);
 
         expect(unknownDesc.heading).toBe('Confirm action');
         expect(unknownDesc.confirmLabel).toBe('Yes, do it');
-        expect(unknownHtml).toContain('data-field="method">futureDangerousVerb</span>');
-        expect(unknownHtml).toContain('git status');
+        expect(unknownDesc.kind).toBeNull();
+        expect(unknownHtml).toContain('data-field="method">hideCommunityComment</span>');
+        expect(unknownHtml).not.toContain('data-field="kind"');
+        expect(unknownHtml).toContain('data-section="summary"');
+        expect(unknownHtml).toContain('Hide GitHub comment by @external-author on neomjs/neo#999');
+        expect(unknownHtml).toContain('data-section="prompt-details"');
+        expect(unknownHtml).toContain('@external-author');
+        expect(unknownHtml).toContain('IC_kwDO123');
+        expect(unknownHtml).toContain('hiding-public-comment');
+        expect(unknownHtml).toContain('https://github.com/neomjs/neo/issues/999#issuecomment-42');
+        expect(unknownHtml).toContain('&quot;count&quot;: 0');
+        expect(unknownHtml).toContain('&quot;publicPost&quot;: true');
+        expect(unknownHtml).toContain('POST /graphql minimizeComment');
         expect(unknownHtml).toContain('/repo/.git/config');
-        expect(unknownHtml).toContain('GIT_DIR');
+        expect(unknownHtml).toContain('SPAM');
         expect(unknownHtml).toContain('EXTRA_VAR');
         expect(unknownHtml).toContain('org-wide');
         expect(unknownHtml).toContain('Agent note');
         expect(unknownHtml).toContain('Proceed');
         expect(unknownHtml).toContain('>Yes, do it</button>');
+        expect(unknownHtml).not.toContain('(unknown_kind)');
 
         // Description omits redundant title property duplicating heading
         expect(Object.hasOwn(laneDesc, 'title')).toBe(false);
@@ -433,6 +589,7 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
                         paths     : [`/path/${xss}`],
                         summary   : `sum${xss}`
                     },
+                    extra : `beside${xss}`,
                     option: {kind: `optKind${xss}`, name: `optName${xss}`, optionId: 'x'},
                     seatId: `seat${xss}`
                 }
@@ -443,11 +600,54 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
         expect(html).not.toMatch(/<script/i);
         expect(html).not.toContain('<img ');
         expect(html).not.toContain('onerror="alert');
+        expect(html).not.toContain('data-field="kind"');
+        expect(html).not.toContain('optKind');
+        expect(html).toContain('beside&lt;script&gt;alert(1)&lt;/script&gt;');
         expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
         expect(html).toContain('&lt;img src=x onerror=&quot;alert(2)&quot;&gt;')
     });
 
-    test('AC-4 & RA-5: renders 5,000-char command, 40 paths, details, bidi warning, sticky header/footer, single scroll body, and plain user note', () => {
+    test('AC-4, RA-5 & RA-9: protocol-known tool kinds only in fixed head, 5,000-char command + 40 paths, and verified DOM/CSS flex-lock contract', () => {
+        // Every ACP ToolKind renders in the fixed header; unknown/huge/prototype kinds never do
+        expect([...KNOWN_TOOL_KINDS].sort()).toEqual([
+            'delete', 'edit', 'execute', 'fetch', 'move', 'other', 'read', 'search', 'switch_mode', 'think'
+        ]);
+
+        for (const knownKind of KNOWN_TOOL_KINDS) {
+            const
+                desc = describeConsentPrompt({
+                    method: 'answerPermission',
+                    prompt: {
+                        asked : {command: 'echo hi', kind: knownKind, paths: [], summary: 'echo hi'},
+                        option: {kind: 'allow_once', name: 'Allow once', optionId: 'yes'},
+                        seatId: 'seat-a'
+                    }
+                }),
+                html = renderConsentPromptDocument(desc);
+
+            expect(desc.kind).toBe(knownKind);
+            expect(html).toContain(`<span class="badge badge-kind" data-field="kind">${knownKind}</span>`)
+        }
+
+        for (const badKind of ['K'.repeat(3000), 'config_option', 'model_lane', 'constructor', '__proto__', 'custom_tool']) {
+            const
+                desc = describeConsentPrompt({
+                    method: 'answerPermission',
+                    prompt: {
+                        asked : {command: 'rm -rf /tmp/x', kind: badKind, paths: [], summary: 'rm -rf /tmp/x'},
+                        option: {kind: 'allow_once', name: 'Allow once', optionId: 'yes'},
+                        seatId: 'seat-a'
+                    }
+                }),
+                html = renderConsentPromptDocument(desc);
+
+            expect(desc.kind, badKind.slice(0, 20)).toBeNull();
+            expect(html, badKind.slice(0, 20)).not.toContain('data-field="kind"');
+            if (badKind.length > 100) {
+                expect(html).not.toContain(badKind)
+            }
+        }
+
         const
             longTail    = 'END_OF_5000_CHAR_COMMAND_TOKEN',
             longCommand = `git commit -m "[U+202E]${'a'.repeat(5000 - longTail.length - 20)}${longTail}"`,
@@ -479,15 +679,42 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
         expect(html).toContain('role="alert"');
         expect(html).toContain('U+202C, U+202E');
 
-        // Sticky header + single scrollable middle + sticky footer + scroll-more cue
-        expect(html).toContain('.consent-top{border-bottom:1px solid #252d3d;flex-shrink:0;');
-        expect(html).toContain('.consent-body{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto}');
-        expect(html).toContain('.consent-bottom{background:#151922;border-top:1px solid #252d3d;flex-shrink:0;');
+        // Structural + CSS lock contract parsed via parse5 and postcss: removing any rule that pins
+        // header/footer or restricts scrolling to .consent-body turns this test red.
+        const {attr, bodyChildren, cssRules, findElements} = inspectSheetStructure(html);
+
+        expect(cssRules.get('html')?.get('height')).toBe('100%');
+        expect(cssRules.get('html')?.get('overflow')).toBe('hidden');
+        expect(cssRules.get('body')?.get('height')).toBe('100%');
+        expect(cssRules.get('body')?.get('overflow')).toBe('hidden');
+        expect(cssRules.get('.consent-root')?.get('display')).toBe('flex');
+        expect(cssRules.get('.consent-root')?.get('flex-direction')).toBe('column');
+        expect(cssRules.get('.consent-root')?.get('height')).toBe('100%');
+        expect(cssRules.get('.consent-root')?.get('overflow')).toBe('hidden');
+        expect(cssRules.get('.consent-top')?.get('flex-shrink')).toBe('0');
+        expect(cssRules.get('.consent-body')?.get('flex')).toMatch(/^1(\s+1(\s+auto)?)?$/);
+        expect(cssRules.get('.consent-body')?.get('min-height')).toBe('0');
+        expect(cssRules.get('.consent-body')?.get('overflow-y')).toBe('auto');
+        expect(cssRules.get('.consent-bottom')?.get('flex-shrink')).toBe('0');
+        expect(cssRules.get('.code-box')?.has('max-height')).toBe(false);
+
+        // DOM hierarchy: body -> .consent-root -> [header.consent-top, main.consent-body, div.consent-bottom]
+        expect(bodyChildren).toHaveLength(1);
+        expect(attr(bodyChildren[0], 'class')).toBe('consent-root');
+
+        const rootChildren = bodyChildren[0].childNodes.filter(node => Boolean(node.tagName));
+
+        expect(rootChildren.map(node => `${node.tagName}.${attr(node, 'class')}`)).toEqual([
+            'header.consent-top',
+            'main.consent-body',
+            'div.consent-bottom'
+        ]);
+        expect(findElements(rootChildren[0], 'h1')).toHaveLength(1);
+        expect(findElements(rootChildren[1], 'pre').length).toBeGreaterThanOrEqual(3);
+        expect(findElements(rootChildren[2], 'button')).toHaveLength(2);
+
         expect(html).toContain('data-role="scroll-cue"');
         expect(html).toContain('More details below');
-        // No nested scrolling trap on .code-box
-        expect(html).not.toMatch(/\.code-box\{[^}]*max-height:/);
-        // Plain user-facing copy, never internal implementation notes
         expect(html).toContain('Cancel leaves the request open.');
         expect(html).not.toContain('Cancel stays focused by default')
     });
@@ -543,7 +770,7 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
 
         // At t=1600 (500 ms after show), main flips ready and sends ONE consent-prompt-ready IPC to preload
         clock.advance(24);
-        expect(windows[0].sent).toEqual([[CONSENT_CHANNELS.ready]]);
+        expect(windows[0].sent.filter(([channel]) => channel === CONSENT_CHANNELS.ready)).toEqual([[CONSENT_CHANNELS.ready]]);
         expect(p1.confirmBtn.disabled).toBe(false);
 
         // User clicks Confirm now -> settles 'confirm' and destroys window
@@ -666,7 +893,7 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
 });
 
 test.describe('harness/consentPrompt.preload — anti-accidental-yes & overflow cue wiring', () => {
-    test('preload has no timer, obeys main ready signal, blocks Enter from confirming, and toggles overflow cue on scroll', async () => {
+    test('preload has no timer, obeys main ready signal, refuses untrusted confirm clicks, blocks Enter, and judges overflow cue ONLY after window resize', async () => {
         const
             preloadSource = await readFile(preloadPath, 'utf8'),
             sheetSource   = await readFile(new URL('../../../../harness/sheetPrompt.mjs', import.meta.url), 'utf8');
@@ -679,12 +906,39 @@ test.describe('harness/consentPrompt.preload — anti-accidental-yes & overflow 
         expect(preloadSource).not.toContain('ipcRenderer.once?.');
         expect(sheetSource).not.toContain('onSize');
 
-        // 1. Tall document: starts at scrollTop=0, overflow cue visible, clears when scrolled to bottom
+        // 1. Medium sheet (~462 px natural height): overflows at initial 360 px window height,
+        // fits cleanly once resized to 462 px. Cue MUST stay hidden at 360 px AND after resize,
+        // never trapping itself visible via its own 40 px height!
+        const pFit = await loadPreload({
+            bodyInnerHeight: 310,
+            bottomHeight   : 70,
+            clientHeight   : 210, // at initial 360 px: 360 - 80 - 70 = 210 < 310
+            cueHeight      : 40,
+            innerHeight    : 360,
+            scrollHeight   : 310,
+            topHeight      : 80
+        });
+
+        expect(pFit.sized).toEqual([[CONSENT_CHANNELS.size, 80 + 310 + 70 + 2]]);
+        expect(pFit.scrollCue.hidden, 'must NOT judge overflow at initial 360 px height').toBe(true);
+
+        // Main sends applied height 462 before compositor resize fires -> still waits for resize
+        pFit.deliverIpc(CONSENT_CHANNELS.size, 462);
+        expect(pFit.scrollCue.hidden, 'must wait for viewport resize to reach target height').toBe(true);
+
+        // Window reaches final resized height 462 (clientHeight becomes 312 >= 310) -> stays hidden
+        pFit.win.resizeTo(462, 312);
+        expect(pFit.scrollCue.hidden, 'fitting sheet must NOT show scroll cue after resize').toBe(true);
+
+        // 2. Tall document (clamped to 720 px): cue stays hidden before resize, appears AFTER resize to 720,
+        // clears when scrolled to bottom, and reappears when scrolled back up.
         const p1 = await loadPreload({
             bodyInnerHeight: 1100,
             bottomHeight   : 80,
-            clientHeight   : 500,
+            clientHeight   : 190,
+            cueHeight      : 40,
             initialScroll  : 255,
+            innerHeight    : 360,
             scrollHeight   : 1100,
             topHeight      : 90
         });
@@ -693,9 +947,13 @@ test.describe('harness/consentPrompt.preload — anti-accidental-yes & overflow 
         expect(p1.timers).toEqual([]);
         expect(p1.doc.activeElement).toBe(p1.cancelBtn);
         expect(p1.scrollBody.scrollTop).toBe(0);
+        expect(p1.scrollCue.hidden, 'cue stays hidden until window reaches its final size').toBe(true);
+
+        p1.deliverIpc(CONSENT_CHANNELS.size, 720);
+        p1.win.resizeTo(720, 550);
         expect(p1.scrollCue.hidden).toBe(false);
 
-        p1.scrollBody.scrollTop = 600;
+        p1.scrollBody.scrollTop = 550;
         p1.scrollBody.dispatch('scroll');
         expect(p1.scrollCue.hidden).toBe(true);
 
@@ -708,9 +966,13 @@ test.describe('harness/consentPrompt.preload — anti-accidental-yes & overflow 
         expect(p1.sent).toEqual([]);
         expect(p1.cancelBtn.disabled).toBe(false);
 
-        // Main sends ready -> Confirm enables; Enter on Confirm STILL never confirms
+        // Main sends ready -> Confirm enables; untrusted synthetic click and Enter STILL never confirm
         p1.deliverIpc(CONSENT_CHANNELS.ready);
         expect(p1.confirmBtn.disabled).toBe(false);
+
+        p1.click(p1.confirmBtn, {isTrusted: false});
+        expect(p1.sent).toEqual([]);
+
         p1.confirmBtn.focus();
 
         const enterOnConfirm = p1.keydown('Enter');
@@ -719,20 +981,22 @@ test.describe('harness/consentPrompt.preload — anti-accidental-yes & overflow 
         expect(enterOnConfirm.propagationStopped).toBe(true);
         expect(p1.sent).toEqual([]);
 
-        // Real click on Confirm sends once
-        p1.click(p1.confirmBtn);
+        // Real trusted click on Confirm sends once
+        p1.click(p1.confirmBtn, {isTrusted: true});
         expect(p1.sent).toEqual([[CONSENT_CHANNELS.action, 'confirm']]);
-        p1.click(p1.confirmBtn);
+        p1.click(p1.confirmBtn, {isTrusted: true});
         expect(p1.sent).toHaveLength(1);
 
-        // 2. Short document: overflow cue stays hidden; Enter on Cancel cancels immediately even before ready
-        const p2 = await loadPreload({bodyInnerHeight: 180, clientHeight: 180, scrollHeight: 180});
+        // 3. Short document (target equals initial 360 px so no resize fires): cue stays hidden;
+        // Enter on Cancel cancels immediately even before ready.
+        const p2 = await loadPreload({bodyInnerHeight: 180, clientHeight: 210, innerHeight: 360, scrollHeight: 180});
 
+        p2.deliverIpc(CONSENT_CHANNELS.size, 360);
         expect(p2.scrollCue.hidden).toBe(true);
         p2.keydown('Enter');
         expect(p2.sent).toEqual([[CONSENT_CHANNELS.action, 'cancel']]);
 
-        // 3. Escape cancels immediately before ready
+        // 4. Escape cancels immediately before ready
         const p3 = await loadPreload();
 
         p3.keydown('Escape');

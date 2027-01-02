@@ -39,26 +39,92 @@ export const CONSENT_DELAY_MS = 500;
 export const CONSENT_SIZE = Object.freeze({height: 360, maxHeight: 720, minHeight: 240, width: 600});
 
 /**
- * Shell-owned primary button wording keyed by ACP `option.kind`. Agent-authored `option.name`
- * never supplies button text.
+ * Maximum character length displayed for agent-authored names and titles (`option.name`,
+ * `asked.agentTitle`). Longer strings are cut with an ellipsis so agent prose never crowds the
+ * structured action fields.
+ * @type {Number}
+ */
+export const MAX_AGENT_NAME_LENGTH = 80;
+
+/**
+ * The ten tool kinds defined by the Agent Client Protocol (`ToolKind`). Any other `asked.kind`
+ * value is ignored so agent-supplied text never appears in the fixed header.
+ * @type {ReadonlySet<String>}
+ */
+export const KNOWN_TOOL_KINDS = Object.freeze(new Set([
+    'delete',
+    'edit',
+    'execute',
+    'fetch',
+    'move',
+    'other',
+    'read',
+    'search',
+    'switch_mode',
+    'think'
+]));
+
+/**
+ * Shell-owned primary button wording keyed by the four ACP permission `option.kind` values.
+ * Uses a null-prototype lookup so inherited object properties (such as `constructor` or
+ * `toString`) never match, and agent-authored `option.name` never supplies button text.
  * @type {Readonly<Record<String, String>>}
  */
-const PERMISSION_CONFIRM_LABELS = Object.freeze({
+const PERMISSION_CONFIRM_LABELS = Object.freeze(Object.assign(Object.create(null), {
     allow_always : 'Allow always',
     allow_once   : 'Allow once',
     reject_always: 'Refuse always',
     reject_once  : 'Refuse once'
-});
+}));
+
+/**
+ * The four ACP permission option kinds that may appear beside trusted action copy.
+ * @type {ReadonlySet<String>}
+ */
+export const KNOWN_OPTION_KINDS = Object.freeze(new Set(Object.keys(PERMISSION_CONFIRM_LABELS)));
+
+function isKnownOptionKind(kind) {
+    return typeof kind === 'string' && Object.hasOwn(PERMISSION_CONFIRM_LABELS, kind)
+}
+
+function isKnownToolKind(kind) {
+    return typeof kind === 'string' && KNOWN_TOOL_KINDS.has(kind)
+}
+
+function permissionConfirmLabel(optionKind) {
+    return isKnownOptionKind(optionKind) ? PERMISSION_CONFIRM_LABELS[optionKind] : 'Yes, do it'
+}
+
+/**
+ * @summary Trims and bounds an agent-authored label or title to `maxLength` Unicode code points
+ * with a trailing ellipsis when truncated.
+ * @param {*}      value
+ * @param {Number} [maxLength=MAX_AGENT_NAME_LENGTH]
+ * @returns {String|null}
+ */
+function truncateAgentName(value, maxLength = MAX_AGENT_NAME_LENGTH) {
+    if (typeof value !== 'string') return null;
+
+    const trimmed = value.trim();
+
+    if (!trimmed.length) return null;
+
+    const chars = Array.from(trimmed);
+
+    if (chars.length <= maxLength) return trimmed;
+
+    return `${chars.slice(0, maxLength - 1).join('').trimEnd()}…`
+}
 
 /**
  * Trusted RPC-method presentation table. `method` comes from the validated Fleet request in main,
  * never from agent-authored `asked.kind`.
  * @type {Readonly<Record<String, Object>>}
  */
-const METHOD_SPECS = Object.freeze({
+const METHOD_SPECS = Object.freeze(Object.assign(Object.create(null), {
     answerPermission: Object.freeze({
         cancelHint   : 'Cancel leaves the request open.',
-        confirmLabel : ({optionKind}) => PERMISSION_CONFIRM_LABELS[optionKind] ?? 'Yes, do it',
+        confirmLabel : ({optionKind}) => permissionConfirmLabel(optionKind),
         heading      : ({seat}) => seat ? `Confirm action for ${seat}` : 'Confirm action',
         optionHeading: 'Selected option',
         optionIsAgent: true,
@@ -79,15 +145,15 @@ const METHOD_SPECS = Object.freeze({
         confirmLabel : () => 'Change it',
         heading      : ({seat}) => seat ? `Confirm setting change for ${seat}` : 'Confirm setting change',
         optionHeading: 'Selected setting',
-        optionIsAgent: false,
+        optionIsAgent: true,
         primaryLabel : 'Requested change',
         subject      : ({seat}) => seat || 'Agent'
     })
-});
+}));
 
 const UNKNOWN_METHOD_SPEC = Object.freeze({
     cancelHint   : 'Cancel leaves the request open.',
-    confirmLabel : ({optionKind}) => PERMISSION_CONFIRM_LABELS[optionKind] ?? 'Yes, do it',
+    confirmLabel : ({optionKind}) => permissionConfirmLabel(optionKind),
     heading      : ({seat}) => seat ? `Confirm action for ${seat}` : 'Confirm action',
     optionHeading: 'Selected option',
     optionIsAgent: true,
@@ -133,6 +199,19 @@ const KNOWN_ASKED_KEYS = new Set([
     'hasHiddenCharacters', 'hiddenCodePoints', 'kind', 'paths', 'summary'
 ]);
 
+const ENVELOPE_PROMPT_KEYS = new Set([
+    'asked', 'ok', 'option', 'requiresConfirmation', 'seatId', 'status'
+]);
+
+function defineOwnProp(target, key, value) {
+    Object.defineProperty(target, key, {
+        configurable: true,
+        enumerable  : true,
+        value,
+        writable    : true
+    })
+}
+
 function stringifyField(value) {
     if (typeof value === 'string') return value.length > 0 ? value : null;
 
@@ -140,7 +219,7 @@ function stringifyField(value) {
         if (!Array.isArray(value) && Object.keys(value).length === 0) return null;
 
         try {
-            return JSON.stringify(value)
+            return JSON.stringify(value, null, 2)
         } catch {
             return String(value)
         }
@@ -158,7 +237,24 @@ function extractExtraAsked(asked) {
     for (const [key, value] of Object.entries(asked)) {
         if (KNOWN_ASKED_KEYS.has(key) || value === undefined || value === null || value === '') continue;
 
-        extras[key] = value;
+        defineOwnProp(extras, key, value);
+        count++
+    }
+
+    return count > 0 ? stringifyField(extras) : null
+}
+
+function extractExtraPromptFields(prompt) {
+    if (!prompt || typeof prompt !== 'object') return null;
+
+    const extras = {};
+    let   count  = 0;
+
+    for (const [key, value] of Object.entries(prompt)) {
+        if (ENVELOPE_PROMPT_KEYS.has(key) || value === undefined || value === null || value === '') continue;
+        if (key === 'reason' && value === 'confirmation-required') continue;
+
+        defineOwnProp(extras, key, value);
         count++
     }
 
@@ -167,8 +263,9 @@ function extractExtraAsked(asked) {
 
 /**
  * @summary Normalizes the Brain's `requiresConfirmation` response into explicit display sections
- * keyed strictly by the trusted RPC `method`, without ever trusting `asked.kind` to alter layout
- * or letting agent-authored `option.name` set primary button wording.
+ * keyed strictly by the trusted RPC `method`, without ever trusting `asked.kind` to alter layout,
+ * emitting protocol kinds only from their known allow-lists, bounding agent-authored names, and
+ * preserving `asked.summary` plus extra payload fields beside `asked` on unknown verbs.
  * @param {Object} [options={}]
  * @param {String|null} [options.method=null] Trusted Fleet RPC method name from main.
  * @param {Object|null} [options.prompt=null] Brain response payload carrying `asked`, `option`, `seatId`, `lane`, `enabled`, etc.
@@ -183,19 +280,25 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
         seat                = typeof prompt?.seatId === 'string' && prompt.seatId.trim() ? prompt.seatId.trim() : null,
         lane                = typeof prompt?.lane === 'string' && prompt.lane.trim() ? prompt.lane.trim() : null,
         enabled             = typeof prompt?.enabled === 'boolean' ? prompt.enabled : null,
-        kind                = typeof asked?.kind === 'string' && asked.kind.trim() ? asked.kind.trim() : null,
+        rawKind             = typeof asked?.kind === 'string' && asked.kind.trim() ? asked.kind.trim() : null,
+        kind                = isKnownToolKind(rawKind) ? rawKind : null,
         command             = typeof asked?.command === 'string' && asked.command.length > 0 ? asked.command : null,
         paths               = Array.isArray(asked?.paths) ? asked.paths.filter(item => typeof item === 'string' && item.length > 0) : [],
         details             = stringifyField(asked?.details),
         env                 = stringifyField(asked?.env),
         extraDetails        = extractExtraAsked(asked),
-        agentTitle          = typeof asked?.agentTitle === 'string' && asked.agentTitle.trim().length > 0 ? asked.agentTitle.trim() : null,
-        summary             = typeof asked?.summary === 'string' && asked.summary.trim().length > 0 ? asked.summary : '(no description provided)',
+        promptExtras        = knownMethod ? null : extractExtraPromptFields(prompt),
+        agentTitle          = truncateAgentName(asked?.agentTitle),
+        rawSummary          = typeof asked?.summary === 'string' && asked.summary.trim().length > 0
+            ? asked.summary
+            : (typeof prompt?.asked === 'string' && prompt.asked.trim().length > 0 ? prompt.asked : null),
+        summary             = rawSummary ?? '(no description provided)',
         hiddenCodePoints    = Array.isArray(asked?.hiddenCodePoints) ? asked.hiddenCodePoints.filter(cp => typeof cp === 'string' && cp.length > 0) : [],
         hasHiddenCharacters = Boolean(asked?.hasHiddenCharacters) || hiddenCodePoints.length > 0,
-        optionName          = typeof prompt?.option?.name === 'string' && prompt.option.name.trim().length > 0 ? prompt.option.name.trim() : null,
-        optionKind          = typeof prompt?.option?.kind === 'string' && prompt.option.kind.trim().length > 0 ? prompt.option.kind.trim() : null,
-        value               = typeof prompt?.value === 'string' || typeof prompt?.value === 'boolean' ? String(prompt.value) : null,
+        optionName          = truncateAgentName(prompt?.option?.name),
+        rawOptionKind       = typeof prompt?.option?.kind === 'string' && prompt.option.kind.trim().length > 0 ? prompt.option.kind.trim() : null,
+        optionKind          = isKnownOptionKind(rawOptionKind) ? rawOptionKind : null,
+        value               = typeof prompt?.value === 'string' || typeof prompt?.value === 'boolean' || typeof prompt?.value === 'number' ? String(prompt.value) : null,
         heading             = spec.heading({lane, method: methodName, seat}),
         subject             = spec.subject({lane, method: methodName, seat}),
         confirmLabel        = spec.confirmLabel({optionKind});
@@ -222,6 +325,8 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
         optionName,
         paths,
         primaryLabel : spec.primaryLabel,
+        promptExtras,
+        rawSummary,
         seat,
         subject,
         summary,
@@ -236,7 +341,9 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
  * @returns {String}
  */
 export function renderConsentPromptDocument(description) {
-    const sections = [];
+    const
+        sections        = [],
+        renderedSummary = !description.knownMethod && Boolean(description.rawSummary);
 
     if (description.hasHiddenCharacters) {
         const codes = description.hiddenCodePoints.length
@@ -244,6 +351,10 @@ export function renderConsentPromptDocument(description) {
             : '';
 
         sections.push(`<div class="warning" role="alert"><strong>Hidden or direction-changing characters detected${codes}.</strong> Invisible code points are shown explicitly as <code>[U+XXXX]</code>.</div>`)
+    }
+
+    if (renderedSummary) {
+        sections.push(`<div class="section"><div class="section-label">Summary</div><pre class="code-box" data-section="summary" tabindex="0">${escapeHtml(description.rawSummary)}</pre></div>`)
     }
 
     if (description.command) {
@@ -268,15 +379,21 @@ export function renderConsentPromptDocument(description) {
         sections.push(`<div class="section"><div class="section-label">Additional fields</div><pre class="code-box" data-section="extra" tabindex="0">${escapeHtml(description.extraDetails)}</pre></div>`)
     }
 
-    if (!description.command && !description.paths.length && !description.details && !description.env && !description.extraDetails) {
+    if (description.promptExtras) {
+        sections.push(`<div class="section"><div class="section-label">Request details</div><pre class="code-box" data-section="prompt-details" tabindex="0">${escapeHtml(description.promptExtras)}</pre></div>`)
+    }
+
+    if (!renderedSummary && !description.command && !description.paths.length && !description.details && !description.env && !description.extraDetails && !description.promptExtras) {
         sections.push(`<div class="section"><div class="section-label">Requested action</div><pre class="code-box" data-section="summary" tabindex="0">${escapeHtml(description.summary)}</pre></div>`)
     }
 
-    if (description.agentTitle) {
-        sections.push(`<div class="section"><div class="section-label">Agent&apos;s own title (unverified quote)</div><blockquote class="agent-quote" data-section="agent-title">${escapeHtml(description.agentTitle)}</blockquote></div>`)
+    const safeAgentTitle = truncateAgentName(description.agentTitle);
+
+    if (safeAgentTitle) {
+        sections.push(`<div class="section"><div class="section-label">Agent&apos;s own title (unverified quote)</div><blockquote class="agent-quote" data-section="agent-title">${escapeHtml(safeAgentTitle)}</blockquote></div>`)
     }
 
-    if (description.method === 'setModelLaneState' || ((description.lane || description.enabled !== null) && !description.optionName && !description.optionKind)) {
+    if (description.method === 'setModelLaneState') {
         const parts = [];
 
         description.lane && parts.push(`${description.lane} lane`);
@@ -285,25 +402,35 @@ export function renderConsentPromptDocument(description) {
         const targetDisplay = parts.length ? parts.join(' -> ') : description.confirmLabel;
 
         sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(targetDisplay)}</div></div></div>`)
-    } else if (description.optionIsAgent) {
+    } else if (description.method === 'setSeatOption') {
         const
-            kindTag    = description.optionKind ? `<span class="option-kind">(${escapeHtml(description.optionKind)})</span>` : '',
-            agentLabel = description.optionName
-                ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s option label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(description.optionName)}</span></div>`
+            safeOptionName = truncateAgentName(description.optionName),
+            valueTag       = description.value !== null
+                ? `<span class="option-kind" data-field="option-value">(value: ${escapeHtml(description.value)})</span>`
+                : '',
+            agentLabel     = safeOptionName
+                ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s choice label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(safeOptionName)}</span></div>`
+                : '';
+
+        sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(description.confirmLabel)}${valueTag}</div>${agentLabel}</div></div>`)
+    } else {
+        const
+            safeOptionName = truncateAgentName(description.optionName),
+            kindTag        = isKnownOptionKind(description.optionKind)
+                ? `<span class="option-kind">(${escapeHtml(description.optionKind)})</span>`
+                : '',
+            agentLabel     = safeOptionName
+                ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s option label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(safeOptionName)}</span></div>`
                 : '';
 
         sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(description.confirmLabel)}${kindTag}</div>${agentLabel}</div></div>`)
-    } else {
-        const settingDisplay = description.optionName || description.value || description.confirmLabel;
-
-        sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(settingDisplay)}</div></div></div>`)
     }
 
     const
         badges = [
             `<span class="badge" data-field="subject">${escapeHtml(description.subject)}</span>`,
             ...(description.method && !description.knownMethod ? [`<span class="badge badge-method" data-field="method">${escapeHtml(description.method)}</span>`] : []),
-            ...(description.kind ? [`<span class="badge badge-kind" data-field="kind">${escapeHtml(description.kind)}</span>`] : [])
+            ...(isKnownToolKind(description.kind) ? [`<span class="badge badge-kind" data-field="kind">${escapeHtml(description.kind)}</span>`] : [])
         ].join(''),
         bodyHtml = `<div class="consent-root">
 <header class="consent-top">

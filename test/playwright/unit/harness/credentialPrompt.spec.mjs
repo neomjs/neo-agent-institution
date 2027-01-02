@@ -42,7 +42,8 @@ function fakeElectron({parent = null, loadFails = false} = {}) {
             this.webContents  = Object.assign(new EventEmitter(), {
                 ipc       : new EventEmitter(),
                 pasteCalls: 0,
-                paste() { this.pasteCalls++ }
+                paste() { this.pasteCalls++ },
+                send() {}
             });
             windows.push(this)
         }

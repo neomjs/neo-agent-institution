@@ -144,7 +144,8 @@ export function openSheetWindow({
         contents.ipc.once(sizeChannel, (ipcEvent, value) => {
             const height = acceptContentHeight(value, size);
 
-            height && !win.isDestroyed() && win.setContentSize(size.width, height)
+            height && !win.isDestroyed() && win.setContentSize(size.width, height);
+            !win.isDestroyed() && contents.send(sizeChannel, height)
         });
 
         onSetup?.({complete, contents, win});
