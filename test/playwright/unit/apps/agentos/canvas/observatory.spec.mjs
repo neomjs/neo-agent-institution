@@ -26,7 +26,7 @@ import {wholeGraphEnvelope}   from '../../../../fixture/wholeGraphScene.mjs';
  * A WebGL2 stand-in for the sizing path: a canvas with a size, and the viewport calls ignored.
  * @returns {Object}
  */
-const createContext = () => ({canvas: {width: 400, height: 200}, viewport: () => {}});
+const createContext = () => ({canvas: {width: 400, height: 200, removeEventListener: () => {}}, viewport: () => {}});
 
 /**
  * A layout scene: two seeds (ranks 1 and 3; the budget cut rank 2) in communities 0 and 1, two more nodes in
@@ -453,4 +453,112 @@ test.describe('AgentOS.canvas.Observatory', () => {
         expect(rounded(colorOf(Observatory.scene.colors, 0))).toEqual(rounded(rgb(PALETTES.light.route)));
         expect(rounded(colorOf(Observatory.scene.colors, 4)), 'the selection still fades the unrelated node').toEqual(rounded(rgb(PALETTES.light.line)))
     });
+});
+
+test.describe('AgentOS.canvas.Observatory — clearGraph ownership guard (#1308)', () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    test.beforeEach(() => {
+        Observatory.clearGraph();
+        Observatory.isPaused = true;
+        Observatory.theme    = 'dark'
+    });
+
+    test.afterEach(() => {
+        clearTimeout(Observatory.animationId);
+        Observatory.clearGraph()
+    });
+
+    test('mismatched canvasId or windowId is a no-op; matching call clears subclass and live canvas state', async () => {
+        const
+            removed = [],
+            context = {
+                canvas  : {width: 400, height: 200, removeEventListener: event => removed.push(event)},
+                viewport: () => {}
+            },
+            heat    = Float32Array.from([1, 0, NaN, 0.5, 0.2]),
+            lens    = {lens: Uint16Array.from([1, 0, 0, 1, 0]), hues: Float32Array.from([120])},
+            source  = wireScene('current');
+        let fired   = 0;
+
+        Observatory.context  = context;
+        Observatory.canvasId = 'obs-canvas-1';
+        Observatory.windowId = 'window-1';
+        Observatory.updateSize({width: 400, height: 200, devicePixelRatio: 1});
+        Observatory.setScene({scene: source, heat, lens, selected: 2, windowId: 'window-1'});
+
+        const animationId = setTimeout(() => fired++, 25);
+
+        Observatory.animationId = animationId;
+
+        Observatory.clearGraph({canvasId: 'other-canvas', windowId: 'window-1'});
+
+        expect(Observatory.canvasId, 'mismatched canvasId preserves canvas ownership').toBe('obs-canvas-1');
+        expect(Observatory.windowId).toBe('window-1');
+        expect(Observatory.context).toBe(context);
+        expect(Observatory.canvasSize).toEqual({width: 400, height: 200, devicePixelRatio: 1});
+        expect(Observatory.animationId).toBe(animationId);
+        expect(Observatory.scene).not.toBeNull();
+        expect(Observatory.sourceScene).toBe(source);
+        expect(Observatory.heat).toBe(heat);
+        expect(Observatory.lens).toBe(lens);
+        expect(Observatory.selected).toBe(2);
+        expect(removed).toEqual([]);
+
+        Observatory.clearGraph({canvasId: 'obs-canvas-1', windowId: 'other-window'});
+        Observatory.clearGraph({windowId: 'other-window'});
+
+        expect(Observatory.canvasId, 'mismatched windowId preserves canvas ownership').toBe('obs-canvas-1');
+        expect(Observatory.windowId).toBe('window-1');
+        expect(Observatory.context).toBe(context);
+        expect(Observatory.animationId).toBe(animationId);
+        expect(Observatory.scene).not.toBeNull();
+        expect(Observatory.sourceScene).toBe(source);
+        expect(Observatory.heat).toBe(heat);
+        expect(Observatory.lens).toBe(lens);
+        expect(Observatory.selected).toBe(2);
+        expect(removed).toEqual([]);
+
+        Observatory.clearGraph({canvasId: 'obs-canvas-1', windowId: 'window-1'});
+
+        expect(Observatory.canvasId, 'matching payload clears base, GraphScene and Observatory state').toBeNull();
+        expect(Observatory.windowId).toBeNull();
+        expect(Observatory.context).toBeNull();
+        expect(Observatory.canvasSize).toBeNull();
+        expect(Observatory.animationId).toBeNull();
+        expect(Observatory.scene).toBeNull();
+        expect(Observatory.sourceScene).toBeNull();
+        expect(Observatory.heat).toBeNull();
+        expect(Observatory.lens).toBeNull();
+        expect(Observatory.selected).toBe(-1);
+        expect(removed).toEqual(['webglcontextlost', 'webglcontextrestored']);
+
+        await wait(50);
+        expect(fired, 'matching clearGraph cancels the pending frame').toBe(0)
+    });
+
+    test('clearGraph() with no arguments clears unconditionally', () => {
+        const
+            heat   = Float32Array.from([1, 0, NaN, 0.5, 0.2]),
+            lens   = {lens: Uint16Array.from([1, 0, 0, 1, 0]), hues: Float32Array.from([120])},
+            source = wireScene('current');
+
+        Observatory.context  = createContext();
+        Observatory.canvasId = 'obs-canvas-1';
+        Observatory.windowId = 'window-1';
+        Observatory.updateSize({width: 400, height: 200, devicePixelRatio: 1});
+        Observatory.setScene({scene: source, heat, lens, selected: 1, windowId: 'window-1'});
+
+        Observatory.clearGraph();
+
+        expect(Observatory.canvasId).toBeNull();
+        expect(Observatory.windowId).toBeNull();
+        expect(Observatory.context).toBeNull();
+        expect(Observatory.canvasSize).toBeNull();
+        expect(Observatory.scene).toBeNull();
+        expect(Observatory.sourceScene).toBeNull();
+        expect(Observatory.heat).toBeNull();
+        expect(Observatory.lens).toBeNull();
+        expect(Observatory.selected).toBe(-1)
+    })
 });

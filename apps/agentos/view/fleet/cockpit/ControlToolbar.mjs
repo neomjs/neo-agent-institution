@@ -149,13 +149,15 @@ class ControlToolbar extends Toolbar {
         }, {
             // Orthogonal fleet batch buttons: Stop fleet · N renders immediately left of
             // Start fleet · M so a split fleet offers both actions side by side.
+            // It starts quiet, since there is nothing to start until the roster has answered.
             module   : Button,
-            cls      : ['fm-fleet-start'],
+            cls      : ['fm-fleet-start', 'is-idle'],
             handler  : 'onStartFleet',
             hideMode : 'removeDom',
             iconCls  : 'fa-solid fa-play',
             reference: 'fleet-button',
-            text     : 'Start fleet'
+            text     : 'Start fleet',
+            vdom     : {title: 'the roster has not answered — no plan to run yet'}
         }],
         /**
          * @member {Boolean} raised=true

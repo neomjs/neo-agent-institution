@@ -1,4 +1,5 @@
 import {expect, test}                                       from '@playwright/test';
+import * as acorn                                           from 'acorn';
 import * as yaml                                            from 'js-yaml';
 import {copyFile, mkdtemp, readFile, rm}                    from 'node:fs/promises';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -8,12 +9,15 @@ import {execFileSync}                                       from 'node:child_pro
 import {inventoryRuntimePayload, runtimeGenerationIdentity} from 'neo-agent-brain/runtime-generation';
 import {buildCodexWakeDeclaration, stageCodexWakeArtifact}  from '../../../../harness/packCodexWake.mjs';
 import {
+    BRAIN_FILES,
+    BRAIN_REQUIRED_SETUP_FILES,
     BRAIN_TREES,
     ENGINE_THEME_BUILD,
     TREE_EXCLUDES,
     assertBridgeScript,
     assertImportClosure,
     assertNoInstanceOverlays,
+    assertSetupAssets,
     assertStagedRevisions,
     assessBrainFreshness,
     buildNodeShim,
@@ -412,9 +416,13 @@ test.describe('harness pack stage', () => {
             'brain.mjs',
             'codexHookLauncher.mjs',
             'codexWakeArtifact.mjs',
+            'consentPrompt.mjs',
             'contentPolicy.mjs',
             'credentialPrompt.mjs',
+            'credentialVerify.mjs',
+            'dockerProbe.mjs',
             'externalPeers.mjs',
+            'firstPersistence.mjs',
             'fixturePlane.mjs',
             'fleetCapability.mjs',
             'fleetEventStream.mjs',
@@ -433,14 +441,52 @@ test.describe('harness pack stage', () => {
             'seatRootMove.mjs',
             'seatRootRecord.mjs',
             'setupBroker.mjs',
+            'sheetPrompt.mjs',
             'wakeReceiver.mjs',
             'walkControl.mjs'
         ]);
         expect(() => assertPackagedMainModulesDeclared({builderConfig, modules})).not.toThrow();
+        // Preload scripts are CJS strings (not ESM imports) so assert every preload referenced by main.mjs is packaged
+        const declaredFiles = new Set(yaml.load(builderConfig).files);
+        for (const preloadFile of ['preload.cjs', 'credentialPrompt.preload.cjs', 'consentPrompt.preload.cjs']) {
+            expect(declaredFiles.has(preloadFile), `electron-builder.yml files must declare ${preloadFile}`).toBe(true)
+        }
+        // AST-verify main.mjs wires createConsentPrompt(consentPrompt.preload.cjs) into createFleetCapability({confirmProvider})
+        const mainAst = acorn.parse(mainSource, {ecmaVersion: 'latest', sourceType: 'module'});
+        let consentPromptBinding = null,
+            consentPreloadWired  = false,
+            confirmProviderValue = null;
+        const inspectConsentWiring = node => {
+            if (!node || typeof node !== 'object') return;
+            if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' &&
+                node.init?.type === 'CallExpression' && node.init.callee?.name === 'createConsentPrompt') {
+                consentPromptBinding = node.id.name;
+                consentPreloadWired  = mainSource.slice(node.init.start, node.init.end).includes("'consentPrompt.preload.cjs'")
+            }
+            if (node.type === 'CallExpression' && node.callee?.name === 'createFleetCapability') {
+                const arg  = node.arguments[0],
+                      prop = arg?.type === 'ObjectExpression'
+                          ? arg.properties.find(p => p.type === 'Property' && p.key?.name === 'confirmProvider')
+                          : null;
+                confirmProviderValue = prop?.value?.type === 'Identifier' ? prop.value.name : null
+            }
+            for (const value of Object.values(node)) {
+                if (Array.isArray(value)) value.forEach(inspectConsentWiring);
+                else if (value && typeof value === 'object' && 'type' in value) inspectConsentWiring(value)
+            }
+        };
+        inspectConsentWiring(mainAst);
+        expect(consentPromptBinding, 'main.mjs must bind createConsentPrompt(...)').toBeTruthy();
+        expect(consentPreloadWired, 'createConsentPrompt must bind consentPrompt.preload.cjs').toBe(true);
+        expect(confirmProviderValue, 'createFleetCapability must wire confirmProvider to the createConsentPrompt binding').toBe(consentPromptBinding);
         expect(mainSource).toContain('loadFleetRuntimeContracts({productRoot, runtimeRoot: agentosRuntimeRoot})');
         // the settled wake receiver is logged with its origin, and reaches the Fleet child, its only consumer
-        expect(mainSource).toContain('console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(wakeReceiver)}`)');
-        expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverEnv\(wakeReceiver\), NEO_FLEET_BEARER: fleetBearerToken/)
+        expect(mainSource).toContain('receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`)');
+        expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverCustody\?\.env\(\), NEO_FLEET_PORT: String\(fleetPort\)/);
+        // a receiver the setup installs later restarts that child alone, once the running boot has settled
+        expect(mainSource).toMatch(/createWakeReceiverCustody\(\{\s+booted\s+: \(\) => brainBootPromise,[^]*?restartFleet: restartOwnedFleet,/);
+        expect(mainSource).toMatch(/async function restartOwnedFleet\(\) \{\s+if \(!brainState\.children\.some\(entry => entry\.label === 'fleet'\)\) return false;\s+await quiesceOwnedFleet\(\(\) => \{\}\);\s+return true\s+\}/);
+        expect(mainSource).toMatch(/registerSetupChannels\(\{[^]*?onHostRead\s+: \(\) => wakeReceiverCustody\?\.refresh\(\)/)
     });
 
     test('only the installed product boot switches on open-work wakes for its Fleet', async () => {
@@ -466,6 +512,49 @@ test.describe('harness pack stage', () => {
             expect(body, `${name} spawns a Fleet`).toContain('NEO_FLEET_PORT');
             expect(body, `${name} leaves open-work wakes off`).not.toContain('NEO_FLEET_OPEN_WORK_WAKES')
         }
+    });
+
+    test('every Fleet child launch and respawn in main.mjs pipes fleetBearer and never places NEO_FLEET_BEARER in child env or profile (#1423)', async () => {
+        const
+            mainSource  = await readFile(fileURLToPath(new URL('../../../../harness/main.mjs', import.meta.url)), 'utf8'),
+            ast         = acorn.parse(mainSource, {ecmaVersion: 'latest', sourceType: 'module'}),
+            fleetSpawns = [],
+            bearerKeys  = [],
+            visit       = node => {
+                if (!node || typeof node !== 'object') return;
+                if (node.type === 'Property' && (node.key?.name === 'NEO_FLEET_BEARER' || node.key?.value === 'NEO_FLEET_BEARER')) {
+                    bearerKeys.push(node)
+                }
+                if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'startBrainChild') {
+                    const arg = node.arguments[0];
+                    if (arg?.type === 'ObjectExpression') {
+                        const entry = arg.properties.find(p => p.type === 'Property' && p.key?.name === 'entry');
+                        if (entry?.value?.type === 'Identifier' && entry.value.name === 'FLEET_SERVER_ENTRY') {
+                            fleetSpawns.push(arg)
+                        }
+                    }
+                }
+                for (const value of Object.values(node)) {
+                    if (Array.isArray(value)) value.forEach(visit);
+                    else if (value && typeof value === 'object' && 'type' in value) visit(value)
+                }
+            };
+
+        visit(ast);
+
+        // All 4 Fleet spawn sites: bootProductBrain (launch + respawn), bootUiFleetTransport (launch + respawn),
+        // bootSmokeBrain (smoke launch), and runRehearsalArm (rehearsal unclean reboot).
+        expect(fleetSpawns).toHaveLength(4);
+
+        for (const arg of fleetSpawns) {
+            const bearerProp = arg.properties.find(p => p.type === 'Property' && p.key?.name === 'fleetBearer');
+            expect(bearerProp?.value?.type, 'Fleet spawn must pass fleetBearer identifier').toBe('Identifier');
+            expect(bearerProp?.value?.name).toBe('fleetBearerToken');
+            expect(mainSource.slice(arg.start, arg.end)).not.toContain('NEO_FLEET_BEARER')
+        }
+
+        // Nowhere in main.mjs may NEO_FLEET_BEARER be written as an object property (env/profile)
+        expect(bearerKeys).toHaveLength(0)
     });
 
     test('source-relative traversal rejects nested and normalized harness-root escapes', async () => {
@@ -577,22 +666,24 @@ test.describe('harness pack stage', () => {
     test('deriveCopySpecs keeps the two owners apart: the allowlist names the product graph, the constants name the Brain set, node_modules entries ride the install', () => {
         const {brain, product} = deriveCopySpecs();
 
-        // the Brain's own `src/` rides with `ai/` (it imports it relatively); the Engine modules the
-        // Brain imports bare come from the install, never from a copied file
-        expect(brain).toEqual({trees: ['ai', 'src']});
-        expect(BRAIN_TREES).toEqual(['ai', 'src']);
+        // the Brain's own `src/` rides with `ai/` (it imports it relatively) alongside the `deploy/`
+        // setup inputs required by packaged Create; Engine modules come from the install
+        expect(brain).toEqual({files: ['deploy/host/com.neomjs.agent-os-wake.plist'], trees: ['ai', 'src', 'deploy/cloud']});
+        expect(BRAIN_TREES).toEqual(['ai', 'src', 'deploy/cloud']);
+        expect(BRAIN_FILES).toEqual(['deploy/host/com.neomjs.agent-os-wake.plist']);
 
         // Allowlist-derived: the renderer's source graph ships automatically.
         expect(product.trees).toContain('src');
         expect(product.trees).toContain('apps/agentos');
         expect(product.trees).toContain('dist/development/css');
+        expect(product.trees).toContain('dist/development/resources/fonts');
         expect(product.files).toContain('resources/theme-map.json');
         expect(product.files).toContain('resources/images/logo/neo_logo_primary.svg');
 
         // no owner stages the other's tree; node_modules-prefixed allowlist entries come from the
         // staged dependency install
         expect(product.trees).not.toContain('ai');
-        expect([...product.trees, ...product.files, ...brain.trees].some(entry => entry.includes('node_modules'))).toBe(false)
+        expect([...product.trees, ...product.files, ...brain.trees, ...brain.files].some(entry => entry.includes('node_modules'))).toBe(false)
     });
 
     // The split-root assembly: three owners, each proven before the stage is touched. A tmp tree
@@ -612,6 +703,13 @@ test.describe('harness pack stage', () => {
         mkdirSync(path.join(brain, 'src'), {recursive: true});
         writeFileSync(path.join(brain, 'package.json'), JSON.stringify({name: 'neo-agent-brain', version: '0.0.0', exports: {'./runtime-generation': './ai/runtimeGeneration.mjs'}}), 'utf8');
         writeFileSync(path.join(brain, 'ai/runtimeGeneration.mjs'), 'export const fixture = true;', 'utf8');
+
+        for (const rel of BRAIN_REQUIRED_SETUP_FILES) {
+            const target = path.join(brain, rel);
+
+            mkdirSync(path.dirname(target), {recursive: true});
+            writeFileSync(target, `# fixture ${rel}\n`, 'utf8')
+        }
 
         return {brain, product, root}
     };
@@ -929,7 +1027,9 @@ test.describe('harness pack stage', () => {
         // imports a package only ITS owner declares
         mkdirSync(path.join(product, 'src'), {recursive: true});
         mkdirSync(path.join(product, 'dist', 'development', 'css'), {recursive: true});
+        mkdirSync(path.join(product, 'dist', 'development', 'resources', 'fonts', 'source-sans-3'), {recursive: true});
         mkdirSync(path.join(product, 'resources', 'images', 'logo'), {recursive: true});
+        writeFileSync(path.join(product, 'dist', 'development', 'resources', 'fonts', 'source-sans-3', 'source-sans-3-latin.woff2'), 'woff2', 'utf8');
         writeFileSync(path.join(product, 'resources', 'theme-map.json'), '{}', 'utf8');
         writeFileSync(path.join(product, 'resources', 'images', 'logo', 'neo_logo_primary.svg'), '<svg/>', 'utf8');
         writeFileSync(path.join(product, 'src', 'MicroLoader.mjs'), "import loader from 'product-only-pkg';\nexport default loader", 'utf8');
@@ -942,8 +1042,18 @@ test.describe('harness pack stage', () => {
                 roots             = resolvePackRoots({env: {NEO_AGENTOS_RUNTIME_ROOT: brain}, productRoot: product}),
                 {copied, scanned} = stageOwners({roots, stageDir});
 
-            expect(copied.brain.sort()).toEqual(['ai/runtimeGeneration.mjs', 'ai/x.mjs', 'src/evolution/rem.mjs']);
-            expect(copied.product.sort()).toEqual(['resources/images/logo/neo_logo_primary.svg', 'resources/theme-map.json', 'src/MicroLoader.mjs']);
+            expect(copied.brain.sort()).toEqual([
+                'ai/runtimeGeneration.mjs',
+                'ai/x.mjs',
+                ...BRAIN_REQUIRED_SETUP_FILES,
+                'src/evolution/rem.mjs'
+            ].sort());
+            expect(copied.product.sort()).toEqual([
+                'dist/development/resources/fonts/source-sans-3/source-sans-3-latin.woff2',
+                'resources/images/logo/neo_logo_primary.svg',
+                'resources/theme-map.json',
+                'src/MicroLoader.mjs'
+            ]);
             expect(scanned).toEqual({brain: ['brain-only-pkg'], product: ['product-only-pkg']});
             expect(buildOrganismManifest({brainPackageJson, productPackageJson, scanned, supplemental: NO_SUPPLEMENTAL}).dependencies)
                 .toEqual({'brain-only-pkg': '2.0.0', 'product-only-pkg': '1.0.0'});
@@ -1467,6 +1577,129 @@ test.describe('harness pack stage', () => {
 
             // The belt: a stage that somehow still contains the overlay fails the build loudly.
             expect(() => assertNoInstanceOverlays(root)).toThrow(/refusing to ship.*github-workflow/)
+        } finally {
+            await rm(root, {force: true, recursive: true})
+        }
+    });
+
+    test('AC-1: deriveCopySpecs stages Brain deploy/cloud Compose inputs and deploy/host/com.neomjs.agent-os-wake.plist alongside ai and src', () => {
+        const {brain} = deriveCopySpecs();
+
+        expect(BRAIN_TREES).toEqual(['ai', 'src', 'deploy/cloud']);
+        expect(brain.trees).toEqual(['ai', 'src', 'deploy/cloud']);
+        expect(brain.files).toEqual(['deploy/host/com.neomjs.agent-os-wake.plist'])
+    });
+
+    test('AC-1: missing or empty required Brain deploy setup assets fail loud BEFORE stageOrganism mutates stageDir or runs builds', async () => {
+        const
+            {brain, product, root} = await scaffoldRoots(),
+            stageDir               = path.join(root, 'stage'),
+            requiredAssets         = [
+                'deploy/cloud/docker-compose.yml',
+                'deploy/cloud/docker-compose.local-agent-os.yml',
+                'deploy/cloud/kb-config.yaml',
+                'deploy/cloud/Caddyfile',
+                'deploy/cloud/ingress-local/Caddyfile',
+                'deploy/host/com.neomjs.agent-os-wake.plist'
+            ],
+            seedSetupAssets = () => {
+                for (const rel of requiredAssets) {
+                    const file = path.join(brain, rel);
+
+                    mkdirSync(path.dirname(file), {recursive: true});
+                    writeFileSync(file, `# fixture ${rel}\n`, 'utf8')
+                }
+            };
+
+        mkdirSync(stageDir, {recursive: true});
+        writeFileSync(path.join(stageDir, 'sentinel'), 'previous-complete-stage', 'utf8');
+
+        try {
+            // Missing every deploy setup asset fails before touching stageDir or invoking any child command.
+            await rm(path.join(brain, 'deploy'), {force: true, recursive: true});
+            const calls = [];
+
+            expect(() => stageOrganism({
+                electronVersion : '43.1.0',
+                engineRevisionOf: () => ENGINE_A,
+                env             : {NEO_AGENTOS_RUNTIME_ROOT: brain},
+                freshnessOf     : offlineSourceAssessment,
+                productRoot     : product,
+                revisionOf      : () => BRAIN_R,
+                runFn           : (...args) => calls.push(args),
+                stageDir
+            })).toThrow(/missing required setup asset\(s\).*deploy\/cloud\/docker-compose\.yml.*deploy\/host\/com\.neomjs\.agent-os-wake\.plist/);
+
+            expect(calls).toEqual([]);
+            expect(readFileSync(path.join(stageDir, 'sentinel'), 'utf8')).toBe('previous-complete-stage');
+            expect(() => assertSetupAssets({label: 'staged organism', root: stageDir})).toThrow(/staged organism.*missing required setup asset/);
+
+            // Each individual missing or 0-byte setup asset is reported loudly by resolvePackRoots.
+            for (const missingAsset of requiredAssets) {
+                seedSetupAssets();
+                await rm(path.join(brain, missingAsset), {force: true});
+                expect(() => resolvePackRoots({env: {NEO_AGENTOS_RUNTIME_ROOT: brain}, productRoot: product}), `missing ${missingAsset}`)
+                    .toThrow(new RegExp(`missing required setup asset\\(s\\):.*${missingAsset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+
+                writeFileSync(path.join(brain, missingAsset), '', 'utf8');
+                expect(() => resolvePackRoots({env: {NEO_AGENTOS_RUNTIME_ROOT: brain}, productRoot: product}), `empty ${missingAsset}`)
+                    .toThrow(new RegExp(`missing required setup asset\\(s\\):.*${missingAsset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+            }
+
+            seedSetupAssets();
+            expect(resolvePackRoots({env: {NEO_AGENTOS_RUNTIME_ROOT: brain}, productRoot: product})).toEqual({
+                brainRoot        : brain,
+                enginePackageRoot: path.join(product, 'node_modules', 'neo.mjs'),
+                productRoot      : product
+            })
+        } finally {
+            await rm(root, {force: true, recursive: true})
+        }
+    });
+
+    test('AC-1: stageOwners copies required deploy/cloud and wake plist assets while excluding deploy/cloud/.env and unrelated host plists', async () => {
+        const
+            {brain, product, root} = await scaffoldRoots(),
+            stageDir               = path.join(root, 'stage'),
+            specs                  = deriveCopySpecs();
+
+        specs.product.trees.forEach(tree => mkdirSync(path.join(product, tree), {recursive: true}));
+        specs.product.files.forEach(file => {
+            mkdirSync(path.dirname(path.join(product, file)), {recursive: true});
+            writeFileSync(path.join(product, file), 'fixture', 'utf8')
+        });
+
+        for (const rel of [
+            'deploy/cloud/docker-compose.yml',
+            'deploy/cloud/docker-compose.local-agent-os.yml',
+            'deploy/cloud/kb-config.yaml',
+            'deploy/cloud/Caddyfile',
+            'deploy/cloud/ingress-local/Caddyfile',
+            'deploy/host/com.neomjs.agent-os-wake.plist'
+        ]) {
+            const target = path.join(brain, rel);
+
+            mkdirSync(path.dirname(target), {recursive: true});
+            writeFileSync(target, `fixture:${rel}\n`, 'utf8')
+        }
+
+        // Local checkout secrets and out-of-scope host plists must stay out of the stage.
+        writeFileSync(path.join(brain, 'deploy', 'cloud', '.env'), 'SECRET=do-not-ship\n', 'utf8');
+        writeFileSync(path.join(brain, 'deploy', 'host', 'com.neomjs.agent-os-host-edge.plist'), '<plist/>', 'utf8');
+
+        try {
+            const
+                roots    = resolvePackRoots({env: {NEO_AGENTOS_RUNTIME_ROOT: brain}, productRoot: product}),
+                {copied} = stageOwners({roots, stageDir});
+
+            expect(copied.brain).toContain('deploy/cloud/docker-compose.yml');
+            expect(copied.brain).toContain('deploy/cloud/docker-compose.local-agent-os.yml');
+            expect(copied.brain).toContain('deploy/cloud/kb-config.yaml');
+            expect(copied.brain).toContain('deploy/cloud/Caddyfile');
+            expect(copied.brain).toContain('deploy/cloud/ingress-local/Caddyfile');
+            expect(copied.brain).toContain('deploy/host/com.neomjs.agent-os-wake.plist');
+            expect(existsSync(path.join(stageDir, 'deploy/cloud/.env'))).toBe(false);
+            expect(existsSync(path.join(stageDir, 'deploy/host/com.neomjs.agent-os-host-edge.plist'))).toBe(false)
         } finally {
             await rm(root, {force: true, recursive: true})
         }

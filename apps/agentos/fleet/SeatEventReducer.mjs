@@ -1,0 +1,473 @@
+import EventReducer from '../../../node_modules/neo.mjs/src/chat/EventReducer.mjs';
+
+const turnPrefixRe = /^(.+:t\d+):/;
+
+/**
+ * @summary Thin subclass of {@link Neo.chat.EventReducer} adapting AG-UI events produced by
+ * {@link AgentOS.util.SeatTranscriptTranslator} to the cockpit's seat-conversation store.
+ *
+ * Implements {@link #onActivitySnapshot} to upsert `{type: 'plan', ...}` parts, places late-flushed
+ * user prompts ahead of their turn's assistant card so live and reloaded records match in order,
+ * merges cross-page split turns when prepending older history, ensures failed turns always mark
+ * their assistant message `'failed'` with the failure reason, and maps cancelled turns/tools to
+ * `'stopped'`.
+ *
+ * @class AgentOS.fleet.SeatEventReducer
+ * @extends Neo.chat.EventReducer
+ */
+class SeatEventReducer extends EventReducer {
+    static config = {
+        /**
+         * @member {String} className='AgentOS.fleet.SeatEventReducer'
+         * @protected
+         */
+        className: 'AgentOS.fleet.SeatEventReducer',
+        /**
+         * @member {String} ntype='fm-seat-event-reducer'
+         * @protected
+         */
+        ntype: 'fm-seat-event-reducer'
+    }
+
+    /**
+     * @summary Adopts an open reasoning carrier draft onto `event.messageId` before handlers that
+     * target the turn's assistant message directly.
+     * @param {Object} event AG-UI event carrying `messageId`
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    adoptCarrierForMessage(event, ctx) {
+        let messageId = event?.messageId;
+
+        if (!messageId || this.hasMessage(messageId, ctx)) return;
+
+        let run = this.ensureActiveRun(event);
+
+        if (run?.reasoningCarrierMessageId && run.reasoningCarrierMessageId !== messageId) {
+            this.adoptMessageId({ctx, newId: messageId, oldId: run.reasoningCarrierMessageId})
+        }
+    }
+
+    /**
+     * @summary Sets `draft.createdAt` from `timestamp` when still unset.
+     * @param {Object|null} draft     Target message draft
+     * @param {String|null} timestamp Formatted ISO timestamp
+     * @protected
+     */
+    backfillCreatedAt(draft, timestamp) {
+        if (draft && timestamp && draft.createdAt == null) {
+            draft.createdAt = timestamp;
+            draft.dirtyFields.add('createdAt')
+        }
+    }
+
+    /**
+     * @summary Commits batch drafts while ensuring a turn's user prompt always precedes its own
+     * assistant record, even when a live plan, tool call, or thought opened the assistant card
+     * before the prompt flushed.
+     * @param {Object} ctx Active batch context
+     * @protected
+     */
+    commitBatch(ctx) {
+        let me          = this,
+            {store}     = me,
+            latePrompts = [],
+            ordered     = [],
+            keptOrder   = [];
+
+        for (const messageId of ctx.addedOrder) {
+            let draft   = ctx.drafts.get(messageId),
+                prefix  = draft?.isNew && draft.role === 'user' ? me.extractTurnPrefix(messageId) : null,
+                asstIdx = prefix
+                    ? ordered.findIndex(id => ctx.drafts.get(id)?.role === 'assistant' && me.extractTurnPrefix(id) === prefix)
+                    : -1;
+
+            asstIdx !== -1 ? ordered.splice(asstIdx, 0, messageId) : ordered.push(messageId)
+        }
+
+        for (const messageId of ordered) {
+            let draft  = ctx.drafts.get(messageId),
+                prefix = draft?.isNew && draft.role === 'user' ? me.extractTurnPrefix(messageId) : null;
+
+            if (prefix && me.findTurnAssistantIndex(prefix) !== -1) {
+                latePrompts.push({
+                    item: {
+                        createdAt: draft.createdAt, id    : draft.id,    metadata: draft.metadata,
+                        parentId : draft.parentId,  parts : draft.parts, role    : draft.role,
+                        status   : draft.status
+                    },
+                    prefix
+                })
+            } else {
+                keptOrder.push(messageId)
+            }
+        }
+
+        ctx.addedOrder = keptOrder;
+        super.commitBatch(ctx);
+
+        for (const {item, prefix} of latePrompts) {
+            let insertAt = me.findTurnAssistantIndex(prefix);
+
+            insertAt !== -1 ? store.insert(insertAt, [item]) : store.add([item])
+        }
+    }
+
+    /**
+     * @summary Extracts the `${sessionKey}:t${turn}` prefix from a deterministic seat message id.
+     * @param {String|null|undefined} messageId
+     * @returns {String|null}
+     * @protected
+     */
+    extractTurnPrefix(messageId) {
+        let match = typeof messageId === 'string' ? turnPrefixRe.exec(messageId) : null;
+
+        return match ? match[1] : null
+    }
+
+    /**
+     * @summary Finds the earliest index in {@link #store} holding an assistant record for `prefix`.
+     * @param {String} prefix Turn prefix (`${sessionKey}:t${turn}`)
+     * @returns {Number}
+     * @protected
+     */
+    findTurnAssistantIndex(prefix) {
+        let {store} = this,
+            i, len, rec;
+
+        if (!store) return -1;
+
+        for (i = 0, len = store.count; i < len; i++) {
+            rec = store.getAt(i);
+            if (rec?.role === 'assistant' && this.extractTurnPrefix(rec.id) === prefix) return i
+        }
+
+        return -1
+    }
+
+    /**
+     * @summary Prepends an older page's parts in front of an existing turn record's parts without
+     * losing cross-page entries or duplicating overlapping tool calls, plans, or interrupts.
+     * @param {Object}   data
+     * @param {Number}   data.beforeSeq     Cursor boundary separating older and newer pages
+     * @param {Object[]} data.existingParts Parts currently on the live record (newer half)
+     * @param {Object[]} data.olderParts    Parts translated from the older page (older half)
+     * @returns {Object[]}
+     */
+    mergeOlderParts({beforeSeq, existingParts, olderParts}) {
+        let newerByEntity = new Map(),
+            usedIds       = new Set(),
+            consumedNewer = new Set(),
+            prefix        = [],
+            i, part;
+
+        for (i = 0; i < existingParts.length; i++) {
+            part = existingParts[i];
+
+            if (part?.id) {
+                usedIds.add(part.id);
+
+                if ((part.type === 'toolCall' || part.type === 'plan' || part.type === 'interrupt') && !newerByEntity.has(`${part.type}:${part.id}`)) {
+                    newerByEntity.set(`${part.type}:${part.id}`, i)
+                }
+            }
+        }
+
+        for (const olderPart of olderParts) {
+            if (!olderPart) continue;
+
+            let isEntity = olderPart.type === 'toolCall' || olderPart.type === 'plan' || olderPart.type === 'interrupt',
+                newerIdx = isEntity && olderPart.id ? newerByEntity.get(`${olderPart.type}:${olderPart.id}`) : undefined;
+
+            if (newerIdx !== undefined && !consumedNewer.has(newerIdx)) {
+                consumedNewer.add(newerIdx);
+
+                let newerPart = existingParts[newerIdx];
+
+                prefix.push(olderPart.type === 'toolCall'
+                    ? {
+                        ...olderPart,
+                        ...newerPart,
+                        args      : newerPart.args || olderPart.args,
+                        metadata  : olderPart.metadata || newerPart.metadata
+                            ? {...(olderPart.metadata || {}), ...(newerPart.metadata || {})}
+                            : null,
+                        name      : newerPart.name || olderPart.name,
+                        parsedArgs: newerPart.parsedArgs ?? olderPart.parsedArgs,
+                        startedAt : olderPart.startedAt ?? newerPart.startedAt
+                    }
+                    : newerPart);
+                continue
+            }
+
+            if (olderPart.id && usedIds.has(olderPart.id)) {
+                let candidate = `${olderPart.id}:p${beforeSeq}`,
+                    suffix    = 1;
+
+                while (usedIds.has(candidate)) {
+                    candidate = `${olderPart.id}:p${beforeSeq}-${++suffix}`
+                }
+
+                usedIds.add(candidate);
+                prefix.push({...olderPart, id: candidate})
+            } else {
+                if (olderPart.id) usedIds.add(olderPart.id);
+                prefix.push(olderPart)
+            }
+        }
+
+        for (i = 0; i < existingParts.length; i++) {
+            if (!consumedNewer.has(i)) prefix.push(existingParts[i])
+        }
+
+        return prefix
+    }
+
+    /**
+     * @summary Merges an older cross-page half into its already-loaded turn record in the live
+     * store, keeping older parts in front, earliest `createdAt`, merged metadata, and newer status.
+     * @param {Object} data
+     * @param {Number} data.beforeSeq Cursor boundary separating older and newer pages
+     * @param {Object} data.existing  Live store record (newer half)
+     * @param {Object} data.older     Translated older-page record (older half)
+     */
+    mergeOlderRecord({beforeSeq, existing, older}) {
+        let patch = {
+            parts: this.mergeOlderParts({
+                beforeSeq,
+                existingParts: Array.isArray(existing.parts) ? existing.parts : [],
+                olderParts   : Array.isArray(older.parts) ? older.parts : []
+            })
+        };
+
+        if (older.createdAt && (!existing.createdAt || String(older.createdAt) < String(existing.createdAt))) {
+            patch.createdAt = older.createdAt
+        }
+
+        if (older.metadata && Object.keys(older.metadata).length > 0) {
+            patch.metadata = {...older.metadata, ...(existing.metadata || {})}
+        }
+
+        existing.set(patch)
+    }
+
+    /**
+     * @summary Writes or updates a `{type: 'plan', ...}` part on the target assistant message when
+     * an AG-UI `ACTIVITY_SNAPSHOT` with `activityType === 'plan'` arrives.
+     * @param {Object} event AG-UI `ACTIVITY_SNAPSHOT` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onActivitySnapshot(event, ctx) {
+        if (event?.activityType !== 'plan') return;
+
+        let me        = this,
+            run       = me.ensureActiveRun(event),
+            content   = event.content && typeof event.content === 'object' ? event.content : {},
+            timestamp = me.formatTimestamp(event.timestamp),
+            messageId = event.messageId ?? run.lastAssistantMessageId ?? me.nextId('msg', ctx);
+
+        me.adoptCarrierForMessage({messageId, runId: event.runId}, ctx);
+
+        let draft = me.ensureMessageDraft({
+            ctx,
+            defaults: {createdAt: timestamp, role: 'assistant', status: 'streaming'},
+            messageId
+        });
+
+        run.touchedMessageIds.add(draft.id);
+        if (draft.status === 'streaming') run.openMessageIds.add(draft.id);
+        if (draft.role === 'assistant')   run.lastAssistantMessageId = draft.id;
+        me.backfillCreatedAt(draft, timestamp);
+
+        let partId        = event.partId ?? `${draft.id}:plan:${content.planId ?? 'default'}`,
+            existingIndex = draft.parts.findIndex(part => part.type === 'plan' && part.id === partId),
+            nextPart      = {
+                content  : content.content ?? null,
+                count    : content.count ?? null,
+                entries  : Array.isArray(content.entries) ? content.entries.map(item => ({...item})) : [],
+                id       : partId,
+                path     : content.path ?? null,
+                planId   : content.planId ?? null,
+                planType : content.planType ?? 'items',
+                preview  : content.preview ?? null,
+                removed  : Boolean(content.removed),
+                truncated: Boolean(content.truncated),
+                type     : 'plan',
+                updatedAt: timestamp ?? (existingIndex !== -1 ? draft.parts[existingIndex].updatedAt ?? null : null)
+            };
+
+        if (existingIndex !== -1) {
+            Object.assign(me.clonePartAt(draft, existingIndex), nextPart)
+        } else {
+            draft.clonedParts.add(nextPart);
+            me.cloneDraftParts(draft).push(nextPart)
+        }
+    }
+
+    /**
+     * @summary Supports `replace: true` reasoning updates when an agent corrects buffered text.
+     * @param {Object} event AG-UI `REASONING_MESSAGE_CONTENT` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onReasoningMessageContent(event, ctx) {
+        if (event?.replace === true) {
+            this.ensureReasoningPart(event, ctx).part.text = ''
+        }
+
+        super.onReasoningMessageContent(event, ctx)
+    }
+
+    /**
+     * @summary Reconciles message `createdAt` from the committed thought timestamp without
+     * fabricating a start timestamp for the reasoning part.
+     * @param {Object} event AG-UI `REASONING_MESSAGE_END` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onReasoningMessageEnd(event, ctx) {
+        super.onReasoningMessageEnd(event, ctx);
+
+        let partId   = event?.messageId ?? event?.reasoningId,
+            existing = partId ? this.findReasoningPart(partId, ctx) : null;
+
+        if (existing) this.backfillCreatedAt(existing.draft, this.formatTimestamp(event?.timestamp))
+    }
+
+    /**
+     * @summary Marks the turn's target assistant message `'failed'` with its concrete failure
+     * reason even when prior text or tool commits already moved its status to `'complete'`.
+     * @param {Object} event AG-UI `RUN_ERROR` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onRunError(event, ctx) {
+        let me      = this,
+            endedAt = me.formatTimestamp(event?.timestamp);
+
+        me.adoptCarrierForMessage(event, ctx);
+        super.onRunError(event, ctx);
+
+        let targetDraft = event?.messageId ? me.getDraft(event.messageId, ctx) : null;
+
+        if (!targetDraft) return;
+
+        if (targetDraft.status !== 'failed') {
+            targetDraft.status = 'failed';
+            targetDraft.dirtyFields.add('status')
+        }
+
+        me.finalizeOpenReasoningParts(targetDraft, endedAt);
+        me.finalizeOpenToolCalls({draft: targetDraft, endedAt, status: 'failed'});
+        me.backfillCreatedAt(targetDraft, endedAt);
+        me.mergeMetadata(targetDraft, {
+            ...(event?.metadata || {}),
+            error: {code: event?.code ?? null, message: event?.message ?? 'Turn failed'}
+        })
+    }
+
+    /**
+     * @summary Adopts any reasoning carrier onto `event.messageId`, marks cancelled turns
+     * `'stopped'`, and reconciles terminal metadata and timestamps.
+     * @param {Object} event AG-UI `RUN_FINISHED` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onRunFinished(event, ctx) {
+        let me = this;
+
+        me.adoptCarrierForMessage(event, ctx);
+        super.onRunFinished(event, ctx);
+
+        let targetDraft = event?.messageId ? me.getDraft(event.messageId, ctx) : null;
+
+        if (!targetDraft) return;
+
+        me.backfillCreatedAt(targetDraft, me.formatTimestamp(event?.timestamp));
+
+        if (event?.metadata) me.mergeMetadata(targetDraft, event.metadata);
+
+        if (event?.outcome?.type === 'cancelled') {
+            if (targetDraft.status !== 'stopped') {
+                targetDraft.status = 'stopped';
+                targetDraft.dirtyFields.add('status')
+            }
+
+            me.mergeMetadata(targetDraft, {
+                interrupted: true,
+                stopReason : event.outcome.stopReason ?? 'cancelled'
+            })
+        }
+    }
+
+    /**
+     * @summary Supports `replace: true` text updates when an agent corrects buffered content.
+     * @param {Object} event AG-UI `TEXT_MESSAGE_CONTENT` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onTextMessageContent(event, ctx) {
+        if (event?.replace === true) {
+            let draft  = this.ensureTextDraft(event, ctx),
+                partId = event.partId ?? draft.id,
+                index  = draft.parts.findIndex(item => item.type === 'text' && item.id === partId);
+
+            if (index !== -1) this.clonePartAt(draft, index).text = ''
+        }
+
+        super.onTextMessageContent(event, ctx)
+    }
+
+    /**
+     * @summary Reconciles message `createdAt` from the committed entry timestamp when live chunks
+     * opened the draft without a timestamp.
+     * @param {Object} event AG-UI `TEXT_MESSAGE_END` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onTextMessageEnd(event, ctx) {
+        super.onTextMessageEnd(event, ctx);
+
+        if (event?.messageId) {
+            this.backfillCreatedAt(this.getDraft(event.messageId, ctx), this.formatTimestamp(event?.timestamp))
+        }
+    }
+
+    /**
+     * @summary Supports `replace: true` when a committed tool call supplies updated arguments.
+     * @param {Object} event AG-UI `TOOL_CALL_ARGS` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onToolCallArgs(event, ctx) {
+        if (event?.replace === true) {
+            this.ensureToolCallPart(event, ctx).part.args = ''
+        }
+
+        super.onToolCallArgs(event, ctx)
+    }
+
+    /**
+     * @summary Reconciles `createdAt` from the committed tool timestamp without fabricating a
+     * start timestamp, and maps cancelled tool calls to `'stopped'`.
+     * @param {Object} event AG-UI `TOOL_CALL_RESULT` event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    onToolCallResult(event, ctx) {
+        super.onToolCallResult(event, ctx);
+
+        let existing = event?.toolCallId ? this.findToolCall(event.toolCallId, ctx) : null;
+
+        if (!existing) return;
+
+        if (event.status === 'stopped' || event.status === 'cancelled') {
+            this.clonePartAt(existing.draft, existing.index).status = 'stopped'
+        }
+
+        this.backfillCreatedAt(existing.draft, this.formatTimestamp(event.timestamp))
+    }
+}
+
+export default Neo.setupClass(SeatEventReducer);

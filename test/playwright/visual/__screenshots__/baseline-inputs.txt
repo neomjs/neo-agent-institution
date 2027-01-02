@@ -6,25 +6,25 @@
 # golden may have been captured at an earlier one.
 
 engine
-    896c8467eafe899a193ed851d038548659de85b3
+    979964b3c61388221df1587aa1671cbe7aaa739c
 
 apps/agentos/CARD-CONTRACT.md
-    340c5112c422dd2aa311411e363f62d1b552adc9
+    f2c5b97a8a32db9a7180316c8483a7d6776caaf4
 
 apps/agentos/TOKENS.md
-    95d39255c00dfc817a69ac7fb943a12e4117fede
+    d1cf22ed5739c3f61494aa84f9cc1691b6c74b10
 
 apps/agentos/VisualSystem.md
     30faefa3bd3092833129dfb445e589d4dee15550
 
 apps/agentos/app.mjs
-    8d5b4dbb1c2419c15292bafd325e624231db1a35
+    478e92caecd6059efdbeb2929e1eefbdf1d7caa7
 
 apps/agentos/canvas/Home.mjs
-    392fe0571a68fbf6ae269cf6eb648ad607f768f2
+    6bb7575f7dc7474606b854ccd7e461eaf43d6cf5
 
 apps/agentos/canvas/Observatory.mjs
-    eda3e7c5ef8114c1424a6c169c7dd663b6c3b12e
+    0231624d0cfe0b7d0d5d61f0056055a20f2b9375
 
 apps/agentos/canvas/fmPalette.mjs
     3aae1abd90d029c2335349ffbf509e5da3723023
@@ -44,6 +44,9 @@ apps/agentos/childapps/widget/view/Viewport.mjs
 apps/agentos/config/deploymentServiceLabels.mjs
     ca835ee2fed7789f7f49c7ba7e3f34acd3570a44
 
+apps/agentos/fleet/SeatEventReducer.mjs
+    b1e96bf6d9564bb5a6ef27ee9936d0f591fed4ff
+
 apps/agentos/fleet/connectionProfiles.mjs
     1406bca1c43d6c0c944b6b80a18042dff988ea99
 
@@ -54,7 +57,7 @@ apps/agentos/fleet/fleetWakeStreamConsumer.mjs
     539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
-    b3f6dedf2175e97e0585037ad8175abc606d5c2a
+    a9650c6955c6264ec1d66cade84f60932ecc5efa
 
 apps/agentos/fleet/instanceRosterStorage.mjs
     2e3defe9390396da338044724a6efcf6a0bfe53e
@@ -65,8 +68,11 @@ apps/agentos/fleet/redeemFleetBearerHandshake.mjs
 apps/agentos/index.html
     9ab6324cf458c8002667cd12b4ba1dd928ee33b6
 
+apps/agentos/model/AcpRegistryAgent.mjs
+    66c52e3a2155d2c336aa6bf72e9bec649376f9ad
+
 apps/agentos/model/AgentDefinition.mjs
-    a6396d35412249db4913196f5fe7562aa41385a6
+    28bff4cf39ea14b79e3de5e4b8d9c4a98df10014
 
 apps/agentos/model/CatchUpEntry.mjs
     29fd958061be44385f2c1fcd6548a40d619b0533
@@ -81,7 +87,7 @@ apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
 
 apps/agentos/model/FleetAgent.mjs
-    70fa2837b5a9091e4136fa940b92572f11e3cfcd
+    3c102923729667f17caeda9271b7bb71d421136b
 
 apps/agentos/model/FleetInstance.mjs
     a08a3ff947a378f717a41275464ce8526f6ae9d8
@@ -135,7 +141,7 @@ apps/agentos/model/SessionTurn.mjs
     0d28c6cae46d823db0ca5badcb516a18a04eb65d
 
 apps/agentos/model/SetupStep.mjs
-    3417e42896d34d691523ea5efd4222aabf6cb5a6
+    c71fbfbe9d5d8dc8e015a8f63059b7ccdb1e2669
 
 apps/agentos/model/WakeRouteSeat.mjs
     02132c9f2c3a8f1d3885ed0b1ad7147e102881a5
@@ -144,10 +150,13 @@ apps/agentos/model/WakeSignal.mjs
     e716b76e3aac030bd0b3cd549d0a6d4049eb6b65
 
 apps/agentos/neo-config.json
-    d3390ef71b06f9855b045ee4f25f5c88dd8d0862
+    f52d3993594c4b044eabd1c118a09fefa50eb6a2
 
 apps/agentos/resources/data/interventions.json
     ceb0e8bb7374eb06441532d163b0ddb4e96e000a
+
+apps/agentos/store/AcpRegistryAgents.mjs
+    63ff0355fac3f55d271d8207f0bc27a6178bd630
 
 apps/agentos/store/AgentDefinitions.mjs
     18ff9f95962b20f6eddf2681bb0ba44158e3421f
@@ -227,41 +236,56 @@ apps/agentos/store/SetupSteps.mjs
 apps/agentos/store/ViewerWakeFeed.mjs
     2416a3352de08dc4fa72d503913c6450a6f8dab6
 
+apps/agentos/util/AcpGalleryFlow.mjs
+    2bf38705ca35144a7080c44fcbd9ab79c04aac39
+
 apps/agentos/util/ActivityObserver.mjs
     b4f09987693a90cac0f205c92bc59e9de5fda99c
 
 apps/agentos/util/AddAgentFlow.mjs
-    b3d0d001b1b4f51a91684e72f4b65d50b9b1f018
+    ce2697998291c880973b4ffd315de32a41cda090
+
+apps/agentos/util/AgentCardPresence.mjs
+    eb2ad7eebc37c20b3fc401925af1c46cc32e276e
 
 apps/agentos/util/AgentFreshness.mjs
     414cc366b7670829dfbbcd1f5f128c6033dfd7cc
 
 apps/agentos/util/BrainHealthRead.mjs
-    dbb5519544c6bdf7adb141d3eff45bef4c4caae1
+    bd6239fb7dc55a61b4b7d3ec60048bc6a0924fb5
 
 apps/agentos/util/CardControlStatus.mjs
-    2ad746631db1cb71b560ea323e454e4afdd3a65b
+    c8eb8aa77400d75c1edf303f524caf126460ceab
 
 apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
 
+apps/agentos/util/CockpitPaneCatalog.mjs
+    ba8ea3cf1cb92cb449d906f421e776110daa507b
+
 apps/agentos/util/CockpitPerspectives.mjs
-    3ed04a7ad2f738a1c382921a51a807516d906e7a
+    0a587051c8eed910e09b8a048866fb8f34a28e59
+
+apps/agentos/util/CockpitVesselBridge.mjs
+    20c188cc0cfb16ded0b1ab95f1431486ebe68e0a
 
 apps/agentos/util/ConfigIntentRoundTrip.mjs
     bb126d8d2699b975233af379a48c0c67c403665d
 
 apps/agentos/util/DeploymentStateRead.mjs
-    94045fa9f3bf9d54893dfdbb6635ed4dec5307aa
+    5d84be772490acc366f3fb9e2b54c481ed3cae11
 
 apps/agentos/util/ExternalPeerRead.mjs
-    5cfddbc6733374da89368e86fa6e42be0fbb5369
+    d30be12f937ea0a06c94f18b0e403c21025d4638
 
 apps/agentos/util/FamilyTokens.mjs
     9e5a1527095f73872311066053db21cf3fc6bcbd
 
 apps/agentos/util/FleetAdmission.mjs
-    9aeebab26313556fc92d8492eb62fabffc43a591
+    4bda6399305403a9aced16d0a0c35f66619aa400
+
+apps/agentos/util/FleetInstanceRoster.mjs
+    5126fbc83ba9cf6129d6c5a8f6b46db0f37fa120
 
 apps/agentos/util/FleetLifecycleIntentAdapter.mjs
     2d46c7436a1ea4128c95429ac1da55dedc6bcb98
@@ -287,20 +311,32 @@ apps/agentos/util/HarnessChoice.mjs
 apps/agentos/util/HarnessGenerations.mjs
     40350950b940387c53e97e500cd7a65f2a89c437
 
+apps/agentos/util/HomeFieldRenderer.mjs
+    d839324c54ffa514dd65c7c0267db680f62d5243
+
 apps/agentos/util/KindRegistry.mjs
     3dbea1568b0061dd900a2b354270e2509a730d1b
 
 apps/agentos/util/LivenessCadence.mjs
     b2cf45e6ebbded9f7abf0aff26129af6cb185626
 
+apps/agentos/util/LivenessFeedRead.mjs
+    78f4a8a058dfa5c478dc3237fac49a8f37336128
+
+apps/agentos/util/MailboxSnapshot.mjs
+    e2cab584cd100590386e88d498028a9efcb3289e
+
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
 
 apps/agentos/util/ObservatoryBrief.mjs
-    3b152993d9973611ab078f07b62957bfca7e4abb
+    9a1f266283f0ac53fa530be7e1488a0f82bd386b
+
+apps/agentos/util/ObservatoryGraphPartition.mjs
+    d4162ae2c0d61d1d66c514df87988cd1ff300498
 
 apps/agentos/util/ObservatorySceneLayout.mjs
-    34a5f76d23060c5b41f6cde706a77932e6d0b87a
+    f788663ff456cd9d587e42aaf2efa0b730843c0e
 
 apps/agentos/util/OpenWorkRead.mjs
     f5d1bd281a5b6d384fd0797d06e45f774d595205
@@ -309,7 +345,7 @@ apps/agentos/util/OpenWorkSeat.mjs
     10531713d3b3fbd7d18202a36d0391b7748a6b14
 
 apps/agentos/util/OperatorInbox.mjs
-    0c6e714f638623405a3c80ee73b014e1d16059a9
+    98fb79a11851a324af3a14550acd0e412f760e52
 
 apps/agentos/util/Participation.mjs
     797b9190ad13733d77313600d936b586d1c3ced7
@@ -330,7 +366,7 @@ apps/agentos/util/RecentTurnsRead.mjs
     7b85fc2aa5be9a86ca898dda6dbc5ed8b18de2c4
 
 apps/agentos/util/RosterRow.mjs
-    a158ebf555683ddf09740b1389c45ab5f077a806
+    4c989bd0cadd8d5abbc8e5a1789abbe9a4e107dc
 
 apps/agentos/util/SeatCredential.mjs
     06b5df76fe54a915182c0baf763ce1486f006add
@@ -345,7 +381,7 @@ apps/agentos/util/SeatGitIdentity.mjs
     e5f2fd15b53dfad573bafa4c68156a3f66e1c269
 
 apps/agentos/util/SeatLaunchAdmission.mjs
-    e0c8497c5790587b2f737d1ee1e383678f24a877
+    b18983d6a0996b7aa8ed6a97ab0776dc58dffaa5
 
 apps/agentos/util/SeatModel.mjs
     b1f60177751f416f0906cdf7cc0b5168621b1964
@@ -356,26 +392,38 @@ apps/agentos/util/SeatSessionFolder.mjs
 apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
 
+apps/agentos/util/SeatStreamReconciler.mjs
+    4a862659825ae334dcce56a8edbe981fb5d05398
+
+apps/agentos/util/SeatTranscriptFormat.mjs
+    48533a692004a09f63cf3812119bec91d6fff922
+
+apps/agentos/util/SeatTranscriptTranslator.mjs
+    50eb0baa73abb07a45f070119b3faaf954ce8b07
+
+apps/agentos/util/SeatWindowTarget.mjs
+    cb447a739eab89efa61d652f0d794acc463cde5f
+
 apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
 
 apps/agentos/util/SetupAsks.mjs
-    ea5628217b65c9c9faf4ef75017a8e022e19732f
+    15ffac2fb8775cb152438f67bd335ef98e42f253
 
 apps/agentos/util/SourceHealth.mjs
-    f596b49579472a667480bad7a0f0975276efb5ec
+    1738d9057112b4c5ee566a4ad0f0886bddaab87f
 
 apps/agentos/util/SpineAction.mjs
-    ff9fc70ac251297a94fb6cf2d8c7cbdd47112647
+    8f63343daf118af6eb4e18ced4c3b00b8ab42f46
 
 apps/agentos/util/SpineBanner.mjs
-    bc810ac06d0eab9ecc397d1c475b9722df032f66
+    09753839201391ed4111a93f0f415121e70a2aee
 
 apps/agentos/util/StageWindow.mjs
     3a7d9e3626185ac8020073e9e926b7140a4a0b01
 
 apps/agentos/util/TargetBinding.mjs
-    cbd317e0c41dfd8bf2ebd88f20720ba473a56243
+    0decabb3f087882c08434bbe9d4d70e61078f8f8
 
 apps/agentos/util/Telltale.mjs
     8643f9ab2eca6b946606f6411fa290279516550a
@@ -387,10 +435,10 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    ecbc01ddb91ea5dc90686b201d50ce5e8ce82631
+    24bcc4296208444654f82b5a9e9ebe82af4a9c9c
 
 apps/agentos/view/ViewportController.mjs
-    efc242f2a30f11bdd90820597aa3136636db7494
+    ca43c4bce87639bafec025652ef2aff4dc32375f
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -420,34 +468,52 @@ apps/agentos/view/fleet/catchup/Container.mjs
     afb710893f3e776fa795f9ab652c07a6df768583
 
 apps/agentos/view/fleet/cockpit/Container.mjs
-    a99b5bbf7445bac2c7fa96c6aa79d597c9d9420f
+    8c9e4dfc1184fba1db0a820ae3b00a18557106d4
 
 apps/agentos/view/fleet/cockpit/ControlToolbar.mjs
-    10a1c4fc5ac9cae2c0ccb2dcfb602a3457fc3715
+    22f02353a7fc4bd40a11d0b266729b2aec506dc9
 
 apps/agentos/view/fleet/cockpit/Controller.mjs
-    8d8665b5ca90cfb74a250f695ddbd4089052952e
+    bd51adaeb0c6c60605cea6bc523816ca7c05a1ff
 
 apps/agentos/view/fleet/cockpit/FleetBatchController.mjs
-    7b4f54fb640975167ec3dc729882d1130d18c08e
+    b3da51e7ae9e9bfd13c42bca7e317c5afc96f6e4
 
 apps/agentos/view/fleet/cockpit/LivenessController.mjs
-    b7642e2bbe15490dd481ce4552f597da708d891d
+    8816818fea876b9d0a757ef548fb01ce77db4f19
 
 apps/agentos/view/fleet/cockpit/ReadingSurfacesController.mjs
-    3a9e68edffe16698c6c93ff9bde20c525e5be4dc
+    4ab8ab5dda1a54d1a53609ec4f39e56fcf323c0b
 
 apps/agentos/view/fleet/cockpit/SpineBannerComponent.mjs
     b3cc52bb3cf1a3a1935762dfee82ade6af47d501
 
 apps/agentos/view/fleet/cockpit/StateProvider.mjs
-    7282724da4af48fdfdb99a7e1cc4cac4ed74b612
+    c3e0cc3abd12ecec97682de0c18a22298c59320c
 
 apps/agentos/view/fleet/cockpit/VesselContainer.mjs
-    b65b1a7de77a5029b295ecfabfb1f35eb747325f
+    749bec2736f60dabf0ce96a8bc0d3a1ff15e5f8c
 
 apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
+
+apps/agentos/view/fleet/conversation/Container.mjs
+    1c08e6baba80f690a83041669877dc6629b54595
+
+apps/agentos/view/fleet/conversation/Controller.mjs
+    5ff98a4da8e763b75a3b2353997b6a8bc7263e49
+
+apps/agentos/view/fleet/conversation/Interrupt.mjs
+    a5552af60226edbe92a6fc7dda12b7c10ba267d5
+
+apps/agentos/view/fleet/conversation/MessageView.mjs
+    60330b8acaf57c7cc66db1bca3c11888b8f2e7e5
+
+apps/agentos/view/fleet/conversation/PlanPartComponent.mjs
+    d907ebf2f2b20a8fb37bd6b580da288ac995aa46
+
+apps/agentos/view/fleet/conversation/StateProvider.mjs
+    ddbf4f664f9961d025ecb116922ed22cc5da43dc
 
 apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
     6d14713ed056c755dcb73ee7463d460b9ac5eace
@@ -456,7 +522,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     21b3a2175506acd766eecabc433efdbffd7ec71c
 
 apps/agentos/view/fleet/detail/Container.mjs
-    82fc01103d22546203b6a3182a610f2662e8c34f
+    bd1472d589aa106bf0f2b74f7ac3713b671babdd
 
 apps/agentos/view/fleet/detail/Controller.mjs
     7a5a0008a691091c76b15b279fa2c797ca54e059
@@ -500,6 +566,12 @@ apps/agentos/view/fleet/detail/SeatSettingsController.mjs
 apps/agentos/view/fleet/detail/SeatSleepContainer.mjs
     b2e2de7a94f0e537ff7d36d4414687cbc20a4304
 
+apps/agentos/view/fleet/detail/SeatWindowTargetContainer.mjs
+    284ab5d2a6d8f2e9d30ad733395d78ecffc52bf5
+
+apps/agentos/view/fleet/detail/StatusPanesContainer.mjs
+    1cd35297f5a1ddf3b1a6cb368752436219d4417b
+
 apps/agentos/view/fleet/detail/ThoughtStreamBodyContainer.mjs
     dd4154d69698f389093890b20967879c97ecbcc4
 
@@ -513,7 +585,7 @@ apps/agentos/view/fleet/goldenpath/ObservatoryCanvas.mjs
     14f0c9064cc032c4b4d4010c3ed03f9adc3f698c
 
 apps/agentos/view/fleet/goldenpath/ObservatoryContainer.mjs
-    d641f417eac86bc265c73db88fd9d2de577b9a4a
+    df010090ade14cb1c37b8568d659403bf9176d61
 
 apps/agentos/view/fleet/goldenpath/ObservatoryHeadComponent.mjs
     81b499e811b0aa1024a3e6c7d3864c8d38bc4d99
@@ -533,6 +605,9 @@ apps/agentos/view/fleet/goldenpath/ObservatoryRelationList.mjs
 apps/agentos/view/fleet/goldenpath/ObservatorySelectionContainer.mjs
     d1be34737d62a8a2fbb9ea61ba375ba094fe0d81
 
+apps/agentos/view/fleet/goldenpath/ObservatorySideContainer.mjs
+    9948436e09c2d47363559968710b458d6368567b
+
 apps/agentos/view/fleet/goldenpath/ObservatoryTeamContainer.mjs
     5c2417eabed2df983fc322a7b3187c53f240d97b
 
@@ -546,13 +621,28 @@ apps/agentos/view/fleet/goldenpath/ObservatoryWellsContainer.mjs
     d76233700867a9e57b44fda85b709c129cc55998
 
 apps/agentos/view/fleet/health/Container.mjs
-    764854639af55ae38894f7221c92a8a9ad055818
+    0a1f8d1b4d430c24824a565519ed96ecd99ec982
 
 apps/agentos/view/fleet/health/SwatchComponent.mjs
     c713f2cbca5dba4aa42deeaf4d5d6b685bff5a56
 
 apps/agentos/view/fleet/instances/AddAgentForm.mjs
-    f5d97b79e47bb22a08701ec107e3ec42e3adcba8
+    ca4c58a0e7d4a855c75008a99f424e63945a47cf
+
+apps/agentos/view/fleet/instances/AddAgentFormController.mjs
+    9d1cd43c503f511af071570c613ce05bca0c051b
+
+apps/agentos/view/fleet/instances/AgentGalleryContainer.mjs
+    9b69354620ccbeb7fea4e0183e4cf48362bf4340
+
+apps/agentos/view/fleet/instances/AgentGalleryController.mjs
+    6eeb5840fae5d22b93c3ff44aa6b6e8f126bcc58
+
+apps/agentos/view/fleet/instances/AgentGalleryDetailContainer.mjs
+    f48da2e82c92324541e1be360d7f61e8fc153843
+
+apps/agentos/view/fleet/instances/AgentGalleryList.mjs
+    d40a20de5c61ffac3e987b1a9eb264ad129e8b3a
 
 apps/agentos/view/fleet/instances/ManagerContainer.mjs
     9745356c4b780d28274e2eebc124e58c96a3776f
@@ -570,7 +660,7 @@ apps/agentos/view/fleet/mailbox/ComposeForm.mjs
     67b78ee148fde84abe18b4f319bb94d1f0065076
 
 apps/agentos/view/fleet/mailbox/Container.mjs
-    310dee3d48a5173e23d293ea9eeac0cdd1e4a06c
+    dfadb4ab4fa48370447a4d16bdee19083696fd4a
 
 apps/agentos/view/fleet/mailbox/DetailContainer.mjs
     596d998021392537c1e01e670bdd47c733e1431c
@@ -633,10 +723,10 @@ apps/agentos/view/fleet/roster/AwaitingMergeMenuList.mjs
     5c3499cd781df301ddc8350970af30cd749dc7b3
 
 apps/agentos/view/fleet/roster/Container.mjs
-    9d137b077cc14b81b5b3c18f398f7c5ae9bd805e
+    f7dc82c41369ae17c0811fce7b6b178f55bed70f
 
 apps/agentos/view/fleet/roster/Controller.mjs
-    2e6c627c5ac60b5ee9b3a7852f47d746e7e323c6
+    dcef507ee97913c4182cb4134b5f19eaaa8e2eb3
 
 apps/agentos/view/fleet/roster/HarnessGenerationList.mjs
     1648b20faac43852d85f620e39a0ea78aa934bc3
@@ -651,10 +741,10 @@ apps/agentos/view/fleet/roster/SelectionModel.mjs
     0f9fcc21fa8136e8bf79c7bfd0722aef1b4f0973
 
 apps/agentos/view/fleet/roster/card/Container.mjs
-    824417590c7f5d1392e038aa9036af14b0d20eea
+    19b4d2594df1bbee5eca1a799f035378e905f759
 
 apps/agentos/view/fleet/roster/card/Controller.mjs
-    6be0a97126831188336d056730b994353b18fc3a
+    9ce3790e510813039e43b3a574763c3e79814327
 
 apps/agentos/view/fleet/roster/peer/CardComponent.mjs
     3ad7ad4d390903d504e2909f691e3c7ad23376ec
@@ -669,7 +759,7 @@ apps/agentos/view/fleet/shared/GitIdentityContainer.mjs
     6f377c4b232f35437e6253ac03e56d1b7cdd49a0
 
 apps/agentos/view/fleet/shared/StateDotComponent.mjs
-    d4f29a1f6c5178d06771cd2841ce7702e0c22de0
+    980f5d808c401f13e4e7bc3e83e02dde47a42cf8
 
 apps/agentos/view/fleet/tasks/Container.mjs
     778b5a3a7eaf3eff5c48b7a7cd44a21504c69d5a
@@ -690,10 +780,13 @@ apps/agentos/view/home/Container.mjs
     171779faa814c63e04f3b9a1761dabb4c86fee9d
 
 apps/agentos/view/setup/ConnectContainer.mjs
-    8b8927356a891a9534384c870287d179af187a67
+    c34f840252fbeccf3220951e71e1e58f97571e83
 
 apps/agentos/view/setup/CreateContainer.mjs
-    7b112d53a178564c42090055226fd27b5a32b63c
+    522a29ab9be48b253bcadb1e14b04d9ea37fec65
+
+apps/agentos/view/setup/CreateController.mjs
+    e1d05b407e2cc80d608a840eff4c87c742b39d64
 
 apps/agentos/view/setup/Panel.mjs
     cc93139f9e13dd29f9014e741fb6343af2d0cba7
@@ -702,7 +795,7 @@ apps/agentos/view/setup/PresetCardsContainer.mjs
     62afe91df0e43ed0767364ba2e0acecc530005fb
 
 apps/agentos/view/setup/StepList.mjs
-    b3a65365396eed60358b5af6a00352b6e3f94799
+    83c6a92895f14ce73083e1a5e750ce0f9489fae7
 
 apps/agentos/view/system/Container.mjs
     1b9e9cd89c265fa4aa0690d3e37a515a1b1aeb68
@@ -729,7 +822,7 @@ resources/css/src/apps/agentos/accounts/List.css
     332909126c83b0a9e90897d0a7f28d8bd45fb893
 
 resources/css/src/apps/agentos/accounts/Panel.css
-    47787cbaf110570bae2f83be018e6a4a78ac36f5
+    f749405922cc43e7ef9a52530945dc8a16188586
 
 resources/css/src/apps/agentos/fleet/activity/ActorChipComponent.css
     47e94dd971aeeecff6eaa0ffdc6d615fbba84e14
@@ -747,10 +840,16 @@ resources/css/src/apps/agentos/fleet/catchup/Container.css
     f14a122f7aec024acc8a9a2a70f9e2d3ff370b23
 
 resources/css/src/apps/agentos/fleet/cockpit/Container.css
-    6b7657c2ba4cfd1758072107c02606e1dc22a9d9
+    cf28bcaf29050b2266356860b416ccaea23c0a03
 
 resources/css/src/apps/agentos/fleet/cockpit/SpineBannerComponent.css
     78396fee2f02dc6f9be60acb5144170b269178ce
+
+resources/css/src/apps/agentos/fleet/conversation/Container.css
+    935b259fad82b07007ab7221f056d0411a8e1fb1
+
+resources/css/src/apps/agentos/fleet/conversation/PlanPartComponent.css
+    400d419733c28867ebf0f47eda6827904bb6885c
 
 resources/css/src/apps/agentos/fleet/detail/AgentConfigComponent.css
     3166f4c4d51f36b7e0b91886160b666e9a004371
@@ -759,7 +858,7 @@ resources/css/src/apps/agentos/fleet/detail/AgentReposContainer.css
     e94593ffb3e2c38a5675e9c9a06c0e71cbf358c6
 
 resources/css/src/apps/agentos/fleet/detail/Container.css
-    64ceb0e7dfcb38d515d80972208d0189c38ca3a6
+    d1e81e3f0a887290903d34a5d1ce314fdf12aec3
 
 resources/css/src/apps/agentos/fleet/detail/ParticipationContainer.css
     101e96244d53a58078db0d2edbeb976aee34d5a9
@@ -786,7 +885,10 @@ resources/css/src/apps/agentos/fleet/detail/SeatRuntimeContainer.css
     124c596501772e5bf99086b673eac9924bc85dc0
 
 resources/css/src/apps/agentos/fleet/detail/SeatSleepContainer.css
-    81eadb56e11e1cbcc9fdcbee2de87a82a2c9a189
+    8001fbae3d46fd54ee7cf1f4d4619d967fa67b2e
+
+resources/css/src/apps/agentos/fleet/detail/SeatWindowTargetContainer.css
+    0a7559130ab1ed7687c74f942c42735f78024c9e
 
 resources/css/src/apps/agentos/fleet/goldenpath/Container.css
     dfa7158c05ade82f8e247e77eb1f1ed720e51695
@@ -801,10 +903,16 @@ resources/css/src/apps/agentos/fleet/health/Container.css
     f4eb53a5c6c77bd5afcc1eaca3f8a239de75a849
 
 resources/css/src/apps/agentos/fleet/health/SwatchComponent.css
-    6250d529db45caf4e535d8279d9f5b3cc738c538
+    955b23bc1cceaf8dd716d8296ccc28790982973c
 
 resources/css/src/apps/agentos/fleet/instances/AddAgentForm.css
-    56ab29b5258cec79536a955a0b4ef67a40708e10
+    42fd789d946c52ff6ded426e9880abdc1ce716d6
+
+resources/css/src/apps/agentos/fleet/instances/AgentGalleryContainer.css
+    33e1c5d0455040a4299edc25466946a6b08419b8
+
+resources/css/src/apps/agentos/fleet/instances/AgentGalleryList.css
+    a9cba09ac054b41b573a43f6e28987de002a3da0
 
 resources/css/src/apps/agentos/fleet/instances/ManagerContainer.css
     00db812cf0d580d1be0a186badc1e8c9dfdad4bc
@@ -855,7 +963,7 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
-    2ee7ffb5e2f589d854e0cd304ab2fdbb77e6fa2a
+    4f931567d6017552d7a5829ad3dcf5dd6dd1cf14
 
 resources/css/src/apps/agentos/fleet/roster/peer/CardComponent.css
     e5605cd82b7da61640b0e2be8341a6e7ce5a490c
@@ -870,7 +978,7 @@ resources/css/src/apps/agentos/fleet/shared/GitIdentityContainer.css
     fafa94378a18a73cdc20b39e607f361ecc893a7c
 
 resources/css/src/apps/agentos/fleet/shared/StateDotComponent.css
-    3a5973a67fb554173d0bd3f8afc585031c181a46
+    a7800d5163588ae3590f17e8eb551fd313e2f293
 
 resources/css/src/apps/agentos/fleet/tasks/Container.css
     f214b01fbd9bee2ceef9b3f67bae820d12eb4e8c
@@ -885,7 +993,7 @@ resources/css/src/apps/agentos/home/Container.css
     8cd342191539ac4796d0d4f5769e1a98e0ec79af
 
 resources/css/src/apps/agentos/setup/CreateContainer.css
-    7aa817a5b822566979159465af1a9c41938b683c
+    f3cd0907303ae502cdb59b1d9ba269164c1b5a58
 
 resources/css/src/apps/agentos/setup/Panel.css
     ca1ddfbb7207da541bcca10016cad921e90f60e4
@@ -906,13 +1014,13 @@ resources/css/theme-neo/apps/agentos/Global.css
     5ed662d126821993b5c84570c1af11ab1c0fc291
 
 resources/css/theme-neo/apps/agentos/Viewport.css
-    c7ddd2e5bf961252d0d6691116234d8da96aaeb4
+    dc796acba888e24b56ee4a6c3021932aa15f3930
 
 resources/css/theme-neo/apps/agentos/childapps/missioncontrol/Viewport.css
     1f57eea5f4e5fb1e31c1a63f11f5e639f265619d
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs
-    c5fb15dc0153eb58463224856c2446467121d11e
+    21c0915fa51380687fe2594f35e0d5834e77b745
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-319-chromium-darwin.png
     74c4b4d2eecd9e66cc32449f9b3a159268e11fe2
@@ -954,10 +1062,10 @@ test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs
     f8502c12838cf0e2c9bd61dbf628a1cd8a2c5f16
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs-snapshots/cockpit-bar-contract-800-chromium-darwin.png
-    90200ab03477fa7e72879d4055bffbd943a7770c
+    e5b10b6e07f7c39597d72ee40ca265f8796641df
 
 test/playwright/e2e/agentos/FleetCockpitBarCompositionNL.spec.mjs-snapshots/cockpit-bar-vessel-narrow-520-chromium-darwin.png
-    a6f6b78b41cbbade73a6f1cfecf47d750b210747
+    d220c0733dceb51c8e524546628e8578bc82badb
 
 test/playwright/e2e/agentos/FleetCockpitDrillRoundTripNL.spec.mjs
     864fb0444c99d147c7072aa2326d1937f0bb8a67
@@ -984,22 +1092,22 @@ test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-cur
     06b62d9b788eea4a70754f0662e282fd0394fbc8
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-degraded-dark-chromium-darwin.png
-    4f20955718a848803e8195486b64d700079382a6
+    ccb1a71173ada2cd6f5cd5ab0ac6f5ca429e78a3
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-degraded-light-chromium-darwin.png
-    402f75d6b1be65c8a0a2bda2bbde2e928d855e0d
+    c4d55271fbe0e129ad33588fc9ba098a27c7e2aa
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-unavailable-dark-chromium-darwin.png
-    f6f31806a42b99feadc1e0bf3ab9d70a0d84f3e9
+    55ac612f8ce21bd12e80cf972c50f9db8b71a6aa
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-unavailable-light-chromium-darwin.png
-    923b7ab66ba02d99047c4fb8e87894afb9f5b589
+    ef79be1875e8413e559933289bf6fc56d9e3b1de
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-withheld-dark-chromium-darwin.png
-    7ea0905111d7973cebe4fca5224aa9dbaa53f537
+    321038ec07fc1f170647a621fd97f3fe889fd066
 
 test/playwright/e2e/agentos/FleetGoldenPathNL.spec.mjs-snapshots/golden-path-withheld-light-chromium-darwin.png
-    72b8f1f4236e0c0dec71cd12e79d2b1365c6cb10
+    20de1ad10e01ceeeab41eea4e4422aaf10f219e9
 
 test/playwright/e2e/agentos/FleetMemoriesNL.spec.mjs
     c293952476a80a7bf22c130871004b6c48e53805
@@ -1023,103 +1131,103 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs
     e3e5e4ed7d1c7b3e8229cbaf686684f429c292bd
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-keeper-chromium-darwin.png
-    27a11371b43759e3be0d3f5ab1fccba24a34bbd9
+    b4cccba9870be73cd510eff68b041b8738141ab5
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-rail-chromium-darwin.png
     4f22a72903c5bc351c74f6193d3b3f392f418548
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-dark-south-chromium-darwin.png
-    d99fc7edc3a0add5c28be897f2e648fbdb893d5d
+    d8c9c08a6cc459519aeaac8129786c77ce0945e4
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-keeper-chromium-darwin.png
-    21c5d9a6daf95d6da774507a11ee0969e1403f9c
+    475a7a205b371e60f5a15b5a06067344ea32dcf5
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-rail-chromium-darwin.png
     b2ad3e56b7dd6b974bbf48182b471ee1122a794a
 
 test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-light-south-chromium-darwin.png
-    7efe9494bcba4891a28cf8b803a139a20479d0df
+    c1f8b2a9d41c4e1e1d58763eabf5f9487516f379
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    fdeab3105bf09d47a5fcad5a04fd9700f01967a3
+    0f373b73fc31ebffde08858e63ef3ced81f17646
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
-    ecbfca15d8c9792b8911a60270515973eb32cce2
+    bd717914b912bec0ae74890f161e3a7d3520c863
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1280x800.png
-    92981f0d94f869135b6313cf5d94af38cbe8b841
+    1e308618b5e0fa2aa0b2680a440f1406cdc1d0b2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1000x640.png
-    0c8b7a83811cdadf99278f81ce86689be5935a4f
+    ccd53807810448d9c2a867f6f664531330bbe9e7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-1280x800.png
-    a9e602f6446effcd05efee3cf073eb4c94525af0
+    dfa341d62b787aafd3f9f9c205ca1c55fc4f3e4e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1000x640.png
-    7f5fff682e53f169a3f6fa0f4e7d2456ce249b59
+    bcaa22e1a906145b9fbc8956453466921b966a4b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-adding-gitlab-1280x800.png
-    ee4aef4bbac6cfb76f25cef34390254274c0b335
+    0d8002b01409ce6f315813a7a04468a5f1766b1f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-config-surface.png
-    dde4980d253fad2643d3e24acbda6bc0a3cc941f
+    542e1c21a509ceee15e9419b3503180bf527da61
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/activity-stream-chips.png
-    f6003f2b16856b25d32b8259099e08d9084f55ef
+    4fafcb1e06bc68b1b344c43136caffdfb1702e84
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-11-candidates-light.png
-    0ca3dba914c8221b74f88f2ceb64f0fce960dd4c
+    e9c2e56cd7b9facf211b14e8ae58f888d1ee3e2f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-11-candidates.png
-    cd2344c07f503d5dd8f4fdc597e1467faab0f9a6
+    7d363cab522a103a0a953e0f212cf02a012ec421
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-candidates.png
-    8c4174c9bcf73e3b97f3c449b10e208a0c5676ac
+    6544c20909e7c35e394d181f04abed9e5365e694
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/add-agent-memory-unavailable.png
-    6d07dcda32c9737a435e89976e7e79ee6dfdebda
+    052c0150b4235b39070766c1c04d37ff62680d6d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-account-changed.png
-    23ca3e3658ea7d70b83d88b65b769e753b06ce7e
+    77e0619a9dbc1d8a1fcbf9147f5df1ed93a5c7b2
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-not-a-plane.png
-    dc3495287e16944d48d5042d8cfe28b9963c3afc
+    45492933d49da1e3ac27aba5711c9593d0cdc422
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused-light-720.png
-    1ef9f96e75e7167595e69ab1c2b9b09ae227084f
+    3a1eeb6b39e6e08c293829c87ebf6f407a715bd0
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused-light.png
-    8174daf9d5c441bc75a49eed3696562958edabf1
+    3fe86e2280188183bd6ce5fa12097a0804d12b8c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-pat-refused.png
-    a632107ea4876bd419f02332d32b057456226be3
+    2be5ded0ca7d14b15d368b8fc0ec4d3f4dd730a1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/banner-plane-unreachable.png
-    48136c7e12cf2a9e0e4e3eb1abcf5fe3a6434bb2
+    9fd394567b0a7dd4e6e296fe0329485a3b721f21
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-cold.png
-    8a546b4e9fa860aaa49b997f1c306ae62e0f2978
+    ac3128845bc06eaac64b08e51f558c9372cd805b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-default-shell.png
-    15bbee31e1fd8a65cadf55638c403a56326f8507
+    89d6fbcafb03a36141a85d34c50ac1052b794af7
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty-light.png
-    f694019111122e936ac323fce5830492c500bce4
+    ea4dd9281ca7245179fc2c0544838c73e6fd02ee
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-empty.png
-    5d73e33c36b0c8b62e828da0a5af52568bb18eca
+    7c4c9c7342cc6bcf2aef51f859cb61e5969849c0
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-intermediate-720.png
-    8acdb9eeb540b59e0b65dc6a956151d3729f5801
+    fe48120e1622059ba95923af6c623bd38d778435
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-review-1280.png
-    166c6efcbb8be700b6839e3a0df6f445b8ea00ed
+    582021c85f9ffee8d325daa5232ba2581c8aaac1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/cockpit-vessel-314.png
-    4508a74094579d56779169a3a9ee5bf06abe2509
+    e2159b6aaccda94a578f0e510c99cc3b78213f8b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-preparation-light.png
     d22ee13fc98cd71261b118ed876e6122a00317c8
@@ -1131,19 +1239,19 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-p
     330eb6a791ad534866b4fe25ff96e7081e4941da
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-skip-light.png
-    0a0e585c871b8c3dc879d04fe4a06bd863c7f8f0
+    ec0b400fa974b29ecc0f6676897e7ed21a7ea4c9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-repo-skip.png
-    2694c5f16d58911bd4e422580193d815131b3842
+    9a1de861491f6c18b3a6856338911c427e06a543
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-thought-stream-light.png
-    ecfbc03c144b97c00a83399452a0ad6da8f1f163
+    20d1f4ed154fdd714363f3f8e4d6b7322465f359
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/detail-thought-stream.png
     943e3c772185a0f987397162c1959fa855f2dc50
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-start-4.png
-    1be148e57098d0a60371192c8fa4dd3320df8e31
+    3741c20f2ef7920e179d66b733d36d8ecbbf1d63
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-stop-8.png
     8bab43caa879d570c3f2b5f1c6138494873e9401
@@ -1155,7 +1263,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-button-
     fb20681be34d37ef071f861678a5065c4cf59e65
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-cleanup-unresolved-light.png
-    9b67757d00f60e218cf084509d4cd6c8cf1f2deb
+    63e14cbefd8f16ae79eb27478efc5579d1afb06e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-cleanup-unresolved.png
     e7610f75294054746de7071fd0db0f9cd674b0a7
@@ -1167,7 +1275,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-la
     75aa767e66c5dd1a0834bd73d1cb5bf9be6de0ef
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-model-refused-light.png
-    ee70b403717db8f3cd9ef8c2815b62556156c9e1
+    e2ca0fe91513c0d2ff01881d928940073d95ac4e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-model-refused.png
     a5f9d60aa190fa531189111ca6e3472ac34c86a5
@@ -1179,7 +1287,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-op
     537f816d77faf075330c66d65b9bce9807d1c00c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-preparing-light.png
-    9a9fe964eaf865ba8c6b2086d4d7f6f7ba71cc5d
+    44bdad2f439fbfd99e3a5196943c84757d080356
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-preparing.png
     e703b408c17e52aa9a50bf47c49492503a3243be
@@ -1194,13 +1302,13 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-sk
     f8538b1b90276ca5c456b32639c73abf67da2e4b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-card-skills-unverified.png
-    5015093b1f57c67b1cdaed31ba080ba4e27313be
+    7113a8f71f89d05e2277a3c58ffc984391237ae6
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards-light.png
-    f8cc99636fb0bd83e954063ffb40245dd8f7582b
+    dc1dc2e527b8f2acb5afb65794f03a4621b8bdb4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-grid-cards.png
-    712c1ef34173ecb35d7973ca59c48678de74ed08
+    7f0dd8dfcdcf01efe3517073bb1bc6497f198220
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-awaiting-merge-light.png
     e80ebbc6e8828f4b425b7eedd7c51d996e65fe6c
@@ -1209,13 +1317,13 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-aw
     1510dd43a558ab5490378356ad3b8ec767710ffb
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-merge-queue-open.png
-    66fbae257d690795fbe5e40fd117c6c680eec1de
+    1c5337f0c1b72e0e7e979c339c5babee4948a5d4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-merge-queue-stage-enabled-light.png
-    5f5948117d68151ef7e04b0680b35402ab2cbbe6
+    6f127c9cb0a5095d7a4808aec69dd63e4a42772e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-merge-queue-stage-enabled.png
-    34fc4c1d000714051607c1a6f05986df55618b17
+    d5dfd11ce390d5927a09148d4de1dcea3ccfed3a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/fleet-head-plane-unresolved-light.png
     14e6de6877cfcfb23a50838b67f7321436e63721
@@ -1287,43 +1395,43 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/memories-row-
     720824d89e8f6bcde23ea543a55205ec9fc0d8c9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-current.png
-    b50f7a2a9d84efede872d21c74251f65d5bccb65
+    ab4e7bcc1f278a70522d65e055eafc23cb031a11
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-degraded-light.png
-    0285b7eaaa7bb66a1125b45ffb8066256ddfcd61
+    a800c289480a182c7f0730e37a8c8d425ee3af69
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-heat-light.png
-    01f0daaafe0b88a6ee6dd6a2a15eaf2d32eb2665
+    97038fed636f21c189ab1fd6f4ac801e487b409f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-heat.png
     39fefc38a35060d5e65a81d808aebc9062256ac1
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-lens-light.png
-    fc33381af643a1f6b5e9b121ffe64ae2167c1f40
+    887b67cdacd2201c244d69194cc2a7e5a0f741da
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-lens.png
     a9a88d600d0c5cd90cccc31a515ac0e2fa16f28a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-route-off.png
-    d8801b095e0fd5363355161f3bc73e1e1fbae07f
+    bfdd40a22d7395789d99f532328f43fb217dd13c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-routeless-light.png
-    aa0d65c9dd1a218918dcfd870c034875ef3d979f
+    484200eb5bc9e4ec076d3dec6ab252a72457a172
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-selected-source-light.png
-    638f4661320f4e0967fc634ea4e570c89349c121
+    d669a3651d2bfab62383fed8cf4786d90becd86a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-selected.png
-    b62e78005a3c524f5b9f9212bb5b64012a009ac7
+    630c34070654fe1b8711fd0efe0f46468df3ab09
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-truncated-light.png
-    ad0ccdda6d988666debf2ab453ab2505d433eac5
+    ff5f2c2821ef85aa960a6160f4d09d7476a05548
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-truncated.png
-    025e90cb67586a9d9e96c2bd87fb08bca49db988
+    1d3fb72802ce3cc300f9d37c7b69a5b038da9008
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-unavailable-light.png
-    dfbba00b7327f1b0ab4bdfc8a1e825a014c34df6
+    8338433a7c439f572b43c2c0e4a1deda22512ac6
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-widened-light.png
     bb84012f50d4b9d5eca7e7c742afe6cabcab239b
@@ -1332,13 +1440,13 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-p
     1f5d7beb2ae0b08c32e1e4d27f35f2c83402c34e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/observatory-pane-withheld-light.png
-    91b406146beef0ce4f129b3303665952476d28a5
+    08055f76d1a389c4d7f34ae79f500edeab221fb3
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-activity.png
     63c48ccea24c2e569085025ca206f15b8881e84f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-add-agent.png
-    87013bf8ee85db5c8028b606139192be5768d6a3
+    772ee773a8f95b1d0352fa6864064d07ce7bfa90
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-agent-detail.png
     2e3cc2862cadef845122720a42cd748ad1260fe1
@@ -1350,13 +1458,13 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-golden-p
     c7d06ef721a801b909e5fce0edc710a39cd4f75d
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox-expired-light.png
-    654ef53551c00641360dcfecacfa03f8f53f23bd
+    9a68ffabab21f64814e1961349b32542ac0080f5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox-expired.png
-    9383893bf9ceefd6fad8c2830b9792d041f7dbab
+    b08d03281cc54fb76e00f155957fcff69e004423
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox-open-questions.png
-    0fa9537abfbb3e675df424430f5a323fb350e2e2
+    348b9c462ab70e7727098591fcf376fa2c4a8f70
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-mailbox.png
     fbaa7404eeb4508d87b4eab302a02a9fa7d5ee12
@@ -1365,7 +1473,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-memories
     7af13c39361b3309f823c07e434f2f2cc063fa33
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-perspectives.png
-    9ccf3881d87907b96690ecda168decd48d4add27
+    fb92969041c80e177778e1a8ea76c4346505e936
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/pane-tasks.png
     5391be159907fe76e3812d20daba6085658f19f8
@@ -1404,7 +1512,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-reque
     8e0fd6bc8c661b3d00f39502c2d9332497d05f8a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-314-light.png
-    9dc5f56495c389c742a6ed1f14bc5010bda87431
+    46f149546da59609f464c77dadd2ccb64696d8ea
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-314.png
     031140981e0b59450486975d450f853b4b5f53ec
@@ -1419,7 +1527,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-reque
     c4f0707036c608f4172eb28a657cac8ec5bf6b89
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-published.png
-    d7e048de4680e07228e3f965abc43b11e8d28e09
+    6f2da419d05e1ce964e4682b31ce8bddb0cfacb0
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/publish-request-card-publishing.png
     d6d52af7ab43f83911ffcab3fa46fd3c107a2f6a
@@ -1458,10 +1566,10 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-ap
     f30c137828b67a0748f20836ddce4a6fc88daf32
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-window-light.png
-    3939f90d85176d70bcfe0c31855cb3f3fcee28c0
+    9454b395f8c3e60087bf57844f9c5f98d27e8d51
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app-window.png
-    2e3d6fdcf555b1444ab78b6956ff6a7c9d9827e8
+    bd6e1228484c2bbbc75c7c1b49a1f4e12fe1204b
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-app.png
     d540f8dbf61310ce1f69f1df72a24ee80dde4b66
@@ -1485,16 +1593,16 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-cr
     8bb89977c2bca3c010d9b570afef097b1058a959
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-details.png
-    15cb6495f1f362aaf9cdaafd364d71613899ccde
+    b6e3e8e5f4c3e24736a4c0a073991a73fdf10504
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-light.png
-    f7285b7d9efbdc333d8f539c71e4840db691aea9
+    15b2115833ad2eaca0f737b6a8345b5a4588925c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create.png
     64328f3c4f6fa641d78854a6a3d4476e20e447d5
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer-light.png
-    0edcf870107ba05d6ed484347e418c08b5fdb176
+    59fbc2ceb77dffafaebbd7953706a4827074ca2f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer.png
     423e0edfd39d1c2f2e54f5a02e1aa57b8b53d179
@@ -1524,13 +1632,13 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two
     d54305661411d724679a5cdd612adbaa99bc1989
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-240-light.png
-    6c07c0ad64417457e5fe25503695efb9b9728b3e
+    060e7ba8f0189cdbbf4332cab16097ab5ccd138a
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-240.png
     aa32e025cc699177f1ebc33ae63276dc206181d4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-720-light.png
-    c9b1e5cc6636a77d2706dbcbe0b30a16478ac106
+    0ec4ac9679a5da1e1409b8fd933c8c035bcd0671
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-720.png
     293eec65b0259331ee4ee169d2155ee985776280

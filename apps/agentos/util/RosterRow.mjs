@@ -79,6 +79,8 @@ class RosterRow extends Base {
             harnessGeneration        : row.harnessGeneration ?? null,
             selectedHarnessGeneration: row.selectedHarnessGeneration ?? null,
             harnessUpdateAvailable   : row.harnessUpdateAvailable === true,
+            windowPlacement          : row.windowPlacement ?? null,
+            windowTarget             : row.windowTarget ?? null,
             mcpSettings          : row.agent && row.agent.id === row.id && Object.hasOwn(row.agent, 'mcpServers')
                 ? {forge: row.agent.forge, mcpServers: row.agent.mcpServers} : null,
             launchable         : row.launchable ?? null,

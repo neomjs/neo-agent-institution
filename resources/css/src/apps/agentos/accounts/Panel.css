@@ -33,6 +33,12 @@
             min-width: 0;
             width    : 100%;
         }
+
+        /* Step 1 (the 46-card ACP gallery) expands across the detail well; Step 2 returns to 28rem. */
+        .fm-add-agent-form.is-gallery-step {
+            flex     : 1 1 100%;
+            max-width: none;
+        }
     }
 
     .fm-accounts-empty {
@@ -74,6 +80,31 @@
         .neo-button-glyph,
         .neo-button-text {
             color: inherit;
+        }
+    }
+}
+
+/* Narrow/phone viewports (<= 720px): stack master over detail so the 46-card gallery and form get
+   full viewport width with zero horizontal clipping or sideways scroll. */
+@media (max-width: 720px) {
+    .agent-panel-accounts.neo-panel {
+        min-width: 0;
+
+        > .neo-container.neo-flex-direction-row {
+            flex-direction: column;
+        }
+
+        .fm-accounts-master {
+            border-bottom: 1px solid var(--fm-line);
+            border-right : none;
+            max-height   : 148px;
+            padding      : var(--fm-space-2);
+            width        : 100%;
+        }
+
+        .fm-accounts-detail {
+            flex   : 1 1 auto;
+            padding: var(--fm-space-2);
         }
     }
 }

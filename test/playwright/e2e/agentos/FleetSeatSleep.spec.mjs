@@ -40,11 +40,21 @@ test.describe('AgentOS Fleet Manager — sleeping seat display (#1239)', () => {
         await settled();
         await page.screenshot({path: testInfo.outputPath('before-fleet-dark.png')});
 
+        const wiredRuntime = row => ({
+            ...row.sources,
+            runtime: {source: 'fleet:runtimeStatus', state: 'wired', confidence: 'observed', reason: null}
+        });
+
+        // Awake roster keeps the compact 5-swatch bar (no sleeping swatch when count is 0)
+        await expect(page.locator('.fm-health-swatch.fm-state-sleeping')).toHaveCount(0);
+
         const sleepingRows = sampleRoster.map((row, index) => {
             if (index === 0) {
                 return {
                     ...row,
-                    sleep: {
+                    state  : 'ok',
+                    sources: wiredRuntime(row),
+                    sleep  : {
                         wakeAt   : '2026-12-15T08:00:00.000Z',
                         wakeEarly: false,
                         reason   : 'budget',
@@ -56,7 +66,18 @@ test.describe('AgentOS Fleet Manager — sleeping seat display (#1239)', () => {
             if (index === 1) {
                 return {
                     ...row,
-                    sleep: 'operator'
+                    state  : 'ok',
+                    sources: wiredRuntime(row),
+                    sleep  : 'operator'
+                }
+            }
+
+            if (index === 2) {
+                return {
+                    ...row,
+                    state  : 'ok',
+                    sources: wiredRuntime(row),
+                    sleep  : null
                 }
             }
 
@@ -69,6 +90,7 @@ test.describe('AgentOS Fleet Manager — sleeping seat display (#1239)', () => {
         const
             adaCard     = page.locator('.fm-fleet-cards .fm-agent-card', {hasText: 'Ada'}),
             graceCard   = page.locator('.fm-fleet-cards .fm-agent-card', {hasText: 'Grace'}),
+            vegaCard    = page.locator('.fm-fleet-cards .fm-agent-card', {hasText: 'Vega'}),
             clioCard    = page.locator('.fm-fleet-cards .fm-agent-card', {hasText: 'Clio'}),
             firstBadge  = adaCard.locator('.fm-card-sleep'),
             secondBadge = graceCard.locator('.fm-card-sleep'),
@@ -79,8 +101,22 @@ test.describe('AgentOS Fleet Manager — sleeping seat display (#1239)', () => {
         await expect(firstBadge).toContainText('budget');
         await expect(firstBadge).toContainText('early wakes muted');
 
+        // Running sleeping seats show steady sleeping dot + word, never pulsing green working
+        await expect(adaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-sleeping/);
+        await expect(adaCard.locator('.fm-state-dot')).not.toHaveClass(/fm-state-ok|fm-live/);
+        await expect(adaCard.locator('.fm-card-state')).toHaveText('sleeping');
+
         await expect(secondBadge).toBeVisible();
         await expect(secondBadge).toContainText('Sleeping until operator');
+        await expect(graceCard.locator('.fm-state-dot')).toHaveClass(/fm-state-sleeping/);
+        await expect(graceCard.locator('.fm-card-state')).toHaveText('sleeping');
+
+        // Awake wired running seat keeps working; HealthBar tallies 2 sleeping and 1 working
+        await expect(vegaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-ok/);
+        await expect(vegaCard.locator('.fm-card-state')).toHaveText('working');
+        await expect(page.locator('.fm-health-swatch.fm-state-sleeping')).toBeVisible();
+        await expect(page.locator('.fm-health-swatch.fm-state-sleeping .fm-sw-count')).toHaveText('2');
+        await expect(page.locator('.fm-health-swatch.fm-state-ok .fm-sw-count')).toHaveText('1');
 
         await expect(thirdBadge).toBeHidden();
 
@@ -88,15 +124,20 @@ test.describe('AgentOS Fleet Manager — sleeping seat display (#1239)', () => {
         const darkOverflow = await adaCard.evaluate(el => el.scrollWidth > el.clientWidth + 1);
         expect(darkOverflow).toBe(false);
 
-        // Open Agent Detail for the structured-sleep seat and verify calm resting ledger + section
+        // Open Agent Detail for the structured-sleep seat and verify calm resting dot, ledger, and section
         await adaCard.click();
 
         const
+            detail          = page.locator('.fm-agent-detail'),
+            detailDot       = detail.locator('.fm-detail-header .fm-state-dot'),
             detailSleepPill = page.locator('.fm-detail-ledger .fm-freshness.is-sleeping'),
             sleepSection    = page.locator('.fm-seat-sleep');
 
-        await expect(detailSleepPill).toBeVisible();
-        await expect(detailSleepPill).toContainText('muted');
+        await expect(detailDot).toHaveClass(/fm-state-sleeping/);
+        await expect(detailDot).not.toHaveClass(/fm-state-ok|fm-live/);
+        await expect(detailSleepPill.first()).toBeVisible();
+        await expect(detailSleepPill.first()).toHaveText('sleeping');
+        await expect(detailSleepPill.nth(1)).toContainText('muted');
         await expect(sleepSection).toBeVisible();
         await expect(sleepSection.locator('.fm-seat-sleep-status.is-sleeping')).toContainText('budget');
         await expect(sleepSection.locator('.fm-seat-sleep-status.is-sleeping')).toContainText('early high-priority wakes muted');

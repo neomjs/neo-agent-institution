@@ -379,7 +379,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
             const calls = [],
                   host  = makeControllerFake(FleetCockpitController, {
                       component     : {getStateProvider: () => ({getData: key => key === 'spineBanner' ? {action} : undefined}), windowId: 'window-7'},
-                      getParent     : () => ({showPlaneSetup: () => calls.push('showPlaneSetup')}),
+                      getParent     : () => ({showPlaneSetup: options => calls.push(['showPlaneSetup', options])}),
                       reconnectFleet: () => calls.push('reconnectFleet')
                   });
 
@@ -393,8 +393,8 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
             globalThis.Neo.main = originalMain
         });
 
-        test('Connect opens the plane card, Retry asks the shell first, and every other verdict reconnects', async () => {
-            expect(await run('connect-plane')).toEqual(['showPlaneSetup']);
+        test('Connect opens the plane card on its Connect door, Retry asks the shell first, and every other verdict reconnects', async () => {
+            expect(await run('connect-plane')).toEqual([['showPlaneSetup', {door: 'connect'}]]);
             expect(await run('retry-plane')).toEqual([['retryPlane', {windowId: 'window-7'}], 'reconnectFleet']);
             expect(await run(null), 'CONTROL: every other verdict reconnects').toEqual(['reconnectFleet'])
         });
@@ -441,7 +441,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
 
         expect(provider.data.daemonState).toBeNull();
         expect(provider.data.shellTransport).toEqual({
-            elapsedMs: null, error: null, fleetPort: null, mode: null, phase: 'starting', reason: null, since: null, up: null
+            docker: null, elapsedMs: null, error: null, fleetPort: null, mode: null, phase: 'starting', reason: null, since: null, up: null
         });
         expect(verdictOf(provider.data).title).toContain('Fleet transport starting');
 
@@ -454,7 +454,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
         // an UNCHANGED fact keeps the provider truth deep-equal — the engine provider\'s equality
         // gate is what turns "no data change" into "no repaint"; the input-side invariant is ours
         host.applyBrainHealth({state: null, transport: {...fact}});
-        expect(provider.data.shellTransport).toEqual({elapsedMs: null, error: null, since: null, ...fact})
+        expect(provider.data.shellTransport).toEqual({docker: null, elapsedMs: null, error: null, since: null, ...fact})
     });
 
     /**
@@ -987,6 +987,48 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
         }
     });
 
+    test('a short plane outage still ends in the plane recovered note while the Agent OS is named unreachable', async () => {
+        const
+            {host, provider} = makeLivenessHost(),
+            originalNow      = Date.now,
+            t0               = Date.parse('2026-10-31T21:58:03.000Z'),
+            tCut             = Date.parse('2026-10-31T21:59:03.000Z'),
+            tRecovered       = tCut + 30_000;
+        let now = t0;
+
+        Date.now = () => now;
+        provider.data.planeCause = 'plane-unreachable';
+
+        try {
+            await withBridge(async () => ({
+                capability: {slots: {a2a: {state: 'wired'}, 'pr-lane': {state: 'wired'}}, state: 'wired'},
+                counts: [],
+                events: []
+            }), host);
+
+            now = tCut;
+            await withBridge(async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:8080') }, host);
+
+            now = tRecovered;
+            await withBridge(async () => ({
+                capability: {slots: {a2a: {state: 'wired'}, 'pr-lane': {state: 'wired'}}, state: 'wired'},
+                counts: [],
+                events: []
+            }), host);
+
+            expect(provider.data.planeOutageNote).toEqual({
+                reason     : 'connect ECONNREFUSED 127.0.0.1:8080',
+                recoveredAt: tRecovered,
+                startedAt  : tCut
+            });
+
+            // the recovered note is what remains as soon as the data is live again
+            expect(verdictOf(provider.data).text).toBe('plane recovered')
+        } finally {
+            Date.now = originalNow
+        }
+    });
+
     /**
      * The seam on the REAL provider. `setData` drills an object into leaf paths and stops the bubble
      * at a parent whose value is not an object; the provider fake assigns whole objects, so the suite above
@@ -1049,7 +1091,7 @@ test.describe('Fleet cockpit — the spine-banner pipeline (formula → componen
                 host.applyBrainHealth({state: 'running', transport: {error: null, fleetPort: 8083, mode: 'plane-attach', phase: 'settled', reason: null, up: true}});
 
                 expect(provider.getData('shellTransport')).toEqual({
-                    elapsedMs: null, error: null, fleetPort: 8083, mode: 'plane-attach', phase: 'settled', reason: null, since: null, up: true
+                    docker: null, elapsedMs: null, error: null, fleetPort: 8083, mode: 'plane-attach', phase: 'settled', reason: null, since: null, up: true
                 });
 
                 // a failed pull drops the fact: without a shell story, the roster read speaks for itself again

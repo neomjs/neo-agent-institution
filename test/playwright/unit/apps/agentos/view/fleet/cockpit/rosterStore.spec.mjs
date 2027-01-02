@@ -391,6 +391,8 @@ test.describe('Fleet cockpit — Store-backed roster (loadRoster)', () => {
             harnessGeneration        : null,
             selectedHarnessGeneration: null,
             harnessUpdateAvailable   : false,
+            windowPlacement          : null,
+            windowTarget             : null,
             mcpSettings              : null,
             repoPath             : null,
             repoSlug             : null,
@@ -419,6 +421,23 @@ test.describe('Fleet cockpit — Store-backed roster (loadRoster)', () => {
             .toEqual(exitReason);
         expect(FleetCockpitController.prototype.mapRosterRow({id: 'neo-opus-ada', lifecycle: {state: 'stopped'}, sources: liveSources()}).exitReason)
             .toBeNull()
+    });
+
+    test('mapRosterRow passes windowTarget and windowPlacement through whole, and null otherwise', () => {
+        const
+            windowTarget    = {displayUuid: 'uuid-studio', rect: {x: 80, y: 40, width: 1200, height: 800}, setAt: '2027-01-02T03:00:00.000Z'},
+            windowPlacement = {state: 'applied', reason: null, source: 'target', rect: windowTarget.rect, at: '2027-01-02T03:01:00.000Z', displayUuid: 'uuid-studio'},
+            mapped          = FleetCockpitController.prototype.mapRosterRow({
+                id: 'neo-opus-ada', windowTarget, windowPlacement, lifecycle: {state: 'running'}, sources: liveSources()
+            }),
+            empty           = FleetCockpitController.prototype.mapRosterRow({
+                id: 'neo-opus-ada', lifecycle: {state: 'running'}, sources: liveSources()
+            });
+
+        expect(mapped.windowTarget).toEqual(windowTarget);
+        expect(mapped.windowPlacement).toEqual(windowPlacement);
+        expect(empty.windowTarget).toBeNull();
+        expect(empty.windowPlacement).toBeNull()
     });
 
     test('mapRosterRow carries the lane claim and its independent source fact; a wired page without a claim stays empty', () => {
@@ -653,6 +672,8 @@ test.describe('Fleet cockpit — Store-backed roster (loadRoster)', () => {
             harnessGeneration        : null,
             selectedHarnessGeneration: null,
             harnessUpdateAvailable   : false,
+            windowPlacement          : null,
+            windowTarget             : null,
             mcpSettings              : null,
             repoPath             : null,
             repoSlug             : null,

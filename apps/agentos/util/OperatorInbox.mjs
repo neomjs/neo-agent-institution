@@ -170,6 +170,79 @@ class OperatorInbox extends Base {
     queuedRead = null
 
     /**
+     * @summary BOOT: resolve the operator's OWN identity (whoami) and hold it owner-side — the
+     * mirror read requires an EXPLICIT subject (a self-default at a trust boundary is
+     * spoof-adjacent). Fail-closed: an unwired source / unbound context leaves the record null
+     * and the pane honestly unobserved. A bridge throw (no bearer injected) ends HERE the same way:
+     * the boot call is fire-and-forget, so a rejection would be an unhandled App Worker error.
+     * A bridge bound to another profile first retires what the previous one answered, and an answer
+     * lands only while the profile that asked is still the bridge in hand.
+     * @param {Object} owner The cockpit controller.
+     * @returns {Promise<String|null>} `'bound'` when the answer bound another identity than the one held
+     * (the pane then reads its own first window, {@link AgentOS.view.fleet.mailbox.OperatorContainer#afterSetRecord}),
+     * `'held'` when it confirmed the identity held, `null` when nothing landed: no verb, a throw, a
+     * refusal, or an answer whose asking profile is gone
+     */
+    static async loadIdentity(owner) {
+        const
+            {bridge}  = owner,
+            profileId = owner.bridgeProfileId;
+
+        TargetBinding.retireOperatorMailbox(owner, {profileId});
+
+        if (typeof bridge?.resolveViewerIdentity !== 'function') return null;
+
+        let outcome;
+
+        try {
+            outcome = await bridge.resolveViewerIdentity()
+        } catch (error) {
+            return null
+        }
+
+        if (!outcome?.ok || !outcome.agentIdentityNodeId || owner.isDestroyed || owner.bridgeProfileId !== profileId) {
+            return null
+        }
+
+        const
+            nodeId = outcome.agentIdentityNodeId,
+            held   = owner.operatorRecord;
+
+        // the reused MailboxPane proves possession from `record.githubUsername` (canonicalized
+        // against the mirror admission's subject); the node id IS that @-form authority — carry
+        // both: the username for the possession match, the node id as the explicit read subject
+        owner.operatorRecord          = {agentIdentityNodeId: nodeId, githubUsername: nodeId.replace(/^@/, '')};
+        owner.operatorProfileId       = profileId;
+        owner.operatorIdentityPosture = owner.deriveOperatorIdentityPosture(nodeId);
+
+        // both orderings (identity-first or pane-first) land exactly one first read
+        owner.component.getOperatorMailboxPane()?.set({record: owner.operatorRecord, identityPosture: owner.operatorIdentityPosture});
+
+        return Neo.isEqual(held, owner.operatorRecord) ? 'held' : 'bound'
+    }
+
+    /**
+     * @summary The seat-conflation honesty check: a viewer claim matching a registered agent
+     * identity means sends attribute to that seat — a truth the pane renders, never swallows. An
+     * empty roster answers `null` (cannot judge), not a clean bill.
+     * @param {Object} owner          The cockpit controller.
+     * @param {String} viewerIdentity The resolved `@`-form viewer identity.
+     * @returns {{conflated: Boolean, seatIdentity: String}|null}
+     */
+    static deriveIdentityPosture(owner, viewerIdentity) {
+        const rows = owner.resolveFleetRosterStore()?.items ?? [];
+
+        if (typeof viewerIdentity !== 'string' || !viewerIdentity.trim() || rows.length < 1) return null;
+
+        const
+            bare      = id => String(id).trim().replace(/^@/, ''),
+            viewer    = bare(viewerIdentity),
+            conflated = rows.some(row => bare(row.agentId ?? '') === viewer);
+
+        return {conflated, seatIdentity: `@${viewer}`}
+    }
+
+    /**
      * @summary WRITE: route one operator-composed message — one target, several (fan-out, one
      * authenticated call and one honest outcome per recipient), or the `AGENT:*` broadcast (a
      * single call; the server expands the sentinel). The sender is server-stamped at the
@@ -479,6 +552,24 @@ class OperatorInbox extends Base {
     }
 
     /**
+     * @summary Extracts a normalized `{code, reason}` refusal when a publish verb answered a refusal
+     * (or an empty response when `requireTruthy` is true); returns `null` on acceptance.
+     * @param {Object|null} answer
+     * @param {Object}      options
+     * @param {String}      options.fallbackReason
+     * @param {Boolean}     [options.requireTruthy=true]
+     * @returns {{code: String|null, reason: String}|null}
+     * @protected
+     */
+    static publishRefusal(answer, {fallbackReason, requireTruthy = true} = {}) {
+        const refused = (!answer && requireTruthy) || Boolean(answer && (
+            answer.ok === false || answer.status === 'rejected' || answer.status === 'not-wired' || answer.refused
+        ));
+
+        return refused ? {code: answer?.refused || answer?.code || null, reason: answer?.reason || fallbackReason} : null
+    }
+
+    /**
      * @summary WRITE: approve the displayed `requestPublish` revision digest (`approvePublishRevision`
      * + `publish`) and refresh the open message.
      * @param {Object} owner The cockpit controller
@@ -489,73 +580,50 @@ class OperatorInbox extends Base {
         const
             {bridge}  = owner,
             profileId = owner.bridgeProfileId,
-            write     = OperatorInbox.writer(owner, 'actionOutcome');
+            write     = OperatorInbox.writer(owner, 'actionOutcome'),
+            refuse    = (reason, extra) => {
+                write({action: 'approvePublish', ...extra, messageId, reason, state: 'refused'});
+                return false
+            };
 
-        if (!messageId || !revisionDigest) {
-            write({action: 'approvePublish', messageId, reason: 'messageId and revisionDigest are required', state: 'refused'});
-            return false
-        }
+        if (!messageId || !revisionDigest) return refuse('messageId and revisionDigest are required');
 
         write({action: 'approvePublish', messageId, revisionDigest, state: 'pending'});
 
         const hasApprove = typeof bridge?.approvePublishRevision === 'function',
               hasPublish = typeof bridge?.publish === 'function';
 
-        if (!hasApprove && !hasPublish) {
-            write({action: 'approvePublish', messageId, reason: 'fleet: publish executor is not wired', state: 'refused'});
-            return false
-        }
+        if (!hasApprove && !hasPublish) return refuse('fleet: publish executor is not wired');
 
         try {
             if (hasApprove) {
-                const approval = await bridge.approvePublishRevision({
-                    messageId,
-                    taskId: messageId,
-                    revisionDigest,
-                    revisionNumber
-                });
-                if (approval && (approval.ok === false || approval.status === 'rejected' || approval.status === 'not-wired' || approval.refused)) {
-                    write({
-                        action: 'approvePublish',
-                        code  : approval.refused || approval.code || null,
-                        messageId,
-                        reason: approval.reason || 'approval refused',
-                        state : 'refused'
-                    });
-                    return false
-                }
+                const refused = OperatorInbox.publishRefusal(
+                    await bridge.approvePublishRevision({messageId, taskId: messageId, revisionDigest, revisionNumber}),
+                    {fallbackReason: 'approval refused', requireTruthy: false}
+                );
+                if (refused) return refuse(refused.reason, refused)
             }
 
             if (hasPublish) {
-                const published = await bridge.publish({
-                    messageId,
-                    requestId: messageId,
-                    revisionDigest
-                });
-                if (!published || published.ok === false || published.status === 'rejected' || published.status === 'not-wired' || published.refused) {
-                    write({
-                        action: 'approvePublish',
-                        code  : published?.refused || published?.code || null,
-                        messageId,
-                        reason: published?.reason || 'publish refused',
-                        state : 'refused'
-                    });
+                const refused = OperatorInbox.publishRefusal(
+                    await bridge.publish({messageId, requestId: messageId, revisionDigest}),
+                    {fallbackReason: 'publish refused'}
+                );
+                if (refused) {
+                    refuse(refused.reason, refused);
                     owner.bridgeProfileId === profileId && await OperatorInbox.open(owner, {messageId, refresh: true});
                     return false
                 }
             }
 
             write({action: 'approvePublish', messageId, revisionDigest, state: 'ok'});
-            if (owner.bridgeProfileId === profileId) {
-                await Promise.all([
-                    OperatorInbox.open(owner, {messageId, refresh: true}),
-                    owner.loadOperatorInbox?.({offset: 0})
-                ])
-            }
+            owner.bridgeProfileId === profileId && await Promise.all([
+                OperatorInbox.open(owner, {messageId, refresh: true}),
+                owner.loadOperatorInbox?.({offset: 0})
+            ]);
             return true
         } catch (error) {
-            write({action: 'approvePublish', messageId, reason: error?.message || 'publish failed', state: 'refused'});
-            return false
+            return refuse(error?.message || 'publish failed')
         }
     }
 
@@ -570,37 +638,24 @@ class OperatorInbox extends Base {
         const
             {bridge}  = owner,
             profileId = owner.bridgeProfileId,
-            write     = OperatorInbox.writer(owner, 'actionOutcome');
+            write     = OperatorInbox.writer(owner, 'actionOutcome'),
+            refuse    = (reason, extra) => {
+                write({action: 'editPublish', ...extra, messageId, reason, state: 'refused'});
+                return false
+            };
 
-        if (!messageId || !patch || typeof patch !== 'object') {
-            write({action: 'editPublish', messageId, reason: 'messageId and patch are required', state: 'refused'});
-            return false
-        }
+        if (!messageId || !patch || typeof patch !== 'object') return refuse('messageId and patch are required');
 
         write({action: 'editPublish', messageId, state: 'pending'});
 
-        if (typeof bridge?.editPublishRequest !== 'function') {
-            write({action: 'editPublish', messageId, reason: 'fleet: editPublishRequest is not wired', state: 'refused'});
-            return false
-        }
+        if (typeof bridge?.editPublishRequest !== 'function') return refuse('fleet: editPublishRequest is not wired');
 
         try {
-            const answer = await bridge.editPublishRequest({
-                messageId,
-                taskId: messageId,
-                patch
-            });
+            const
+                answer  = await bridge.editPublishRequest({messageId, taskId: messageId, patch}),
+                refused = OperatorInbox.publishRefusal(answer, {fallbackReason: 'edit refused'});
 
-            if (!answer || answer.ok === false || answer.status === 'rejected' || answer.status === 'not-wired' || answer.refused) {
-                write({
-                    action: 'editPublish',
-                    code  : answer?.refused || answer?.code || null,
-                    messageId,
-                    reason: answer?.reason || 'edit refused',
-                    state : 'refused'
-                });
-                return false
-            }
+            if (refused) return refuse(refused.reason, refused);
 
             write({
                 action        : 'editPublish',
@@ -610,16 +665,13 @@ class OperatorInbox extends Base {
                 state         : 'ok'
             });
 
-            if (owner.bridgeProfileId === profileId) {
-                await Promise.all([
-                    OperatorInbox.open(owner, {messageId, refresh: true}),
-                    owner.loadOperatorInbox?.({offset: 0})
-                ])
-            }
+            owner.bridgeProfileId === profileId && await Promise.all([
+                OperatorInbox.open(owner, {messageId, refresh: true}),
+                owner.loadOperatorInbox?.({offset: 0})
+            ]);
             return true
         } catch (error) {
-            write({action: 'editPublish', messageId, reason: error?.message || 'editPublishRequest failed', state: 'refused'});
-            return false
+            return refuse(error?.message || 'editPublishRequest failed')
         }
     }
 

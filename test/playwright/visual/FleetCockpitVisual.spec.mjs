@@ -52,10 +52,8 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await landFleetSample(page);
         await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
         await page.evaluate(() => document.fonts.ready);
-        // The one non-deterministic layer of the fixture render: card avatars are LIVE GitHub
-        // image fetches, and a capture that races them locks placeholder circles into the pixels.
-        // Wait for every present image to settle (load OR error), bounded so a dead fetch can
-        // never wedge the suite.
+        // landFleetSample serves avatars locally. Wait for them and every other image to settle
+        // (load or error) before capturing, with a bound so a stalled fetch cannot wedge the suite.
         await page.evaluate(() => Promise.all(
             [...document.images]
                 .filter(img => !img.complete)
@@ -2905,12 +2903,28 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await bootSettledCockpit(page);
 
         const
-            tab  = page.locator('.neo-dashboard-dock-rail-tab', {hasText: /^\s*Add agent\s*$/i}).first(),
-            form = page.locator('.fm-add-agent-form:visible').first();
+            tab      = page.locator('.neo-dashboard-dock-rail-tab', {hasText: /^\s*Add agent\s*$/i}).first(),
+            form     = page.locator('.fm-add-agent-form:visible').first(),
+            rows     = form.locator('.fm-memory-candidates .neo-list-item'),
+            firstRow = rows.first();
 
-        await tab.click();
-        await expect(tab).toHaveClass(/\bpressed\b/, {timeout: 10000});
-        await expect(form).toBeVisible({timeout: 30000});
+        /** @summary Open a fresh reveal and wait for its form before loading the memory fixture. */
+        async function openForm() {
+            await tab.click();
+            await expect(tab).toHaveClass(/\bpressed\b/, {timeout: 10000});
+            await expect(form).toBeVisible({timeout: 30000})
+        }
+
+        /** @summary Load the candidates into the currently mounted form, including the empty choice. */
+        async function loadEleven() {
+            const loaded = await page.evaluate(modulePath => Neo.worker.App.loadModule({path: modulePath}), `${ADD_AGENT_MEMORY_DRIVER}?state=eleven&t=${++driverTick}`);
+
+            expect(loaded.success, `the driver loaded: ${JSON.stringify(loaded)}`).toBe(true);
+            await expect(rows).toHaveCount(12);
+            await expect(firstRow).toHaveClass(/\bneo-selected\b/)
+        }
+
+        await openForm();
 
         for (const [state, golden] of [['candidates', 'add-agent-memory-candidates.png'], ['unavailable', 'add-agent-memory-unavailable.png']]) {
             const loaded = await page.evaluate(modulePath => Neo.worker.App.loadModule({path: modulePath}), `${ADD_AGENT_MEMORY_DRIVER}?state=${state}&t=${++driverTick}`);
@@ -2923,13 +2937,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
             await expect(form, `Add agent, memory ${state}`).toHaveScreenshot(golden)
         }
 
-        const loaded = await page.evaluate(modulePath => Neo.worker.App.loadModule({path: modulePath}), `${ADD_AGENT_MEMORY_DRIVER}?state=eleven&t=${++driverTick}`);
-
-        expect(loaded.success, `the driver loaded: ${JSON.stringify(loaded)}`).toBe(true);
-        await expect(form.locator('.fm-memory-candidates .neo-list-item')).toHaveCount(12);
-
-        const firstRow = form.locator('.fm-memory-candidates .neo-list-item').first();
-        await expect(firstRow).toHaveClass(/\bneo-selected\b/);
+        await loadEleven();
         await firstRow.focus();
 
         const
@@ -2969,22 +2977,18 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await firstRow.focus();
 
         await page.mouse.move(0, 0);
-        await page.waitForTimeout(400);
+        await expect(firstRow).toBeFocused();
         await expect(form, 'Add agent, 11 candidates, focused row').toHaveScreenshot('add-agent-memory-11-candidates.png');
 
+        // Moving focus to the theme toggle can leave the outgoing form visible during dismissal.
+        await uncoverRoster(page);
         await switchToLightSkin(page);
-        if (!await form.isVisible()) {
-            await tab.click();
-            await expect(tab).toHaveClass(/\bpressed\b/, {timeout: 10000});
-            await expect(form).toBeVisible({timeout: 30000});
-            const reloaded = await page.evaluate(modulePath => Neo.worker.App.loadModule({path: modulePath}), `${ADD_AGENT_MEMORY_DRIVER}?state=eleven&t=${++driverTick}`);
-            expect(reloaded.success).toBe(true);
-            await expect(form.locator('.fm-memory-candidates .neo-list-item')).toHaveCount(12)
-        }
-        await firstRow.focus();
+        await openForm();
+        await loadEleven();
         await expect(page.locator('.neo-dashboard-dock-animating')).toHaveCount(0);
+        await firstRow.focus();
         await page.mouse.move(0, 0);
-        await page.waitForTimeout(400);
+        await expect(firstRow).toBeFocused();
         await expect(form, 'Add agent, 11 candidates, focused row (light)').toHaveScreenshot('add-agent-memory-11-candidates-light.png')
     });
 

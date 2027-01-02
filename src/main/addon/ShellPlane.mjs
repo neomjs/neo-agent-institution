@@ -55,6 +55,7 @@ class ShellPlane extends Base {
                 'setupCredential',
                 'setupEffect',
                 'setupEvaluate',
+                'setupOpenDocker',
                 'setupPresets',
                 'setupProbe',
                 'subscribeFleetEvents',
@@ -242,6 +243,17 @@ class ShellPlane extends Base {
     }
 
     /**
+     * @summary Opens Docker Desktop's download page (`install`) or Docker Desktop itself (`open`)
+     * through the shell's setup broker. Only the named action crosses; main owns the URL and launch.
+     * @param {Object} [data]
+     * @param {'install'|'open'} [data.action]
+     * @returns {Promise<Object>}
+     */
+    setupOpenDocker({action} = {}) {
+        return forwardSetup('setupOpenDocker', {action})
+    }
+
+    /**
      * @summary The preset table, as main holds it.
      * @returns {Promise<Object>}
      */
@@ -258,14 +270,17 @@ class ShellPlane extends Base {
     }
 
     /**
-     * @summary Opens a read-only Fleet push subscription on `window.neoShell.subscribeFleetEvents`
-     * and relays sanitized frames to the App Worker via `Neo.worker.App.fireEvent`.
+     * @summary Opens a read-only Fleet push or scoped per-seat stream subscription on
+     * `window.neoShell.subscribeFleetEvents` and relays sanitized frames to the App Worker via `Neo.worker.App.fireEvent`.
      * @param {Object} data
+     * @param {Number} [data.after] Optional transcript cursor for a scoped per-seat stream.
+     * @param {String} [data.seatId] Optional seat identifier opening a scoped per-seat stream.
+     * @param {String} [data.sessionId] Optional ACP session identifier for a scoped per-seat stream.
      * @param {String} data.subscriptionId Caller-scoped subscription key.
      * @param {String} data.targetId Registered App-Worker Observable instance id.
      * @returns {{available: Boolean}}
      */
-    subscribeFleetEvents({subscriptionId, targetId} = {}) {
+    subscribeFleetEvents({after, seatId, sessionId, subscriptionId, targetId} = {}) {
         if (typeof globalThis.neoShell?.subscribeFleetEvents !== 'function' ||
             typeof subscriptionId !== 'string' || !subscriptionId ||
             typeof targetId !== 'string' || !targetId) {
@@ -274,14 +289,25 @@ class ShellPlane extends Base {
 
         this.unsubscribeFleetEvents({subscriptionId});
 
-        const unsubscribe = globalThis.neoShell.subscribeFleetEvents(frame => {
-            Neo.worker?.App?.fireEvent?.({
-                frame,
-                id  : targetId,
-                name: 'shellFleetEvent',
-                subscriptionId
-            })
-        });
+        const
+            onFrame     = frame => {
+                Neo.worker?.App?.fireEvent?.({
+                    frame,
+                    id  : targetId,
+                    name: 'shellFleetEvent',
+                    subscriptionId
+                })
+            },
+            seatOptions = typeof seatId === 'string' && seatId
+                ? {
+                    seatId,
+                    ...(after !== undefined ? {after} : {}),
+                    ...(typeof sessionId === 'string' && sessionId ? {sessionId} : {})
+                }
+                : null,
+            unsubscribe = seatOptions
+                ? globalThis.neoShell.subscribeFleetEvents(onFrame, seatOptions)
+                : globalThis.neoShell.subscribeFleetEvents(onFrame);
 
         if (typeof unsubscribe === 'function') {
             this.fleetEventSubscriptions.set(subscriptionId, unsubscribe)

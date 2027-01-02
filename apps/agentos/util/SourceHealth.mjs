@@ -1,5 +1,6 @@
 import Base                    from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 import {FLEET_COCKPIT_SOURCES} from '../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
+import SeatSleep               from './SeatSleep.mjs';
 
 /**
  * @summary Closed source-health contract shared by the Fleet cockpit's store-backed cards and
@@ -321,9 +322,12 @@ class SourceHealth extends Base {
      * AgentCard, the detail pane and the HealthBar, so the card grain and the glance tally can never
      * diverge.
      *
-     * The five states answer the operator's five questions — working (`ok`), idle, stuck
-     * (`wedged`: running, no progress), rate-limited (`limited`), offline (`off`). Why a seat is
-     * offline is the row's `reason`, never a state of its own:
+     * The five permanent states answer the operator's five questions — working (`ok`), idle, stuck
+     * (`wedged`: running, no progress), rate-limited (`limited`), offline (`off`) — plus intentional
+     * rest (`sleeping`) when a wired `ok` or `idle` seat carries an active `record.sleep` window
+     * ({@link AgentOS.util.SeatSleep#normalize}). Sleep never masks fault, offline, or benched
+     * states (`benched`, `unobserved`, `off`, `wedged`, `limited`). Why a seat is offline is the
+     * row's `reason`, never a state of its own:
      * - **`benched`** — the roster marks it `operator_benched`. The bench is a roster fact, so it
      *   holds whether or not Fleet runs the seat.
      * - **`stopped`** — Fleet supervises the process (a wired runtime) and knows it stopped.
@@ -335,13 +339,14 @@ class SourceHealth extends Base {
      * new state still reads as its literal word until it earns a label.
      * @param {Object} data
      * @param {String|null} [data.participationStatus] The roster's participation fact.
+     * @param {Object|String|null} [data.sleep] The seat's intentional sleep projection (`who_is_online.asleep`).
      * @param {Object|null} [data.sources] The row's source facts (normalized here; malformed fails closed).
      * @param {String|null} [data.state] The row's raw state field.
-     * @returns {{reason: String|null, state: String}} `state` is `ok` · `idle` · `wedged` · `limited`
-     *     · `off` (or a wired runtime's unrecognized state); `reason` is `benched` · `stopped` ·
-     *     `unobserved` for `off`, else `null`.
+     * @returns {{reason: String|null, state: String}} `state` is `ok` · `idle` · `sleeping` · `wedged`
+     *     · `limited` · `off` (or a wired runtime's unrecognized state); `reason` is `benched` ·
+     *     `stopped` · `unobserved` for `off`, else `null`.
      */
-    static resolveFleetDisplayState({participationStatus, sources, state} = {}) {
+    static resolveFleetDisplayState({participationStatus, sleep, sources, state} = {}) {
         if (participationStatus === 'operator_benched') {
             return {reason: 'benched', state: 'off'}
         }
@@ -351,6 +356,10 @@ class SourceHealth extends Base {
         }
 
         state ??= 'off';
+
+        if ((state === 'ok' || state === 'idle') && SeatSleep.normalize(sleep)) {
+            return {reason: null, state: 'sleeping'}
+        }
 
         return {reason: state === 'off' ? 'stopped' : null, state}
     }

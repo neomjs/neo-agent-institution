@@ -184,7 +184,7 @@ export async function acquireHostRuntimeGeneration(options, {materialize = mater
 }
 
 /**
- * @summary Classifies a runtime pin against the existing lifecycle/admission evidence.
+ * @summary Classifies a runtime pin against the existing lifecycle/admission and wake-receiver evidence.
  * A candidate is unused only when every observation is complete and no independent holder remains.
  * The host must verify the payload before removal and hold acquisition/package exclusion throughout.
  * @param {Object} options
@@ -192,11 +192,12 @@ export async function acquireHostRuntimeGeneration(options, {materialize = mater
  * @param {String[]} options.protectedIds Observed installed, rollback and current-host identities.
  * @param {Object} options.snapshot The existing journal's complete lifecycle/admission snapshot.
  * @param {Object} options.census The title-independent host-process observation.
+ * @param {Object} [options.wakeReceiver] Optional wake-receiver plist/custody reference observation from `inspectWakeReceiverRuntimeReferences`.
  * @param {Object} options.verifier Current trusted runtime format namespace.
  * @param {Function} options.validateReferences The journal owner's guarded-writer predicate, not its legacy recovery codec.
  * @returns {{eligible: Boolean, reasons: Object[]}} Retention reasons, never removal authority by itself.
  */
-export function classifyRuntimeGenerationRetention({generation, protectedIds, snapshot, census, verifier, validateReferences}) {
+export function classifyRuntimeGenerationRetention({generation, protectedIds, snapshot, census, wakeReceiver, verifier, validateReferences}) {
     const reasons = [];
     let pin;
     try { pin = verifier.runtimeGenerationPin(generation); }
@@ -238,6 +239,41 @@ export function classifyRuntimeGenerationRetention({generation, protectedIds, sn
             retain('process-census-unknown');
         } else if (process.directories.includes(pin.directory)) {
             retain('runtime-process-held', process.pid);
+        }
+    }
+    if (wakeReceiver !== undefined) {
+        let wakeUnknown = false;
+        const markWakeUnknown = () => {
+            if (!wakeUnknown) {
+                wakeUnknown = true;
+                retain('wake-receiver-references-unknown');
+            }
+        };
+        if (!wakeReceiver || typeof wakeReceiver !== 'object' || wakeReceiver.state !== 'observed' || !Array.isArray(wakeReceiver.references)) {
+            markWakeUnknown();
+        }
+        for (const ref of Array.isArray(wakeReceiver?.references) ? wakeReceiver.references : []) {
+            if (!ref || typeof ref !== 'object' || typeof ref.source !== 'string' || !ref.source) {
+                markWakeUnknown();
+                continue;
+            }
+            let matched = false;
+            if (ref.pin !== undefined && ref.pin !== null) {
+                if (!verifier.isRuntimeGenerationPin(ref.pin)) {
+                    markWakeUnknown();
+                } else if (ref.pin.id === pin.id || ref.pin.directory === pin.directory) {
+                    matched = true;
+                }
+            }
+            for (const candidate of [ref.generationDirectory, ref.runtimeRoot, ref.executable, ref.entrypoint]) {
+                if (candidate === undefined || candidate === null) continue;
+                if (typeof candidate !== 'string' || candidate.includes('\0')) {
+                    markWakeUnknown();
+                } else if (path.isAbsolute(candidate) && inside(pin.directory, path.resolve(candidate))) {
+                    matched = true;
+                }
+            }
+            if (matched) retain('wake-receiver-reference-held', ref.source);
         }
     }
     return {eligible: reasons.length === 0, reasons};

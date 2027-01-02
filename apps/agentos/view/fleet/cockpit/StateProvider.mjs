@@ -127,9 +127,10 @@ class StateProvider extends Provider {
             perspectives: {applyNote: null, captureNote: null, items: []},
             /**
              * The shell's answer, while the shell runs, on whether the plane still admits the PAT it
-             * launched with (`plane-credential-refused`, `plane-identity-changed`), or `null`. Asked
-             * once per failed roster-read episode and cleared by a read that answers
-             * ({@link AgentOS.util.PlaneCredentialCheck}); the banner speaks it with Connect.
+             * launched with (`plane-credential-refused`, `plane-identity-changed`), or whether it
+             * answers at all (`plane-unreachable`), or `null`. Asked once per failed roster-read
+             * episode and cleared by a read that answers ({@link AgentOS.util.PlaneCredentialCheck});
+             * the banner speaks it with Connect or, for an unreachable plane, Reconnect.
              * @member {String|null} planeCause=null
              */
             planeCause: null,

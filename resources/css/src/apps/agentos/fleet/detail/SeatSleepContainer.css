@@ -24,8 +24,8 @@
 
         &.is-sleeping {
             align-self   : flex-start;
-            background   : color-mix(in srgb, var(--fm-state-starting) 14%, transparent);
-            border       : 1px solid color-mix(in srgb, var(--fm-state-starting) 28%, var(--fm-line-soft));
+            background   : color-mix(in srgb, var(--fm-state-sleeping) 14%, transparent);
+            border       : 1px solid color-mix(in srgb, var(--fm-state-sleeping) 28%, var(--fm-line-soft));
             border-radius: 6px;
             color        : var(--fm-ink);
             padding      : var(--fm-space-1) var(--fm-space-2);
@@ -51,7 +51,7 @@
     }
 
     .fm-seat-sleep-early-toggle.pressed {
-        border-color: var(--fm-state-starting);
+        border-color: var(--fm-state-sleeping);
         color       : var(--fm-ink);
     }
 

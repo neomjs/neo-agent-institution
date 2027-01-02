@@ -145,7 +145,7 @@ class Controller extends ComponentController {
             {idleShown} = component,
             chip        = me.getReference('fold-chip');
 
-        component.getReference('fleet-title').text = `Fleet · ${total} agents`;
+        component.getReference('fleet-title').text = component.adapterState === 'cold' ? 'Fleet' : `Fleet · ${total} agents`;
         me.syncEmptyCta(total);
 
         if (foldFilter) {

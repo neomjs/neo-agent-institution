@@ -15,6 +15,7 @@
     /* state class → color token: the closed fm-state-* set from StateDot's stateClass() resolver */
     &.fm-state-ok       { --fm-dot: var(--fm-state-ok); }
     &.fm-state-idle     { --fm-dot: var(--fm-state-idle); }
+    &.fm-state-sleeping { --fm-dot: var(--fm-state-sleeping); }
     &.fm-state-wedged   { --fm-dot: var(--fm-state-wedged); }
     &.fm-state-limited  { --fm-dot: var(--fm-state-limited); }
     &.fm-state-starting { --fm-dot: var(--fm-state-starting); }

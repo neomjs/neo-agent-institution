@@ -229,6 +229,20 @@
                 color     : var(--fm-signal);
             }
 
+            /* nothing to start: the quiet look of the status line's remedy, never a second alarm (#1366) */
+            &.is-idle {
+                border     : 1px solid var(--fm-line);
+                background : var(--fm-panel-2);
+                color      : var(--fm-ink-dim);
+                font-weight: 500;
+
+                &:hover {
+                    border-color: var(--fm-ink-dim);
+                    background: var(--fm-panel);
+                    color     : var(--fm-ink);
+                }
+            }
+
             .neo-button-glyph,
             .neo-button-text {
                 color: inherit;

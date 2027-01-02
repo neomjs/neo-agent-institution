@@ -1,17 +1,36 @@
 import {expect, test}            from '@playwright/test';
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {EventEmitter}            from 'node:events';
+import http                      from 'node:http';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
 import fsPromises                from 'node:fs/promises';
 import {tmpdir}                  from 'node:os';
 import path                      from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import * as runtimeVerifier      from 'neo-agent-brain/runtime-generation';
+import * as runtimeReferences    from 'neo-agent-brain/runtime-generation-lease';
 import {
     CONFIG_SOURCE_PATH,
     SETUP_CHANNELS,
     SETUP_MODULE_PATHS,
+    VERIFY_RETRY_COOLDOWN_MS,
     createSetupBroker,
+    dockerDesktopDownloadUrl,
     loadSetupModules,
+    registerSetupChannels,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
-import {BRAIN_ROOT, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
+import {PROMPT_CHANNELS, createCredentialPrompt}         from '../../../../harness/credentialPrompt.mjs';
+import {VERIFY_MESSAGES, isForgeToken, verifySetupCredential} from '../../../../harness/credentialVerify.mjs';
+import {deriveCopySpecs, stageOwners} from '../../../../harness/pack.mjs';
+import {materializeRuntimeGeneration, removeOwnedRuntimeTree} from '../../../../harness/runtimeGeneration.mjs';
+import {WAKE_RECEIVER_LAUNCH_AGENT, readReceiverLaunchAgent, settleWakeReceiver} from '../../../../harness/wakeReceiver.mjs';
+import {
+    buildFirstPersistenceReceipt,
+    collectMachineProvenance,
+    createLaunchClock,
+    readFirstPersistence
+} from '../../../../harness/firstPersistence.mjs';
+import {BRAIN_ROOT, FORGE_CLI, FORGE_DECLARED, MACHINES, TRUSTED, hostChanges, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 
 const tempDir = () => mkdtempSync(path.join(tmpdir(), 'setup-broker-'));
 
@@ -142,7 +161,17 @@ function fakeModules({evaluations = []} = {}) {
 
 const trusted = TRUSTED;
 
-function createBroker({modules, packaged = true, prompt = async () => null, setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), loadModules, configSourcePath = '/runtime/ai/configBase.mjs', refusalReason = null, fsModule} = {}) {
+const scriptedVerifyCredential = async ({stepId, value}) => {
+    if (stepId === 'provider-key' && isForgeToken(value)) {
+        return {login: null, message: VERIFY_MESSAGES.forgeTokenAsKey, status: 'invalid'}
+    }
+
+    return stepId === 'plane-credential'
+        ? {login: 'fixture-owner', message: null, status: 'verified'}
+        : {login: null, message: null, status: 'verified'}
+};
+
+function createBroker({modules, packaged = true, prompt = async () => null, openDocker = null, setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), loadModules, configSourcePath = '/runtime/ai/configBase.mjs', refusalReason = null, fsModule, verifyCredential = scriptedVerifyCredential} = {}) {
     return {
         setupRoot,
         stateRoot,
@@ -153,19 +182,21 @@ function createBroker({modules, packaged = true, prompt = async () => null, setu
             homeDir,
             isTrustedSender : event => event === trusted,
             loadModules     : loadModules === undefined ? (modules ? async () => modules : null) : loadModules,
+            openDocker,
             packaged,
             promptCredential: prompt,
             refusalReason,
             setupRoot,
             stateRoot,
+            verifyCredential,
             now             : () => 1_700_000_000_000
         })
     }
 }
 
 test.describe('harness/setupBroker — the main-process handlers behind the setup card', () => {
-    test('the channel table and the module table are the preload\'s six keys and the CLI\'s modules', () => {
-        expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'credential', 'effect', 'evaluate', 'presets', 'probe']);
+    test('the channel table and the module table are the preload\'s seven keys and the CLI\'s modules', () => {
+        expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'credential', 'effect', 'evaluate', 'openDocker', 'presets', 'probe']);
         expect(Object.values(SETUP_CHANNELS).every(channel => channel.startsWith('shell-setup-'))).toBe(true);
         expect(SETUP_MODULE_PATHS).toEqual({
             cli          : 'ai/scripts/setup/firstRun.mjs',
@@ -180,8 +211,63 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
     });
 
     test('the roots follow the CLI\'s environment names, with the host state root\'s defaults', () => {
-        expect(resolveSetupRoots({env: {}, homeDir: '/Users/op'})).toEqual({setupRoot: '/Users/op/.neo-ai/setup', stateRoot: '/Users/op/.neo-ai'});
-        expect(resolveSetupRoots({env: {NEO_HOST_STATE_ROOT: '/srv/state', NEO_HOST_SETUP_RECORD_ROOT: '/srv/records'}, homeDir: '/Users/op'})).toEqual({setupRoot: '/srv/records', stateRoot: '/srv/state'})
+        expect(resolveSetupRoots({env: {}, homeDir: '/Users/op'})).toEqual({homeDir: '/Users/op', setupRoot: '/Users/op/.neo-ai/setup', stateRoot: '/Users/op/.neo-ai'});
+        expect(resolveSetupRoots({env: {NEO_HOST_STATE_ROOT: '/srv/state', NEO_HOST_SETUP_RECORD_ROOT: '/srv/records'}, homeDir: '/Users/op'}))
+            .toEqual({homeDir: '/Users/op', setupRoot: '/srv/records', stateRoot: '/srv/state'})
+    });
+
+    test('a diagnostic run keeps every path the setup writes under its own root, whatever the environment names', async () => {
+        const
+            {homeDir, setupRoot, stateRoot} = resolveSetupRoots({
+                env      : {NEO_HOST_SETUP_RECORD_ROOT: '/Users/op/.neo-ai/setup', NEO_HOST_STATE_ROOT: '/Users/op/.neo-ai'},
+                homeDir  : '/Users/op',
+                smokeRoot: '/tmp/smoke'
+            }),
+            {cli}  = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
+            layout = cli.hostLayout({homeDir, stateRoot});
+
+        expect(setupRoot).toBe('/tmp/smoke/home/.neo-ai/setup');
+        expect(layout).toMatchObject({
+            envFile                 : '/tmp/smoke/home/.neo-ai/config/local-agent-os.env',
+            homeDir                 : '/tmp/smoke/home',
+            receiverlessWakeStateDir: '/tmp/smoke/home/.neo-ai/wake-receiver-disabled',
+            secretsDir              : '/tmp/smoke/home/.neo-ai/secrets',
+            stateRoot               : '/tmp/smoke/home/.neo-ai',
+            tenantFamilyRosterDir   : '/tmp/smoke/home/.neo-ai/tenant-family-roster',
+            wakeManifestPath        : '/tmp/smoke/home/.neo-ai/wake-receiver/manifest.json',
+            wakePlistPath           : `/tmp/smoke/home/Library/LaunchAgents/${WAKE_RECEIVER_LAUNCH_AGENT}`,
+            wakeStateDir            : '/tmp/smoke/home/.neo-ai/wake-receiver'
+        });
+        expect(JSON.stringify(layout), 'nothing else in the layout leads to the person\'s own home').not.toContain('/Users/op')
+    });
+
+    test('a step that ran and a fresh evaluation tell the shell to look at the host again, after the card has its reply', async () => {
+        const
+            calls    = [],
+            handlers = {},
+            broker   = Object.fromEntries(Object.keys(SETUP_CHANNELS).map(name => [name, async (event, request) => {
+                calls.push(name);
+                return {name, request}
+            }]));
+
+        registerSetupChannels({
+            getBroker      : async () => broker,
+            handle         : (channel, handler) => handlers[channel] = handler,
+            isTrustedSender: event => event.sender === TRUSTED,
+            onHostRead     : () => {calls.push('host')}
+        });
+
+        expect(Object.keys(handlers).sort()).toEqual(Object.values(SETUP_CHANNELS).sort());
+
+        for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
+            calls.length = 0;
+            expect(await handlers[channel]({sender: TRUSTED}, {a: 1})).toEqual({name, request: {a: 1}});
+            expect(calls, name).toEqual(['effect', 'evaluate'].includes(name) ? [name, 'host'] : [name]);
+
+            calls.length = 0;
+            await expect(handlers[channel]({sender: 'other'}, {})).rejects.toThrow(`${channel}: untrusted sender`);
+            expect(calls, `${name}: an untrusted sender reaches nothing`).toEqual([])
+        }
     });
 
     test('every handler refuses an untrusted sender by throwing, a browser boot and a boot without a Brain root by name', async () => {
@@ -328,6 +414,31 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
         const record = JSON.parse(readFileSync(path.join(setupRoot, `${kept.evaluation.runId}.json`), 'utf8'));
 
         expect(record.consents).toEqual([{stepId: 'plane-credential', answer: kept.path, consentedAt: '2026-10-02T10:00:00.000Z'}])
+    });
+
+    test('the provider key\'s window is told the consented preset\'s provider, and a forge token in the key\'s place is refused with nothing kept (#1361)', async () => {
+        const
+            intents             = [],
+            values              = ['github_pat_neverReal', 'ghp_neverReal', 'glpat-neverReal', 'key-neverReal'],
+            {modules}           = fakeModules(),
+            {broker, setupRoot} = createBroker({modules, prompt: async ({intent}) => { intents.push(intent); return values.shift() }}),
+            keyPath             = path.join(setupRoot, 'credentials', 'provider-key');
+
+        modules.recipe.RECIPE_STEPS = [...modules.recipe.RECIPE_STEPS, {id: 'provider-key', kind: 'question', answer: 'file'}];
+        modules.presets             = {presets: [{id: 'hosted', env: {NEO_MODEL_PROVIDER: 'gemini'}}, {id: 'local-small'}]};
+
+        const {evaluation} = await broker.answer(trusted, {stepId: 'preset', answer: 'hosted'});
+
+        for (const kind of ['fine-grained', 'classic', 'GitLab']) {
+            expect(await broker.credential(trusted, {stepId: 'provider-key'}), kind).toEqual({ok: false, reason: VERIFY_MESSAGES.forgeTokenAsKey, stepId: 'provider-key'})
+        }
+
+        expect(existsSync(keyPath), 'no file').toBe(false);
+        expect(JSON.parse(readFileSync(path.join(setupRoot, `${evaluation.runId}.json`), 'utf8')).consents.map(row => row.stepId), 'no consent').toEqual(['preset']);
+
+        expect((await broker.credential(trusted, {stepId: 'provider-key'})).ok).toBe(true);
+        expect(readFileSync(keyPath, 'utf8')).toBe('key-neverReal');
+        expect(intents).toEqual(Array(4).fill({provider: 'gemini', stepId: 'provider-key'}))
     });
 
     test('two credential windows answered together: the second value is not written until the first consent is accepted, and each consent refers to its own value', async () => {
@@ -490,7 +601,7 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
             {broker}  = createBroker({modules});
 
         expect(await broker.presets(trusted)).toEqual({ok: true, presets: [{id: 'hosted'}, {id: 'local-small'}]});
-        expect(await broker.probe(trusted)).toEqual({ok: true, probe: {target: {kind: 'local'}, host: {totalBytes: 1}, runningPlane: null}})
+        expect(await broker.probe(trusted)).toEqual({ok: true, docker: null, probe: {target: {kind: 'local'}, host: {totalBytes: 1}, runningPlane: null}})
     });
 
     test('a record from another recipe version retires its proof the way the CLI does, and the evaluation says so', async () => {
@@ -1132,5 +1243,1155 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         expect(composeFailed.ok, 'failed compose-up moved its receipt and answers the evaluated run').toBe(true);
         expect(rowOf(composeFailed, 'compose-up')).toMatchObject({status: 'failed'});
         expect(hostChanges(failed.world.commands)).toHaveLength(1)
+    })
+});
+
+/**
+ * @summary Wraps {@link pinnedSetupHost} with a monotonic wall-anchored launch clock and `onPersistence`
+ * collector so real `verifyEffect.mjs` records flow directly into `readFirstPersistence` and
+ * `buildFirstPersistenceReceipt`.
+ * @param {Object} [options={}]
+ * @returns {Promise<Object>}
+ */
+async function observedVerifyHost({bootEpochMs = 1_760_000_000_000, initialClock = 1000, launchProfile = 'packaged-product', fixture = false, ...rest} = {}) {
+    const
+        clock     = {ms: initialClock},
+        launchClk = createLaunchClock({bootEpochMs, uptimeMs: () => clock.ms}),
+        snapshots = [],
+        host      = await pinnedSetupHost({platform: 'linux', ...rest, now: launchClk.now, onPersistence: snapshot => snapshots.push(snapshot)}),
+        latestReceipt = ({firstPaint = null} = {}) => {
+            const last = snapshots.at(-1) ?? {};
+
+            return buildFirstPersistenceReceipt({
+                bootEpochMs  : launchClk.bootEpochMs,
+                candidate    : {digest: 'f'.repeat(64), electronVersion: '43.8.1', owners: {}, source: 'packaged'},
+                evaluation   : last.evaluation ?? null,
+                firstPaint,
+                fixture,
+                launchProfile,
+                machine      : collectMachineProvenance(),
+                record       : last.record ?? null,
+                refusalReason: last.refusalReason ?? null
+            })
+        };
+
+    return {...host, bootEpochMs: launchClk.bootEpochMs, clock, latestReceipt, snapshots}
+}
+
+async function prepareToVerify(run) {
+    await consented(run, null, null);
+
+    for (const effectId of ['write-secrets', 'write-env', 'compose-up', 'register-forge']) {
+        expect(rowOf(await run.broker.effect(trusted, {effectId}), effectId), effectId).toMatchObject({status: 'ok'})
+    }
+}
+
+test.describe('harness/setupBroker + readFirstPersistence over real pinned Brain verifyEffect.mjs', () => {
+    test('cold two-step verify reads T1 < T2 straight from the setup record, ignores skewed memory.at, and stays stable on repeat verify', async () => {
+        const run = await observedVerifyHost();
+
+        await prepareToVerify(run);
+
+        run.world.skewedTimestamp = '2020-01-01T00:00:00.000Z';
+        run.world.onAddMemory     = () => { run.clock.ms = 4200 };
+        run.world.recallLands     = false;
+
+        const first = await run.broker.effect(trusted, {effectId: 'verify'});
+
+        expect(Object.keys(first).sort()).toEqual(['evaluation', 'ok']);
+        expect(first.ok).toBe(true);
+        expect(rowOf(first, 'verify')).toMatchObject({status: 'pending'});
+        expect(run.latestReceipt({firstPaint: {firstPaintMs: 910}})).toMatchObject({
+            classification        : 'fresh',
+            coldWarmState         : 'cold',
+            firstPaintMs          : 910,
+            firstPersistMs        : 4200,
+            verifiedFirstPersistMs: null,
+            measured              : true,
+            verified              : false,
+            publishable           : false,
+            witness               : {planeMemoryAt: '2020-01-01T00:00:00.000Z'}
+        });
+
+        run.world.recallLands = true;
+        run.world.onRecall    = () => { run.clock.ms = 7900 };
+
+        const second = await run.broker.effect(trusted, {effectId: 'verify'});
+
+        expect(second.ok).toBe(true);
+        expect(rowOf(second, 'done')).toMatchObject({status: 'ok'});
+
+        const verified = run.latestReceipt({firstPaint: {firstPaintMs: 910}});
+
+        expect(verified).toMatchObject({
+            classification        : 'fresh',
+            coldWarmState         : 'cold',
+            doneStatus            : 'ok',
+            preset                : 'local-small',
+            firstPaintMs          : 910,
+            firstPersistMs        : 4200,
+            verifiedFirstPersistMs: 7900,
+            measured              : true,
+            verified              : true,
+            publishable           : true,
+            publishableUnmet      : [],
+            refusalReason         : null,
+            witness               : {memoryId: 'witness-1', planeMemoryAt: '2020-01-01T00:00:00.000Z', priorAttemptCount: 0}
+        });
+
+        // Repeat no-op verify leaves the record untouched and reads the identical timings
+        run.clock.ms = 12_000;
+        await run.broker.effect(trusted, {effectId: 'verify'});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'fresh',
+            firstPersistMs        : 4200,
+            verifiedFirstPersistMs: 7900,
+            publishable           : true
+        })
+    });
+
+    test('cross-launch resumed recall classifies resumed + warm, and a later launch over an accepted record classifies history-only', async () => {
+        const launch1 = await observedVerifyHost({bootEpochMs: 1_760_000_000_000});
+
+        await prepareToVerify(launch1);
+        launch1.world.onAddMemory = () => { launch1.clock.ms = 3000 };
+        launch1.world.recallLands = false;
+        expect((await launch1.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
+        expect(launch1.latestReceipt().firstPersistMs).toBe(3000);
+
+        // Launch 2 (+1h) resumes and lands recall only
+        const launch2 = await observedVerifyHost({
+            bootEpochMs : 1_760_003_600_000,
+            setupRoot   : launch1.setupRoot,
+            stateRoot   : launch1.stateRoot,
+            homeDir     : launch1.homeDir,
+            forge       : launch1.forge,
+            rows        : launch1.world.rows,
+            running     : true,
+            initialClock: 5500
+        });
+
+        launch2.world.recallLands = true;
+        expect((await launch2.broker.effect(trusted, {effectId: 'verify'})).ok).toBe(true);
+        expect(launch2.latestReceipt()).toMatchObject({
+            classification        : 'resumed',
+            coldWarmState         : 'warm',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            measured              : false,
+            verified              : false,
+            publishable           : false
+        });
+
+        // Launch 3 (+2h) evaluates the already-accepted record without writing
+        const launch3 = await observedVerifyHost({
+            bootEpochMs: 1_760_007_200_000,
+            setupRoot  : launch1.setupRoot,
+            stateRoot  : launch1.stateRoot,
+            homeDir    : launch1.homeDir,
+            forge      : launch1.forge,
+            rows       : launch1.world.rows,
+            running    : true
+        });
+
+        expect((await launch3.broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(launch1.world.rows).toHaveLength(1);
+        expect(launch3.latestReceipt()).toMatchObject({
+            classification        : 'history-only',
+            coldWarmState         : 'warm',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        })
+    });
+
+    test('dropped ack -> unreachable, readback adoption -> adopted, and a subsequent launch -> history-only (never adopted)', async () => {
+        const launch1 = await observedVerifyHost({bootEpochMs: 1_760_000_000_000});
+
+        await prepareToVerify(launch1);
+        launch1.world.dropAckAfterWrite = true;
+        launch1.world.onAddMemory       = () => { launch1.clock.ms = 3500 };
+
+        expect(rowOf(await launch1.broker.effect(trusted, {effectId: 'verify'}), 'verify')).toMatchObject({status: 'reconcile-required'});
+        expect(launch1.latestReceipt()).toMatchObject({
+            classification        : 'unreachable',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        });
+
+        // Launch 2 (+1h) adopts the row from readback and recalls it
+        const launch2 = await observedVerifyHost({
+            bootEpochMs : 1_760_003_600_000,
+            setupRoot   : launch1.setupRoot,
+            stateRoot   : launch1.stateRoot,
+            homeDir     : launch1.homeDir,
+            forge       : launch1.forge,
+            rows        : launch1.world.rows,
+            running     : true,
+            initialClock: 6200
+        });
+
+        launch2.world.recallLands = true;
+        expect(rowOf(await launch2.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
+        expect(launch2.latestReceipt()).toMatchObject({
+            classification        : 'adopted',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        });
+
+        // Launch 3 (+2h) reads that already-accepted adopted record: history-only MUST precede adopted
+        const launch3 = await observedVerifyHost({
+            bootEpochMs: 1_760_007_200_000,
+            setupRoot  : launch1.setupRoot,
+            stateRoot  : launch1.stateRoot,
+            homeDir    : launch1.homeDir,
+            forge      : launch1.forge,
+            rows       : launch1.world.rows,
+            running    : true
+        });
+
+        expect((await launch3.broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(readFirstPersistence(launch3.snapshots.at(-1).record, launch3.bootEpochMs)).toEqual({
+            classification        : 'history-only',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null
+        });
+        expect(launch3.latestReceipt()).toMatchObject({
+            classification        : 'history-only',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false
+        })
+    });
+
+    test('refused witness write recovers as fresh on explicit newAttempt: true with priorAttemptCount: 1', async () => {
+        const run = await observedVerifyHost();
+
+        await prepareToVerify(run);
+        run.world.refuseWrite = true;
+
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify'}), 'verify')).toMatchObject({status: 'failed', exits: ['new-attempt']});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'refused',
+            firstPersistMs        : null,
+            verifiedFirstPersistMs: null,
+            publishable           : false,
+            refusalReason         : expect.stringContaining('403')
+        });
+
+        run.world.refuseWrite = false;
+        run.world.recallLands = true;
+        run.world.onAddMemory = () => { run.clock.ms = 5100 };
+        run.world.onRecall    = () => { run.clock.ms = 5600 };
+
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify', newAttempt: true}), 'done')).toMatchObject({status: 'ok'});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'fresh',
+            firstPersistMs        : 5100,
+            verifiedFirstPersistMs: 5600,
+            measured              : true,
+            verified              : true,
+            publishable           : true,
+            refusalReason         : null,
+            witness               : {priorAttemptCount: 1}
+        })
+    });
+
+    test('pre-existing running plane is classified warm (never publishable) and untrusted senders never trigger onPersistence', async () => {
+        const
+            setupRoot  = tempDir(),
+            stateRoot  = tempDir(),
+            homeDir    = tempDir(),
+            envFile    = path.join(stateRoot, 'config', 'local-agent-os.env'),
+            secretsDir = path.join(stateRoot, 'secrets'),
+            recordsDir = path.join(stateRoot, 'wake-receiver-disabled', 'records'),
+            rosterDir  = path.join(stateRoot, 'tenant-family-roster');
+
+        mkdirSync(path.dirname(envFile), {recursive: true});
+        mkdirSync(secretsDir, {mode: 0o700, recursive: true});
+        mkdirSync(recordsDir, {mode: 0o700, recursive: true});
+        mkdirSync(rosterDir, {mode: 0o700, recursive: true});
+        writeFileSync(envFile, `NEO_PLANE_ID=neo-local-canonical\nNEO_WAKE_RECEIVER_RECORDS_HOST_DIR=${recordsDir}\nNEO_TENANT_FAMILY_ROSTER_HOST_DIR=${rosterDir}\n`, {mode: 0o600});
+
+        for (const name of ['fleet-plane-token', 'mcp-auth-token']) {
+            writeFileSync(path.join(secretsDir, name), `pre-existing ${name}`, {mode: 0o600})
+        }
+
+        const run = await observedVerifyHost({setupRoot, stateRoot, homeDir, running: true});
+
+        await expect(run.broker.evaluate({sender: 'forged'}, {})).rejects.toThrow('shell-setup-evaluate: untrusted sender');
+        await expect(run.broker.effect({sender: 'forged'}, {effectId: 'verify'})).rejects.toThrow('shell-setup-effect: untrusted sender');
+        expect(run.snapshots).toEqual([]);
+
+        await consented(run, null, null);
+        run.world.recallLands = true;
+        run.world.onAddMemory = () => { run.clock.ms = 2400 };
+        run.world.onRecall    = () => { run.clock.ms = 2900 };
+
+        expect(rowOf(await run.broker.effect(trusted, {effectId: 'verify'}), 'done')).toMatchObject({status: 'ok'});
+        expect(run.latestReceipt()).toMatchObject({
+            classification        : 'fresh',
+            coldWarmState         : 'warm',
+            firstPersistMs        : 2400,
+            verifiedFirstPersistMs: 2900,
+            measured              : true,
+            verified              : true,
+            publishable           : false
+        })
+    })
+});
+
+test.describe('harness/setupBroker — AC-2 packaged runtime forwarding & isolated staged Create', () => {
+    const
+        genId    = 'a'.repeat(64),
+        digest   = 'b'.repeat(64),
+        genDir   = `/owned/runtime/${genId}`,
+        genPin   = Object.freeze({
+            id           : genId,
+            directory    : genDir,
+            runtimeRoot  : `${genDir}/host.runtime/Contents/Resources/organism`,
+            executable   : `${genDir}/host.runtime/Contents/MacOS/Neo Harness`,
+            payloadDigest: digest
+        }),
+        validRuntime = Object.freeze({
+            runtimeRoot: genPin.runtimeRoot,
+            executable : genPin.executable,
+            generation : genPin,
+            env        : Object.freeze({ELECTRON_RUN_AS_NODE: '1'})
+        });
+
+    test('forwards packaged runtime verbatim into cli.hostLayout only when packaged and provided, and refuses incomplete packaged runtime inputs before writing on start-wake-receiver', async () => {
+        const
+            seenLayouts = [],
+            {modules}   = fakeModules();
+
+        modules.orchestration.EFFECT_ORDER = ['write-secrets', 'write-env', 'compose-up', 'register-forge', 'start-wake-receiver'];
+        modules.cli.hostLayout = options => {
+            seenLayouts.push(options);
+
+            return {envFile: path.join(options.stateRoot, 'config', 'local-agent-os.env'), secretsDir: path.join(options.stateRoot, 'secrets')}
+        };
+
+        const
+            setupRoot = tempDir(),
+            stateRoot = tempDir(),
+            homeDir   = tempDir(),
+            broker    = createSetupBroker({
+                configSourcePath: '/runtime/ai/configBase.mjs',
+                homeDir,
+                isTrustedSender : event => event === trusted,
+                loadModules     : async () => modules,
+                packaged        : true,
+                promptCredential: async () => null,
+                runtime         : validRuntime,
+                setupRoot,
+                stateRoot
+            });
+
+        expect((await broker.evaluate(trusted, {})).ok).toBe(true);
+        expect(seenLayouts.length).toBeGreaterThan(0);
+        expect(seenLayouts[0]).toEqual({
+            homeDir,
+            runtime  : validRuntime,
+            stateRoot
+        });
+
+        // Omitting runtime keeps hostLayout runtime-free for checkout/fixture callers.
+        seenLayouts.length = 0;
+        const noRuntimeBroker = createSetupBroker({
+            configSourcePath: '/runtime/ai/configBase.mjs',
+            homeDir,
+            isTrustedSender : event => event === trusted,
+            loadModules     : async () => modules,
+            packaged        : true,
+            promptCredential: async () => null,
+            setupRoot       : tempDir(),
+            stateRoot
+        });
+
+        expect((await noRuntimeBroker.evaluate(trusted, {})).ok).toBe(true);
+        expect(seenLayouts[0]).not.toHaveProperty('runtime');
+
+        // Incomplete packaged runtime inputs fail loud on start-wake-receiver BEFORE performEffects runs or writes anything.
+        const incompleteCases = [
+            ['empty object', {}, /runtimeRoot.*executable.*generation.*ELECTRON_RUN_AS_NODE/],
+            ['missing executable', {...validRuntime, executable: null}, /executable/],
+            ['missing generation', {...validRuntime, generation: null}, /generation/],
+            ['missing ELECTRON_RUN_AS_NODE', {...validRuntime, env: {}}, /ELECTRON_RUN_AS_NODE/],
+            ['mismatched generation executable', {...validRuntime, executable: `${genDir}/host.runtime/Contents/MacOS/Other`}, /disagrees with generation\.executable/]
+        ];
+
+        for (const [label, badRuntime, pattern] of incompleteCases) {
+            let performCalls = 0;
+
+            const guardedModules = {
+                ...modules,
+                orchestration: {
+                    ...modules.orchestration,
+                    performEffects: async (...args) => {
+                        performCalls++;
+
+                        return modules.orchestration.performEffects(...args)
+                    }
+                }
+            };
+            const
+                badSetupRoot = tempDir(),
+                badBroker    = createSetupBroker({
+                    configSourcePath: '/runtime/ai/configBase.mjs',
+                    homeDir,
+                    isTrustedSender : event => event === trusted,
+                    loadModules     : async () => guardedModules,
+                    packaged        : true,
+                    promptCredential: async () => null,
+                    runtime         : badRuntime,
+                    setupRoot       : badSetupRoot,
+                    stateRoot
+                });
+
+            const refused = await badBroker.effect(trusted, {effectId: 'start-wake-receiver'});
+
+            expect(refused.ok, label).toBe(false);
+            expect(refused.effectId, label).toBe('start-wake-receiver');
+            expect(refused.reason, label).toMatch(/^packaged-runtime-incomplete:/);
+            expect(refused.reason, label).toMatch(pattern);
+            expect(performCalls, `${label}: nothing executed`).toBe(0);
+            expect(readdirSync(badSetupRoot), `${label}: nothing written`).toEqual([])
+        }
+    });
+
+    test('isolated staged package Create (no checkout, no ambient system Node) emits a LaunchAgent plist that passes harness/wakeReceiver.mjs discovery cleanly', async () => {
+        const
+            root        = realpathSync(mkdtempSync(path.join(tmpdir(), 'packaged-create-e2e-'))),
+            productRoot = path.join(root, 'product'),
+            bundlePath  = path.join(root, 'Neo Harness.app'),
+            organismDir = path.join(bundlePath, 'Contents', 'Resources', 'organism'),
+            electronBin = path.join(bundlePath, 'Contents', 'MacOS', 'Neo Harness'),
+            runtimeDir  = path.join(root, 'userData', 'brain', 'runtime'),
+            setupRoot   = path.join(root, 'host-state', 'setup'),
+            stateRoot   = path.join(root, 'host-state'),
+            homeDir     = path.join(root, 'home');
+
+        try {
+            // Minimal product allowlist fixture so stageOwners stages the real Brain setup surface into an isolated bundle.
+            const specs = deriveCopySpecs();
+
+            specs.product.trees.forEach(tree => mkdirSync(path.join(productRoot, tree), {recursive: true}));
+            specs.product.files.forEach(file => {
+                mkdirSync(path.dirname(path.join(productRoot, file)), {recursive: true});
+                writeFileSync(path.join(productRoot, file), 'fixture', 'utf8')
+            });
+
+            stageOwners({roots: {brainRoot: BRAIN_ROOT, productRoot}, stageDir: organismDir});
+
+            // Self-contained staged organism metadata + minimal module stubs so imports resolve strictly inside the staged generation.
+            writeFileSync(path.join(organismDir, 'package.json'), JSON.stringify({name: 'neo-harness-organism', private: true, type: 'module'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'organism-build-info.json'), JSON.stringify({
+                electronVersion: '43.5.0',
+                owners         : {
+                    product: {revision: '1'.repeat(40)},
+                    brain  : {revision: '2'.repeat(40)},
+                    engine : {revision: '3'.repeat(40)}
+                }
+            }), 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'commander'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'commander', 'package.json'), JSON.stringify({name: 'commander', type: 'module', main: 'index.js'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'commander', 'index.js'), 'export class Command { name(){return this} description(){return this} option(){return this} parse(){return this} opts(){return {}} }\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'client'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'package.json'), JSON.stringify({name: '@modelcontextprotocol/sdk', type: 'module'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'client', 'index.js'), 'export class Client {}\n', 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'client', 'streamableHttp.js'), 'export class StreamableHTTPClientTransport {}\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'fs-extra'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'fs-extra', 'package.json'), JSON.stringify({name: 'fs-extra', type: 'module', main: 'index.js'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'fs-extra', 'index.js'), "import fs from 'node:fs/promises';\nexport default fs;\n", 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'better-sqlite3'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'better-sqlite3', 'package.json'), JSON.stringify({name: 'better-sqlite3', type: 'module', main: 'index.js'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'better-sqlite3', 'index.js'), 'export default class Database {}\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'protobufjs'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'protobufjs', 'package.json'), JSON.stringify({name: 'protobufjs', type: 'module'}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'protobufjs', 'minimal.js'), 'export default {};\n', 'utf8');
+            mkdirSync(path.join(organismDir, 'node_modules', 'dotenv'), {recursive: true});
+            writeFileSync(path.join(organismDir, 'node_modules', 'dotenv', 'package.json'), JSON.stringify({name: 'dotenv', type: 'module', exports: {'./config': './config.js'}}), 'utf8');
+            writeFileSync(path.join(organismDir, 'node_modules', 'dotenv', 'config.js'), 'export {};\n', 'utf8');
+            mkdirSync(path.dirname(electronBin), {recursive: true});
+            writeFileSync(electronBin, '#!/bin/sh\nexit 0\n', {mode: 0o755});
+
+            const generation = await materializeRuntimeGeneration({
+                bundlePath,
+                directory  : runtimeDir,
+                executable : electronBin,
+                probe      : () => ({
+                    arch           : process.arch,
+                    electronVersion: '43.5.0',
+                    launchProtocol : runtimeVerifier.LAUNCH_ADMISSION_PROTOCOL,
+                    moduleAbi      : process.versions.modules,
+                    nodeVersion    : process.versions.node,
+                    platform       : process.platform
+                }),
+                references : runtimeReferences,
+                runtimeRoot: organismDir,
+                verifier   : runtimeVerifier
+            });
+
+            // Remove the source bundle completely: Create must succeed solely from the sealed runtime generation.
+            rmSync(bundlePath, {force: true, recursive: true});
+
+            const
+                stagedModules           = await loadSetupModules({runtimeRoot: generation.runtimeRoot}),
+                {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(generation.runtimeRoot, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
+                wakeService             = {loaded: false, plistPath: null, running: false},
+                forge                   = {binding: null, state: 'absent'},
+                packagedRuntime         = {
+                    env        : {ELECTRON_RUN_AS_NODE: '1'},
+                    executable : generation.executable,
+                    generation,
+                    runtimeRoot: generation.runtimeRoot
+                };
+
+            let composeRecordsDir  = null,
+                composeUpSucceeded = false;
+
+            const
+                envRecordsDir = () => {
+                    try {
+                        const match = readFileSync(path.join(stateRoot, 'config', 'local-agent-os.env'), 'utf8')
+                            .match(/^NEO_WAKE_RECEIVER_RECORDS_HOST_DIR=(.+)$/m);
+
+                        return match ? path.resolve(match[1].trim()) : null
+                    } catch {
+                        return null
+                    }
+                },
+                run = async (command, args = []) => {
+                    if (args.includes(FORGE_CLI)) {
+                        const action = args[args.indexOf(FORGE_CLI) + 1];
+
+                        if (action === 'status') {
+                            return {stdout: JSON.stringify({ok: true, dataDir: '/app/.neo-ai-data', declared: FORGE_DECLARED, declaredReason: null, state: forge.state, reason: null, binding: forge.binding, tombstoned: false}), stderr: ''}
+                        }
+
+                        if (action === 'init') {
+                            forge.state = 'ok';
+                            return {stdout: JSON.stringify({ok: true, applied: true, version: 1}), stderr: ''}
+                        }
+
+                        if (action === 'register') {
+                            forge.binding = {authProvider: FORGE_DECLARED.authProvider, connectionId: 'forge-1'};
+                            return {stdout: JSON.stringify({ok: true, authProvider: FORGE_DECLARED.authProvider, connectionId: 'forge-1', endpoint: FORGE_DECLARED.endpoint}), stderr: ''}
+                        }
+                    }
+
+                    if (command === 'docker' && args[0] === 'ps' && args.includes('label=com.docker.compose.service=mc-server')) {
+                        return {stdout: composeUpSucceeded ? 'staged-mc-server\n' : '', stderr: ''}
+                    }
+
+                    if (command === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
+                        return {stdout: JSON.stringify(composeRecordsDir ? [{Destination: '/app/wake-receiver-records', Source: composeRecordsDir}] : []), stderr: ''}
+                    }
+
+                    if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
+                        composeUpSucceeded = true;
+                        composeRecordsDir  = envRecordsDir();
+                        return {stdout: '', stderr: ''}
+                    }
+
+                    if (command === 'launchctl') {
+                        if (args[0] === 'print') {
+                            if (!wakeService.loaded || !wakeService.plistPath) {
+                                throw new Error('Could not find service "com.neomjs.agent-os-wake" in domain')
+                            }
+
+                            const
+                                parsed   = parseLaunchAgentPlist(readFileSync(wakeService.plistPath, 'utf8'), {allowComments: false}),
+                                argLines = (parsed.ProgramArguments ?? []).map(arg => `\t\t${arg}`),
+                                envLines = Object.entries(parsed.EnvironmentVariables ?? {}).map(([key, value]) => `\t\t${key} => ${value}`);
+
+                            return {
+                                stdout: [
+                                    `\tstate = ${wakeService.running ? 'running' : 'not running'}`,
+                                    ...(wakeService.running ? ['\tpid = 4242'] : []),
+                                    `\tpath = ${wakeService.plistPath}`,
+                                    `\tprogram = ${parsed.ProgramArguments?.[0] ?? ''}`,
+                                    `\tworking directory = ${parsed.WorkingDirectory ?? ''}`,
+                                    '\targuments = {',
+                                    ...argLines,
+                                    '\t}',
+                                    '\tenvironment = {',
+                                    ...envLines,
+                                    '\t}'
+                                ].join('\n'),
+                                stderr: ''
+                            }
+                        }
+
+                        if (args[0] === 'bootstrap') {
+                            wakeService.loaded    = true;
+                            wakeService.running   = true;
+                            wakeService.plistPath = args[2] ?? wakeService.plistPath
+                        } else if (args[0] === 'bootout') {
+                            wakeService.loaded  = false;
+                            wakeService.running = false
+                        }
+                    }
+
+                    return {stdout: '', stderr: ''}
+                },
+                probe   = async () => ({...MACHINES.roomy, observed: {}, runningPlane: composeUpSucceeded ? {project: 'neo-local-agent-os'} : null}),
+                modules = {
+                    ...stagedModules,
+                    hostEffects: {
+                        ...stagedModules.hostEffects,
+                        createHost: options => stagedModules.hostEffects.createHost({
+                            ...options,
+                            platform             : () => 'darwin',
+                            probeWakeListener    : async ({host, port}) => wakeService.running
+                                ? {listening: true, reason: null, statusCode: 404, wakeReceiver: true}
+                                : {listening: false, reason: `connect ECONNREFUSED ${host}:${port}`, statusCode: null, wakeReceiver: false},
+                            run,
+                            wakeReadinessAttempts: 2,
+                            wakeReadinessDelayMs : 0
+                        })
+                    },
+                    probe: {...stagedModules.probe, probePlacement: probe},
+                    cli  : {
+                        ...stagedModules.cli,
+                        productionObservers: ({layout, host}) => stagedModules.cli.productionObservers({
+                            layout,
+                            host,
+                            healthcheck: async () => {
+                                if (!composeUpSucceeded) throw new Error('connect ECONNREFUSED 127.0.0.1:3102');
+
+                                return {plane: {dataRoot: layout.target.dataRoot, id: layout.target.planeId}, status: 'healthy'}
+                            },
+                            probe,
+                            validate: async ({preset}) => ({embedding: {dimension: preset.vectorDimension, ok: true}, provider: {ok: true}})
+                        })
+                    }
+                },
+                broker = createSetupBroker({
+                    configSourcePath: path.join(generation.runtimeRoot, CONFIG_SOURCE_PATH),
+                    homeDir,
+                    isTrustedSender : event => event === trusted,
+                    loadModules     : async () => modules,
+                    packaged        : true,
+                    promptCredential: async () => 'ghp_fixtureValueNeverReal0123456789',
+                    runtime         : packagedRuntime,
+                    setupRoot,
+                    stateRoot,
+                    verifyCredential: scriptedVerifyCredential
+                });
+
+            await consented({broker}, null, 'enabled');
+
+            for (const effectId of ['write-secrets', 'write-env', 'compose-up', 'register-forge', 'start-wake-receiver']) {
+                const reply = await broker.effect(trusted, {effectId});
+
+                expect(reply.ok, `${effectId}: ${reply.reason}`).toBe(true);
+                expect(rowOf(reply, effectId), effectId).toMatchObject({status: 'ok'})
+            }
+
+            const
+                plistPath   = path.join(homeDir, 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+                custodyPath = path.join(stateRoot, 'wake-receiver', 'setup-custody.json'),
+                emittedXml  = readFileSync(plistPath, 'utf8'),
+                parsedPlist = parseLaunchAgentPlist(emittedXml, {allowComments: false}),
+                custody     = JSON.parse(readFileSync(custodyPath, 'utf8'));
+
+            // Plist binds exclusively to the sealed packaged runtime generation (never ambient Node or a checkout).
+            expect(parsedPlist.ProgramArguments[0]).toBe(generation.executable);
+            expect(parsedPlist.ProgramArguments[0]).not.toBe(process.execPath);
+            expect(parsedPlist.ProgramArguments).toContain(`--neo-runtime-generation=${generation.directory}`);
+            expect(parsedPlist.WorkingDirectory).toBe(generation.runtimeRoot);
+            expect(parsedPlist.EnvironmentVariables.ELECTRON_RUN_AS_NODE).toBe('1');
+
+            // Custody records the sealed generation pin cleanly.
+            expect(custody.runtimeGeneration).toEqual(runtimeVerifier.runtimeGenerationPin(generation));
+            expect(custody.installState).toBe('active');
+
+            // harness/wakeReceiver.mjs discovers the emitted LaunchAgent cleanly on a Finder-style empty env.
+            expect(readReceiverLaunchAgent({plistPath})).toEqual({
+                manifest: path.join(stateRoot, 'wake-receiver', 'manifest.json'),
+                port    : 3199,
+                stateDir: path.join(stateRoot, 'wake-receiver')
+            });
+            expect(settleWakeReceiver({env: {}, planeBase: 'http://127.0.0.1:3102', plistPath})).toEqual({
+                base    : 'http://host.docker.internal:3199',
+                manifest: path.join(stateRoot, 'wake-receiver', 'manifest.json'),
+                origin  : 'launch-agent',
+                reason  : null,
+                stateDir: path.join(stateRoot, 'wake-receiver')
+            })
+        } finally {
+            await removeOwnedRuntimeTree(root)
+        }
+    });
+
+    test('harness/main.mjs forwards packaged setup runtime, a diagnostic run\'s root, and wake-receiver retention paths', () => {
+        const mainSource = readFileSync(fileURLToPath(new URL('../../../../harness/main.mjs', import.meta.url)), 'utf8');
+
+        expect(mainSource).toContain('buildPackagedSetupRuntime(launcherRuntime)');
+        expect(mainSource).toContain("...resolveSetupRoots({env: process.env, homeDir: app.getPath('home'), smokeRoot})");
+        expect(mainSource).toContain('wakeReceiverPlistPath');
+        expect(mainSource).toContain('wakeReceiverCustodyPath')
+    });
+
+    test('openDocker accepts only install and open, supplies the canonical download URL from main, and refuses invalid actions', async () => {
+        const
+            opened    = [],
+            {modules} = fakeModules(),
+            {broker}  = createBroker({
+                modules,
+                openDocker: async payload => {
+                    opened.push(payload);
+                    return {ok: true}
+                }
+            });
+
+        expect(await broker.openDocker(trusted, {action: 'install', url: 'https://evil.example/'})).toEqual({ok: true, action: 'install'});
+        expect(await broker.openDocker(trusted, {action: 'open'})).toEqual({ok: true, action: 'open'});
+        expect(opened).toEqual([
+            {action: 'install', url: dockerDesktopDownloadUrl},
+            {action: 'open',    url: dockerDesktopDownloadUrl}
+        ]);
+
+        const bad = await broker.openDocker(trusted, {action: 'shell'});
+
+        expect(bad).toEqual({ok: false, reason: "openDocker action must be 'install' or 'open'"});
+
+        const unwired = createBroker({modules}).broker;
+
+        expect((await unwired.openDocker(trusted, {action: 'open'})).reason).toMatch(/^open-docker-unavailable/)
+    });
+
+    test('probe classifies vmInfo failures through the pinned Brain describeUncertainty and returns docker: null only when Docker answers', async () => {
+        for (const [dockerError, expectedClass] of [
+            ['spawn docker ENOENT',                                                                          'docker-missing'],
+            ['Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 'docker-stopped'],
+            ['request returned 500 Internal Server Error for API route and version',                         'unreadable'],
+            ['Docker Desktop is unable to start',                                                            'unreadable'],
+            [null,                                                                                           null]
+        ]) {
+            const
+                run   = await pinnedSetupHost({machine: MACHINES.laptop, dockerError}),
+                reply = await run.broker.probe(trusted);
+
+            expect(reply.ok, String(dockerError)).toBe(true);
+            expect(reply.docker, String(dockerError)).toBe(expectedClass);
+            expect(reply.probe.observed.vmInfo, String(dockerError)).toBe(dockerError === null)
+        }
+    });
+
+    test('compose-up broker reply preserves the pinned Brain evaluation verbatim when Docker stops between questions and Start', async () => {
+        const stoppedRun = await pinnedSetupHost({machine: MACHINES.laptop});
+
+        await stoppedRun.broker.evaluate(trusted, {});
+        await stoppedRun.broker.credential(trusted, {stepId: 'plane-credential'});
+        await stoppedRun.broker.answer(trusted, {stepId: 'preset', answer: 'hosted'});
+        await stoppedRun.broker.credential(trusted, {stepId: 'provider-key'});
+        await stoppedRun.broker.answer(trusted, {stepId: 'desktop-wake', answer: 'enabled'});
+
+        expect(rowOf(await stoppedRun.broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
+        expect(rowOf(await stoppedRun.broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
+
+        stoppedRun.world.dockerError = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
+
+        const reply = await stoppedRun.broker.effect(trusted, {effectId: 'compose-up'});
+
+        expect(reply.ok).toBe(true);
+        expect(rowOf(reply, 'compose-up')).toMatchObject({status: 'failed'});
+        expect(rowOf(reply, 'compose-up').reason).toContain('docker-volume-query-failed')
+    })
+});
+
+test.describe('harness/setupBroker — credential validation in the prompt window, offline save, and automatic re-check on evaluate', () => {
+    /**
+     * @summary Minimal Electron BrowserWindow double that captures opened windows and sent IPC
+     * messages so real `createCredentialPrompt` and `createSetupBroker` run end-to-end together.
+     */
+    function fakeWindowKit() {
+        const windows = [];
+
+        class FakeWindow extends EventEmitter {
+            static fromWebContents() { return null }
+
+            constructor(options) {
+                super();
+                this.destroyed   = false;
+                this.options     = options;
+                this.webContents = Object.assign(new EventEmitter(), {
+                    ipc : new EventEmitter(),
+                    sent: [],
+                    paste() {},
+                    send(...args) { this.sent.push(args) }
+                });
+                windows.push(this)
+            }
+
+            destroy() { this.destroyed = true }
+            focus() {}
+            isDestroyed() { return this.destroyed }
+            loadURL() { return Promise.resolve() }
+            setContentSize() {}
+            show() {}
+        }
+
+        return {
+            prompt : createCredentialPrompt({BrowserWindow: FakeWindow, Menu: {}, preloadPath: '/shell/credentialPrompt.preload.cjs'}),
+            windows
+        }
+    }
+
+    async function waitForWindow(windows, index) {
+        for (let i = 0; i < 50 && !windows[index]; i++) {
+            await new Promise(resolve => setTimeout(resolve, 5))
+        }
+
+        return windows[index]
+    }
+
+    async function waitForErrorCount(win, count) {
+        for (let i = 0; i < 100 && win.webContents.sent.filter(([ch]) => ch === PROMPT_CHANNELS.error).length < count; i++) {
+            await new Promise(resolve => setTimeout(resolve, 5))
+        }
+    }
+
+    async function startStandIn(handler) {
+        const
+            requests = [],
+            server   = http.createServer((req, res) => {
+                requests.push({headers: {...req.headers}, method: req.method, url: req.url});
+                handler(req, res)
+            });
+
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+
+        const {port} = server.address();
+
+        return {
+            baseUrl : `http://127.0.0.1:${port}`,
+            close   : () => new Promise(resolve => server.close(resolve)),
+            requests
+        }
+    }
+
+    test('AC-1/AC-2/AC-3/AC-5: invalid GitHub token, GitLab token, and Gemini key stay open in the credential window and write nothing; valid ones close, save 0600 with zero sidecar files, and return verified metadata with zero secret leakage', async () => {
+        const
+            validGitHub = 'ghp_realLoopbackValidGitHubToken000111',
+            badGitHub   = 'ghp_realLoopbackMadeUpGitHubToken999',
+            gitlabToken = 'glpat-realLoopbackGitLabTokenNeverSent',
+            validGemini = 'AIzaSyRealLoopbackValidGeminiKey000111',
+            badGemini   = 'AIzaSyRealLoopbackBadGeminiKey999999',
+            standIn     = await startStandIn((req, res) => {
+                if (req.url === '/user') {
+                    if (req.headers.authorization === `Bearer ${validGitHub}`) {
+                        res.writeHead(200, {'content-type': 'application/json'});
+                        res.end(JSON.stringify({login: 'ada-owner'}));
+                        return
+                    }
+
+                    res.writeHead(401, {'content-type': 'application/json'});
+                    res.end(JSON.stringify({message: 'Bad credentials'}));
+                    return
+                }
+
+                if (req.url === '/v1beta/models?pageSize=1') {
+                    if (req.headers['x-goog-api-key'] === validGemini) {
+                        res.writeHead(200, {'content-type': 'application/json'});
+                        res.end(JSON.stringify({models: []}));
+                        return
+                    }
+
+                    res.writeHead(400, {'content-type': 'application/json'});
+                    res.end(JSON.stringify({error: {message: 'API key not valid'}}));
+                    return
+                }
+
+                res.writeHead(404);
+                res.end()
+            }),
+            kit         = fakeWindowKit(),
+            endpoints   = {gemini: `${standIn.baseUrl}/v1beta/models?pageSize=1`, github: `${standIn.baseUrl}/user`},
+            run         = await pinnedSetupHost({
+                machine         : MACHINES.laptop,
+                promptCredential: kit.prompt,
+                verifyCredential: options => verifySetupCredential({...options, endpoints})
+            });
+
+        try {
+            const first = await run.broker.evaluate(trusted, {});
+            const recordPath = first.evaluation.recordPath;
+
+            // 1. GitHub token: GitLab token rejects locally with zero network requests; bad GitHub token stays open, writes NO file and NO consent
+            const ghPending = run.broker.credential(trusted, {stepId: 'plane-credential'});
+            const ghWin     = await waitForWindow(kit.windows, 0);
+
+            ghWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, gitlabToken);
+            await waitForErrorCount(ghWin, 2);
+
+            expect(ghWin.destroyed, 'GitLab token keeps GitHub window open').toBe(false);
+            expect(ghWin.webContents.sent.at(-1)).toEqual([PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.gitlabTokenAsGitHub}]);
+            expect(standIn.requests, 'GitLab token is rejected locally with zero HTTP requests').toHaveLength(0);
+
+            ghWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, badGitHub);
+            await waitForErrorCount(ghWin, 4);
+
+            expect(ghWin.destroyed, 'bad GitHub token keeps window open').toBe(false);
+            expect(ghWin.webContents.sent.at(-1)).toEqual([PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.githubInvalid}]);
+            expect(existsSync(path.join(run.setupRoot, 'credentials', 'plane-credential')), 'no token file written').toBe(false);
+            expect(JSON.parse(readFileSync(recordPath, 'utf8')).consents).toEqual([]);
+
+            // Valid token submitted in the SAME open window -> settles verified with @login
+            ghWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, validGitHub);
+            const ghKept = await ghPending;
+
+            expect(ghKept.ok).toBe(true);
+            expect(ghWin.destroyed).toBe(true);
+            expect(statSync(ghKept.path).mode & 0o777).toBe(0o600);
+            expect(readFileSync(ghKept.path, 'utf8')).toBe(validGitHub);
+            expect(rowOf(ghKept, 'plane-credential').verification).toEqual({login: 'ada-owner', status: 'verified'});
+
+            // 2. Choose hosted preset, then Gemini key: forge token & invalid key stay open, valid key saves
+            expect((await run.broker.answer(trusted, {stepId: 'preset', answer: 'hosted'})).ok).toBe(true);
+
+            const gemPending = run.broker.credential(trusted, {stepId: 'provider-key'});
+            const gemWin     = await waitForWindow(kit.windows, 1);
+
+            // Forge token rejected inside window without touching Gemini
+            const beforeForgeRequests = standIn.requests.length;
+
+            gemWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, validGitHub);
+            await waitForErrorCount(gemWin, 2);
+            expect(gemWin.destroyed).toBe(false);
+            expect(gemWin.webContents.sent.at(-1)).toEqual([PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.forgeTokenAsKey}]);
+            expect(standIn.requests.length, 'forge token never sent to Gemini').toBe(beforeForgeRequests);
+
+            // Made-up Gemini key rejected inside window, no file written
+            gemWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, badGemini);
+            await waitForErrorCount(gemWin, 4);
+            expect(gemWin.destroyed).toBe(false);
+            expect(gemWin.webContents.sent.at(-1)).toEqual([PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.geminiInvalid}]);
+            expect(existsSync(path.join(run.setupRoot, 'credentials', 'provider-key'))).toBe(false);
+
+            // Valid Gemini key accepted and saved 0600
+            gemWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, validGemini);
+            const gemKept = await gemPending;
+
+            expect(gemKept.ok).toBe(true);
+            expect(gemWin.destroyed).toBe(true);
+            expect(statSync(gemKept.path).mode & 0o777).toBe(0o600);
+            expect(rowOf(gemKept, 'provider-key').verification).toEqual({login: null, status: 'verified'});
+            expect(rowOf(gemKept, 'plane-credential').verification).toEqual({login: 'ada-owner', status: 'verified'});
+
+            // No .meta.json sidecar files are created beside stored credentials
+            expect(readdirSync(path.join(run.setupRoot, 'credentials')).sort()).toEqual(['plane-credential', 'provider-key']);
+
+            // AC-5: zero secret leakage across IPC payloads, setup record, and HTTP URLs
+            const
+                recordText  = readFileSync(recordPath, 'utf8'),
+                allSurfaces = [
+                    JSON.stringify(ghKept),
+                    JSON.stringify(gemKept),
+                    recordText,
+                    JSON.stringify(ghWin.webContents.sent),
+                    JSON.stringify(gemWin.webContents.sent),
+                    ...standIn.requests.map(req => req.url)
+                ].join('\n');
+
+            for (const secret of [validGitHub, badGitHub, gitlabToken, validGemini, badGemini]) {
+                expect(allSurfaces, `secret must never leak: ${secret}`).not.toContain(secret)
+            }
+
+            expect(standIn.requests.filter(req => req.url.includes('v1beta/models')).every(req => !req.url.includes('key='))).toBe(true)
+        } finally {
+            await standIn.close()
+        }
+    });
+
+    test('AC-4: in-memory verdict cache holds verified until file changes, enforces 60s retry cooldown on unverified, checks once on fresh broker start, and writes zero .meta.json files', async () => {
+        const
+            validGitHub = 'ghp_offlineThenOnlineGitHubToken0001',
+            validGemini = 'AIzaSyOfflineThenOnlineGeminiKey0001',
+            closedSrv   = http.createServer();
+
+        await new Promise(resolve => closedSrv.listen(0, '127.0.0.1', resolve));
+
+        const closedPort = closedSrv.address().port;
+
+        await new Promise(resolve => closedSrv.close(resolve));
+
+        let clock     = 1_700_000_000_000,
+            endpoints = {
+                gemini: `http://127.0.0.1:${closedPort}/v1beta/models?pageSize=1`,
+                github: `http://127.0.0.1:${closedPort}/user`
+            };
+
+        const
+            now     = () => clock,
+            prompts = [validGitHub, validGemini],
+            run     = await pinnedSetupHost({
+                machine         : MACHINES.laptop,
+                now,
+                promptCredential: async () => prompts.shift(),
+                verifyCredential: options => verifySetupCredential({...options, endpoints})
+            });
+
+        await run.broker.evaluate(trusted, {});
+        expect((await run.broker.answer(trusted, {stepId: 'preset', answer: 'hosted'})).ok).toBe(true);
+
+        const ghOffline  = await run.broker.credential(trusted, {stepId: 'plane-credential'});
+        const gemOffline = await run.broker.credential(trusted, {stepId: 'provider-key'});
+
+        expect(ghOffline.ok).toBe(true);
+        expect(gemOffline.ok).toBe(true);
+        expect(rowOf(ghOffline, 'plane-credential').verification).toEqual({login: null, status: 'unverified'});
+        expect(rowOf(gemOffline, 'provider-key').verification).toEqual({login: null, status: 'unverified'});
+        expect(statSync(ghOffline.path).mode & 0o777).toBe(0o600);
+        expect(statSync(gemOffline.path).mode & 0o777).toBe(0o600);
+
+        // Come back online with a real loopback server
+        const online = await startStandIn((req, res) => {
+            if (req.url === '/user' && req.headers.authorization === `Bearer ${validGitHub}`) {
+                res.writeHead(200, {'content-type': 'application/json'});
+                res.end(JSON.stringify({login: 'offline-recovered'}));
+                return
+            }
+
+            if (req.url === '/v1beta/models?pageSize=1' && req.headers['x-goog-api-key'] === validGemini) {
+                res.writeHead(200, {'content-type': 'application/json'});
+                res.end(JSON.stringify({models: []}));
+                return
+            }
+
+            res.writeHead(401);
+            res.end()
+        });
+
+        try {
+            endpoints = {
+                gemini: `${online.baseUrl}/v1beta/models?pageSize=1`,
+                github: `${online.baseUrl}/user`
+            };
+
+            // Under the 60s cooldown, repeated evaluations reuse cached `unverified` with zero network calls
+            clock += VERIFY_RETRY_COOLDOWN_MS - 1;
+            const cooled = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(cooled, 'plane-credential').verification).toEqual({login: null, status: 'unverified'});
+            expect(rowOf(cooled, 'provider-key').verification).toEqual({login: null, status: 'unverified'});
+            expect(online.requests, 'no network request before 60s retry cooldown').toHaveLength(0);
+
+            // At 60s elapsed, both credentials re-check once and flip to verified
+            clock += 1;
+            const rechecked = await run.broker.evaluate(trusted, {});
+
+            expect(rechecked.ok).toBe(true);
+            expect(rowOf(rechecked, 'plane-credential').verification).toEqual({login: 'offline-recovered', status: 'verified'});
+            expect(rowOf(rechecked, 'provider-key').verification).toEqual({login: null, status: 'verified'});
+            expect(online.requests.map(req => req.url).sort()).toEqual(['/user', '/v1beta/models?pageSize=1']);
+            expect(JSON.stringify(rechecked)).not.toContain(validGitHub);
+            expect(JSON.stringify(rechecked)).not.toContain(validGemini);
+
+            // Verified verdicts hold across arbitrary elapsed time with zero extra HTTP requests while files stay unchanged
+            clock += 10 * VERIFY_RETRY_COOLDOWN_MS;
+            const cached = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(cached, 'plane-credential').verification).toEqual({login: 'offline-recovered', status: 'verified'});
+            expect(rowOf(cached, 'provider-key').verification).toEqual({login: null, status: 'verified'});
+            expect(online.requests, 'verified credentials stay cached while mtimeMs is unchanged').toHaveLength(2);
+
+            // Changing the file's mtimeMs invalidates that step's cached verdict and re-checks it once
+            const nextMtime = new Date(statSync(ghOffline.path).mtimeMs + 2_000);
+
+            utimesSync(ghOffline.path, nextMtime, nextMtime);
+            await run.broker.evaluate(trusted, {});
+            expect(online.requests.slice(2).map(req => req.url)).toEqual(['/user']);
+
+            // A fresh broker instance (second start of the app) checks each credential once, then caches
+            const restarted = await pinnedSetupHost({
+                homeDir         : run.homeDir,
+                machine         : MACHINES.laptop,
+                now,
+                setupRoot       : run.setupRoot,
+                stateRoot       : run.stateRoot,
+                verifyCredential: options => verifySetupCredential({...options, endpoints})
+            });
+
+            const afterRestart = await restarted.broker.evaluate(trusted, {});
+
+            expect(rowOf(afterRestart, 'plane-credential').verification).toEqual({login: 'offline-recovered', status: 'verified'});
+            expect(rowOf(afterRestart, 'provider-key').verification).toEqual({login: null, status: 'verified'});
+            expect(online.requests, 'fresh broker checks once per credential').toHaveLength(5);
+
+            await restarted.broker.evaluate(trusted, {});
+            expect(online.requests, 'second evaluate on fresh broker hits in-memory cache').toHaveLength(5);
+            expect(readdirSync(path.join(run.setupRoot, 'credentials')).sort(), 'zero .meta.json files on disk').toEqual(['plane-credential', 'provider-key'])
+        } finally {
+            await online.close()
+        }
+    });
+
+    test('AC-4 negative reconnect: an offline-saved bad token flips to invalid after 60s cooldown and stays throttled between retries', async () => {
+        const
+            badGitHub = 'ghp_savedOfflineBadToken000000',
+            server    = await startStandIn((req, res) => {
+                res.writeHead(401, {'content-type': 'application/json'});
+                res.end(JSON.stringify({message: 'Bad credentials'}))
+            });
+
+        try {
+            let clock   = 1_700_000_000_000,
+                offline = true;
+
+            const run = await pinnedSetupHost({
+                machine         : MACHINES.laptop,
+                now             : () => clock,
+                promptCredential: async () => badGitHub,
+                verifyCredential: options => offline
+                    ? Promise.resolve({login: null, message: null, status: 'unverified'})
+                    : verifySetupCredential({...options, endpoints: {github: `${server.baseUrl}/user`}})
+            });
+
+            await run.broker.evaluate(trusted, {});
+
+            const saved = await run.broker.credential(trusted, {stepId: 'plane-credential'});
+
+            expect(saved.ok).toBe(true);
+            expect(rowOf(saved, 'plane-credential').verification).toEqual({login: null, status: 'unverified'});
+
+            offline = false;
+
+            // Immediate evaluation before 60s does not hit GitHub
+            const beforeCooldown = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(beforeCooldown, 'plane-credential').verification).toEqual({login: null, status: 'unverified'});
+            expect(server.requests).toHaveLength(0);
+
+            // Once 60s pass, the bad token is checked once and flips to invalid
+            clock += VERIFY_RETRY_COOLDOWN_MS;
+            const rechecked = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(rechecked, 'plane-credential').verification).toEqual({login: null, status: 'invalid'});
+            expect(server.requests).toHaveLength(1);
+            expect(JSON.stringify(rechecked)).not.toContain(badGitHub);
+
+            // Immediate re-evaluation while invalid stays throttled under the 60s cooldown
+            clock += VERIFY_RETRY_COOLDOWN_MS - 1;
+            const throttled = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(throttled, 'plane-credential').verification).toEqual({login: null, status: 'invalid'});
+            expect(server.requests, 'invalid verdict is not re-probed before 60s').toHaveLength(1);
+
+            // After another 60s, it re-checks once
+            clock += 1;
+            const retried = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(retried, 'plane-credential').verification).toEqual({login: null, status: 'invalid'});
+            expect(server.requests).toHaveLength(2);
+            expect(readdirSync(path.join(run.setupRoot, 'credentials'))).toEqual(['plane-credential'])
+        } finally {
+            await server.close()
+        }
     })
 });

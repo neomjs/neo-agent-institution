@@ -203,7 +203,7 @@ test.describe('FleetCockpit — the perspectives drawer\'s verbs through the rea
         expect(cockpit.activatePerspective('Legacy')).toBeInstanceOf(Promise);
         expect(cockpit.presetError, 'the apply is not refused').toBeNull();
         expect(cockpit.dockModel.items.goldenPathGraph).toBeUndefined();
-        expect(cockpit.dockModel.nodes['stream-tabs'].items).toEqual(['stream', 'tasks', 'memories', 'operator', 'catchUp', 'goldenPath'])
+        expect(cockpit.dockModel.nodes['stream-tabs'].items).toEqual(['stream', 'tasks', 'conversation', 'memories', 'operator', 'catchUp', 'goldenPath'])
     });
 
     for (const closable of [true, undefined]) {

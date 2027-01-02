@@ -5,7 +5,11 @@ import {tmpdir}                         from 'node:os';
 import path                             from 'node:path';
 import {startBrainChild}                from '../../../../harness/brain.mjs';
 import {
+    WAKE_RECEIVER_CUSTODY_FILE,
+    createWakeReceiverCustody,
+    inspectWakeReceiverRuntimeReferences,
     readReceiverLaunchAgent,
+    readReceiverLaunchAgentRuntime,
     settleWakeReceiver,
     wakeReceiverEnv
 } from '../../../../harness/wakeReceiver.mjs';
@@ -233,4 +237,205 @@ test.describe('harness/wakeReceiver — the host receiver the installed Fleet ar
             }
         }
     });
+
+    test('readReceiverLaunchAgentRuntime and inspectWakeReceiverRuntimeReferences reuse strict plist parsing and fail safe on malformed or symlinked files', () => {
+        const
+            dir        = mkdtempSync(path.join(tmpdir(), 'wake-receiver-rt-')),
+            genId      = 'a'.repeat(64),
+            genDir     = path.join(dir, 'runtime', genId),
+            runtimeDir = path.join(genDir, 'host.runtime', 'Contents', 'Resources', 'organism'),
+            execPath   = path.join(genDir, 'host.runtime', 'Contents', 'MacOS', 'Neo Harness'),
+            plistPath  = path.join(dir, 'com.neomjs.agent-os-wake.plist'),
+            custodyPath = path.join(dir, WAKE_RECEIVER_CUSTODY_FILE),
+            packagedXml = [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+                '<plist version="1.0">',
+                '<dict>',
+                '\t<key>Label</key><string>com.neomjs.agent-os-wake</string>',
+                '\t<key>WorkingDirectory</key><string>' + runtimeDir + '</string>',
+                '\t<key>ProgramArguments</key>',
+                '\t<array>',
+                `\t\t<string>${execPath}</string>`,
+                '\t\t<string>ai/daemons/wake/receiver.mjs</string>',
+                `\t\t<string>--manifest</string><string>${MANIFEST}</string>`,
+                '\t\t<string>--state-dir</string><string>/tmp/wake/state</string>',
+                '\t\t<string>--port</string><string>3199</string>',
+                `\t\t<string>--neo-runtime-generation=${genDir}</string>`,
+                '\t</array>',
+                '</dict>',
+                '</plist>'
+            ].join('\n');
+
+        // Absent files -> observed empty references.
+        expect(readReceiverLaunchAgentRuntime({plistPath})).toBeNull();
+        expect(inspectWakeReceiverRuntimeReferences({plistPath, custodyPath})).toEqual({
+            state     : 'observed',
+            reason    : null,
+            references: []
+        });
+
+        writeFileSync(plistPath, packagedXml, 'utf8');
+        expect(readReceiverLaunchAgentRuntime({plistPath})).toEqual({
+            executable         : execPath,
+            entrypoint         : path.join(runtimeDir, 'ai/daemons/wake/receiver.mjs'),
+            workingDirectory   : runtimeDir,
+            generationDirectory: genDir
+        });
+
+        const observed = inspectWakeReceiverRuntimeReferences({plistPath, custodyPath});
+        const realDir  = fs.realpathSync(dir);
+
+        expect(observed.state).toBe('observed');
+        expect(observed.references).toEqual([{
+            source             : 'launch-agent',
+            pin                : null,
+            generationDirectory: path.join(realDir, 'runtime', genId),
+            runtimeRoot        : path.join(realDir, 'runtime', genId, 'host.runtime', 'Contents', 'Resources', 'organism'),
+            executable         : path.join(realDir, 'runtime', genId, 'host.runtime', 'Contents', 'MacOS', 'Neo Harness'),
+            entrypoint         : path.join(realDir, 'runtime', genId, 'host.runtime', 'Contents', 'Resources', 'organism', 'ai/daemons/wake/receiver.mjs')
+        }]);
+
+        // Corrupt custody keeps launch-agent positive holder while marking state unknown.
+        writeFileSync(custodyPath, '{not json', 'utf8');
+        const partial = inspectWakeReceiverRuntimeReferences({plistPath, custodyPath});
+
+        expect(partial.state).toBe('unknown');
+        expect(partial.reason).toContain('setup-custody');
+        expect(partial.references).toHaveLength(1);
+        expect(partial.references[0].source).toBe('launch-agent');
+
+        // Missing paths fail safe.
+        expect(inspectWakeReceiverRuntimeReferences({plistPath: null, custodyPath})).toEqual({
+            state     : 'unknown',
+            reason    : 'wake-receiver-paths-missing',
+            references: []
+        });
+    });
+});
+
+test.describe('harness/wakeReceiver — the running Fleet follows a receiver that arrives later', () => {
+    const ARMED = {NEO_WAKE_RECEIVER_BASE: SETTLED.base, NEO_WAKE_RECEIVER_MANIFEST: SETTLED.manifest, NEO_WAKE_RECEIVER_STATE_DIR: SETTLED.stateDir};
+
+    /**
+     * @summary A shell whose restart keeps the order of the real one: stop the child, start the next one with its
+     * environment, wait until it answers. `host.receiver` is what the host declares now, `children` the environment
+     * each child was started with. `owned: false` is a shell without a Fleet child of its own.
+     */
+    function createShell({booted = async () => {}, owned = true, ready = null, receiver = DECLINED, stop = null} = {}) {
+        const
+            children = [],
+            host     = {owned, receiver},
+            settled  = [],
+            start    = () => children.push(custody.env()),
+            custody  = createWakeReceiverCustody({
+                booted,
+                onSettled   : value => settled.push(value.origin + ':' + Boolean(value.base)),
+                restartFleet: async () => {
+                    if (!host.owned) return false;
+
+                    await stop?.();
+                    start();
+                    await ready?.();
+                    return true
+                },
+                settle: () => host.receiver
+            });
+
+        return {children, custody, host, settled, start}
+    }
+
+    test('a receiver installed after the boot reaches the Fleet by one restart, all three values together', async () => {
+        const {children, custody, host, settled, start} = createShell();
+
+        start();
+        expect(children[0].NEO_WAKE_RECEIVER_BASE).toBe('');
+
+        host.receiver = SETTLED;
+        expect(await custody.refresh()).toBe(true);
+        expect(children.slice(1)).toEqual([ARMED]);
+
+        expect(await custody.refresh(), 'the second look finds nothing new').toBe(false);
+        expect(children).toHaveLength(2);
+        expect(settled).toEqual(['launch-agent:false', 'launch-agent:true'])
+    });
+
+    test('a child that starts later reads the declaration itself, so no restart follows', async () => {
+        let boot;
+
+        const {children, custody, host, start} = createShell({booted: () => new Promise(resolve => boot = resolve)});
+
+        host.receiver = SETTLED;
+
+        const refreshed = custody.refresh();
+
+        // the boot that is still running starts its child now
+        start();
+        boot();
+
+        expect(await refreshed).toBe(false);
+        expect(children).toEqual([ARMED])
+    });
+
+    test('another reason with the same values is no change', async () => {
+        const {children, custody, host} = createShell();
+
+        host.receiver = {...DECLINED, origin: 'none', reason: 'no receiver on this host'};
+        expect(await custody.refresh()).toBe(false);
+        expect(children).toEqual([])
+    });
+
+    test('overlapping calls share one restart, and a change that lands behind it gets its own', async () => {
+        const
+            NEXT                      = {...SETTLED, base: 'http://host.docker.internal:3299'},
+            {children, custody, host} = createShell({ready: () => {
+                // the host moves its receiver just after the first new child has read it
+                if (children.length === 1) {
+                    host.receiver = NEXT;
+                    custody.refresh()
+                }
+            }});
+
+        host.receiver = SETTLED;
+
+        const [first, second] = [custody.refresh(), custody.refresh()];
+
+        expect(second).toBe(first);
+        await first;
+        expect(children.map(env => env.NEO_WAKE_RECEIVER_BASE)).toEqual([SETTLED.base, NEXT.base])
+    });
+
+    for (const step of ['stop', 'ready']) {
+        test(`a restart that fails at "${step}" reaches the caller, and the next look tries again`, async () => {
+            let fail = true;
+
+            const {children, custody, host} = createShell({[step]: async () => {
+                if (fail) throw new Error(`the Fleet failed at ${step}`)
+            }});
+
+            host.receiver = SETTLED;
+            await expect(custody.refresh()).rejects.toThrow(`the Fleet failed at ${step}`);
+
+            fail = false;
+            expect(await custody.refresh()).toBe(true);
+            expect(children.at(-1)).toEqual(ARMED);
+            expect(await custody.refresh(), 'and then it is settled').toBe(false)
+        })
+    }
+
+    test('a shell without a Fleet child of its own restarts nothing and reports nothing, until a boot starts one', async () => {
+        const {children, custody, host, settled, start} = createShell({owned: false});
+
+        host.receiver = SETTLED;
+        expect(await custody.refresh()).toBe(false);
+        expect(await custody.refresh()).toBe(false);
+        expect(children).toEqual([]);
+        expect(settled).toEqual(['launch-agent:false']);
+
+        host.owned = true;
+        start();
+        expect(children).toEqual([ARMED]);
+        expect(settled).toEqual(['launch-agent:false', 'launch-agent:true']);
+        expect(await custody.refresh()).toBe(false)
+    })
 });

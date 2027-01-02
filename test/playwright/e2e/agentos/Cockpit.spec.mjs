@@ -15,6 +15,24 @@ import {sampleOpenWork, sampleRoster}                                      from 
 test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
     test.setTimeout(120000);
 
+    test('Start fleet is quiet until the roster has answered, then it follows the plan', async ({page}) => {
+        const start = page.locator('.fm-fleet-start');
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(start).toBeVisible({timeout: 60000});
+
+        await expect(start).toHaveClass(/is-idle/);
+        await expect(start).toHaveAttribute('title', /roster has not answered/);
+
+        // One agent that is off and may be started: now there is something to do
+        const runtime = {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'wired'};
+
+        await landFleetRoster(page, [{...sampleRoster[0], sources: {runtime}, state: 'off'}]);
+        await expect(start).toHaveText('Start fleet · 1');
+        await expect(start).not.toHaveClass(/is-idle/);
+        await expect(start).not.toHaveAttribute('title', /./)
+    });
+
     test('boots to the Fleet cockpit default; the retired Control surface is gone; Accounts reachable via the rail', async ({page}) => {
         await page.goto('/apps/agentos/index.html');
 
@@ -41,6 +59,42 @@ test.describe('AgentOS harness shell — left-rail keeper-view nav', () => {
         await page.locator('.agent-shell').getByText('Accounts', {exact: true}).click();
         await expect(page.locator('.agent-panel-accounts .fm-add-agent-form')).toBeVisible({timeout: 30000});
         await expect(page.locator('.agent-panel-accounts .fm-accounts-empty')).toContainText('The Fleet has not answered yet')
+    });
+
+    test('all eleven sample fleet avatars load with GitHub blocked', async ({page}) => {
+        await page.context().route('https://github.com/**', route => route.abort());
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+        await landFleetSample(page);
+
+        const avatars = page.locator('.fm-agent-card img.fm-card-avatar');
+
+        await expect(avatars).toHaveCount(11);
+        await expect.poll(() => avatars.evaluateAll(images => images.filter(image => image.naturalWidth > 0).length)).toBe(11)
+    });
+
+    test('a missing sample fleet avatar fails before reaching GitHub', async ({page}) => {
+        const
+            escaped = [],
+            url     = 'https://github.com/neo-missing-fixture.png?size=80';
+
+        await page.context().route('https://github.com/**', route => {
+            escaped.push(route.request().url());
+            return route.abort()
+        });
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+        await landFleetSample(page);
+
+        const loaded = await page.evaluate(async src => {
+            const image = new Image();
+
+            image.src = src;
+            return image.decode().then(() => true, () => false)
+        }, url);
+
+        expect(loaded).toBe(false);
+        expect(escaped).not.toContain(url)
     });
 
     test('the sample fleet renders calm — zero per-card source alarms (#17210)', async ({page}) => {

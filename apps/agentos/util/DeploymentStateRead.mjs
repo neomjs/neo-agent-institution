@@ -1,6 +1,7 @@
 import Base                         from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 import FleetAdmission               from './FleetAdmission.mjs';
 import SpineBanner                  from './SpineBanner.mjs';
+import TargetBinding                from './TargetBinding.mjs';
 import {FLEET_WIRE_RESPONSE_STATES} from '../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 /**
@@ -273,8 +274,8 @@ class DeploymentStateRead extends Base {
     static async load(owner) {
         const
             {bridge}   = owner,
-            generation = ++owner.deploymentStateReadGeneration,
-            profileId  = bridge?.profileId ?? null;
+            profileId  = TargetBinding.bindPlaneReads(owner, bridge),
+            generation = ++owner.deploymentStateReadGeneration;
 
         if (typeof bridge?.fleetDeploymentState !== 'function') {
             owner.publishConnection('system');

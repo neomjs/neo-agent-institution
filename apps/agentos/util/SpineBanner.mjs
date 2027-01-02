@@ -92,6 +92,23 @@ function reasonFor(surfaces, state) {
 const DAEMON_FAULT_STATES = Object.freeze(['degraded', 'stopped']);
 
 /**
+ * A reason the visible line may show: plain words, such as `fleet: exit code 1`. An address, a path, a class
+ * name and a setting need a dot, a slash, a colon without a space or a capital inside a word. None of those match.
+ * @type {RegExp}
+ */
+const PLAIN_REASON = /^(?!.*[a-z][A-Z])(?:[\p{L}\d' ,()-]|: )+$/u;
+
+/**
+ * @summary Returns the reason when it reads as plain words, or `null` when it is technical.
+ * @param {String|null} reason
+ * @returns {String|null}
+ * @private
+ */
+function visibleReason(reason) {
+    return reason && PLAIN_REASON.test(reason) ? reason : null
+}
+
+/**
  * The refusals the shell tells apart by asking the plane — at boot (`harness/brain.mjs`
  * `typePlaneRefusal`) and, for the credential's own two, while it runs (`verifyPlane()`): each one's
  * pill word, its action, and its title's lead, which is the connect card's sentence for that answer
@@ -113,6 +130,12 @@ const PLANE_REFUSALS = Object.freeze({
  * @type {Number}
  */
 const PLANE_SILENT_SECONDS = 180;
+
+/**
+ * How long a stored plane is silent at boot before the `plane-starting` pill blames a Docker that isn't running.
+ * @type {Number}
+ */
+const DOCKER_DOWN_SECONDS = 60;
 
 /**
  * Maximum duration (in ms) for a plane outage that opens and closes within one cockpit refresh
@@ -180,20 +203,31 @@ function coldFallbackFor(transport) {
         }
 
         if (transport.reason === 'plane-starting') {
-            if (seconds >= PLANE_SILENT_SECONDS) {
-                const minutes = Math.floor(seconds / 60);
+            const
+                silent = seconds >= PLANE_SILENT_SECONDS,
+                waited = silent ? `${Math.floor(seconds / 60)} min` : `${seconds} s`;
 
+            // at login Docker itself needs up to a minute, and until then "starting" is the true word
+            if (transport.docker === false && seconds >= DOCKER_DOWN_SECONDS) {
                 return {
                     cause: null,
-                    lead : `Your Agent OS has not answered for ${minutes} min. Start it, or connect to another; the Fleet joins by itself when it answers.`,
-                    text : `Agent OS not answering · ${minutes} min`
+                    lead : 'Docker is not running on this machine, and a local Agent OS needs it. Start Docker; the Fleet joins by itself.',
+                    text : `Docker not running · ${waited}`
+                }
+            }
+
+            if (silent) {
+                return {
+                    cause: null,
+                    lead : `Your Agent OS has not answered for ${waited}. Start it, or connect to another; the Fleet joins by itself when it answers.`,
+                    text : `Agent OS not answering · ${waited}`
                 }
             }
 
             return {
                 cause: null,
                 lead : `Your Agent OS has not answered yet. The Fleet joins by itself when it does.${longer}`,
-                text : `Agent OS starting · ${seconds} s`
+                text : `Agent OS starting · ${waited}`
             }
         }
 
@@ -319,7 +353,7 @@ class SpineBanner extends Base {
      *     `'running'|'degraded'|'stopped'`, with the diagnosis pointer as its reason. Optional — a caller
      *     that has not pulled daemon truth passes nothing rather than guessing `running`.
      * @param {{cause: ?String}} [options.plane] The shell's answer, while it runs, on the PAT it launched
-     *     with (`plane-credential-refused`, `plane-identity-changed`); optional.
+     *     with (`plane-credential-refused`, `plane-identity-changed`, `plane-unreachable`); optional.
      * @param {Object|null} [options.outage] A recovered short plane outage (`<= 60 s`) between reads
      *     `{startedAt, recoveredAt, reason, locale?, timeZone?, now?}`; optional.
      * @param {Object|null} [options.transport] The shell transport-boot fact (see {@link coldFallbackFor}).
@@ -363,7 +397,7 @@ class SpineBanner extends Base {
         }
 
         // Runtime credential refusals require operator Connect, so they wear the cold tone even over last-known rows.
-        if (Object.hasOwn(PLANE_REFUSALS, plane?.cause ?? '')) {
+        if (plane?.cause !== 'plane-unreachable' && Object.hasOwn(PLANE_REFUSALS, plane?.cause ?? '')) {
             const {action, lead, text} = PLANE_REFUSALS[plane.cause];
 
             return verdict('cold', text, lead, null, action)
@@ -417,7 +451,9 @@ class SpineBanner extends Base {
             // look rather than what to run: unlike the fleet server there is no single restart verb
             // that is right for every daemon, and printing a confident wrong command is worse than
             // pointing at the surface that knows which daemon died.
-            return verdict('degraded', `agent os ${label}`, `Agent OS ${label} — showing the cockpit over a partial organism`, reason || 'check the tray state and the daemon log')
+            const visible = visibleReason(reason);
+
+            return verdict('degraded', `agent os ${label}`, `Agent OS ${label} — ${visible || 'check the tray state and the daemon log'}`, visible ? null : reason)
         }
 
         if (states.includes('stale')) {
@@ -428,6 +464,12 @@ class SpineBanner extends Base {
                       (reason ? typeof surface.reason === 'string' && surface.reason.trim() === reason : true)),
                   connection = reason && deciding?.connection?.state === 'connecting' ? null :
                       SpineBanner.connectionVerdict(deciding, 'degraded', deciding === grid ? 'fleet' : 'feed', 'showing last-known data');
+
+            // A plane that stops answering while the shell runs is not a credential fault: the last-known
+            // data is still on screen and the Fleet Manager reconnects by itself, so the button stays Reconnect.
+            if (plane?.cause === 'plane-unreachable') {
+                return verdict('degraded', 'agent os not answering', "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.", reason)
+            }
 
             if (connection) return connection;
 

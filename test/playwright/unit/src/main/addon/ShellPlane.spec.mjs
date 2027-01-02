@@ -56,16 +56,16 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
         expect(calls, 'the window id stays in the App worker\'s envelope').toEqual([[]])
     });
 
-    test('the six setup remotes forward their named request shapes, and answer the one no-shell refusal in a browser', async () => {
-        const {setupAnswer, setupCredential, setupEffect, setupEvaluate, setupPresets, setupProbe} = ShellPlane.prototype;
+    test('the seven setup remotes forward their named request shapes, and answer the one no-shell refusal in a browser', async () => {
+        const {setupAnswer, setupCredential, setupEffect, setupEvaluate, setupOpenDocker, setupPresets, setupProbe} = ShellPlane.prototype;
 
-        for (const call of [setupAnswer({stepId: 'preset', answer: 'hosted'}), setupCredential({stepId: 'plane-credential'}), setupEffect({effectId: 'write-env'}), setupEvaluate(), setupPresets(), setupProbe()]) {
+        for (const call of [setupAnswer({stepId: 'preset', answer: 'hosted'}), setupCredential({stepId: 'plane-credential'}), setupEffect({effectId: 'write-env'}), setupEvaluate(), setupOpenDocker({action: 'install'}), setupPresets(), setupProbe()]) {
             expect(await call).toEqual({ok: false, reason: 'no-shell'})
         }
 
         const calls = [];
 
-        globalThis.neoShell = Object.fromEntries(['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe'].map(name => [name, async request => { calls.push([name, request]); return {ok: true, name} }]));
+        globalThis.neoShell = Object.fromEntries(['setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe'].map(name => [name, async request => { calls.push([name, request]); return {ok: true, name} }]));
 
         expect(await setupAnswer({stepId: 'preset', answer: 'hosted', windowId: 7})).toEqual({ok: true, name: 'setupAnswer'});
         await setupCredential({stepId: 'plane-credential', windowId: 7});
@@ -75,6 +75,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
         await setupEvaluate({target: {planeId: 'p'}, windowId: 7});
         await setupEvaluate({windowId: 7});
         await setupEvaluate({target: {planeId: 'p'}, fresh: true, windowId: 7});
+        await setupOpenDocker({action: 'open', url: 'https://evil.example/', windowId: 7});
         await setupPresets({windowId: 7});
         await setupProbe({windowId: 7});
 
@@ -87,6 +88,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
             ['setupEvaluate',   {target: {planeId: 'p'}}],
             ['setupEvaluate',   {target: null}],
             ['setupEvaluate',   {target: {planeId: 'p'}, fresh: true}],
+            ['setupOpenDocker', {action: 'open'}],
             ['setupPresets',    {}],
             ['setupProbe',      {}]
         ])
@@ -140,10 +142,11 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
             expect(addon.unsubscribeFleetEvents({subscriptionId: 'sub-1'})).toEqual({unsubscribed: false});
 
             const
-                fired     = [],
-                listeners = new Map(),
-                detached  = [],
-                prevWorker = Neo.worker;
+                fired       = [],
+                listeners   = new Map(),
+                seatOptions = [],
+                detached    = [],
+                prevWorker  = Neo.worker;
 
             let nextToken = 0;
 
@@ -154,9 +157,10 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
             };
 
             globalThis.neoShell = {
-                subscribeFleetEvents: listener => {
+                subscribeFleetEvents: (listener, options) => {
                     const token = ++nextToken;
                     listeners.set(token, listener);
+                    seatOptions.push(options ?? null);
 
                     return () => {
                         listeners.delete(token);
@@ -171,6 +175,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
 
                 expect(addon.subscribeFleetEvents({subscriptionId: 'sub-1', targetId: 'app-worker'})).toEqual({available: true});
                 expect(listeners.size).toBe(1);
+                expect(seatOptions[0]).toBeNull();
 
                 const frame = {event: 'fleet-topic', data: {topic: 'open-work', revision: 4, observedAt: '2026-12-03T01:00:00Z', changed: true}};
                 listeners.get(1)(frame);
@@ -205,6 +210,47 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
             if (!addon.isDestroyed) {
                 addon.destroy()
             }
+        }
+    });
+
+    test('subscribeFleetEvents forwards scoped {seatId, after, sessionId} options over the existing preload hook (#1385)', () => {
+        const
+            addon       = Neo.create(ShellPlane, {preloadFilesDelay: false}),
+            calls       = [],
+            fired       = [],
+            prevWorker  = Neo.worker;
+
+        let unsubCount = 0;
+
+        Neo.worker = {App: {fireEvent: payload => fired.push(payload)}};
+        globalThis.neoShell = {
+            subscribeFleetEvents: (listener, options) => {
+                calls.push({listener, options});
+                return () => { unsubCount++ }
+            }
+        };
+
+        try {
+            expect(addon.subscribeFleetEvents({
+                after         : 14,
+                seatId        : 'seat-a',
+                sessionId     : 'sess-1',
+                subscriptionId: 'sub-seat-1',
+                targetId      : 'app-worker'
+            })).toEqual({available: true});
+
+            expect(calls).toHaveLength(1);
+            expect(calls[0].options).toEqual({after: 14, seatId: 'seat-a', sessionId: 'sess-1'});
+
+            const frame = {data: {fromSeq: 15}, event: 'entries', kind: 'seat-stream', seatId: 'seat-a'};
+            calls[0].listener(frame);
+            expect(fired).toEqual([{frame, id: 'app-worker', name: 'shellFleetEvent', subscriptionId: 'sub-seat-1'}]);
+
+            expect(addon.unsubscribeFleetEvents({subscriptionId: 'sub-seat-1'})).toEqual({unsubscribed: true});
+            expect(unsubCount).toBe(1)
+        } finally {
+            Neo.worker = prevWorker;
+            if (!addon.isDestroyed) addon.destroy()
         }
     })
 });

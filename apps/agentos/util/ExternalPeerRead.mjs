@@ -96,7 +96,7 @@ class ExternalPeerRead extends Base {
 
         declared = await ExternalPeerRead.wire(owner, () => Neo.main?.addon?.ShellPlane?.externalPeers({windowId: owner.windowId}));
 
-        if (declared === null) {
+        if (declared === null || owner.isDestroyed || store.isDestroyed) {
             return null
         }
 

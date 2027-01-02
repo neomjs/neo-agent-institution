@@ -71,7 +71,7 @@ class SetupStep extends Model {
             convert     : value => typeof value === 'string' ? value : null,
             defaultValue: null
         }, {
-            // the placement step's verdicts: `{recommended, possible, refused, headroomBytes}`
+            // the placement step's verdicts: `{recommended, possible, unverified, refused, headroomBytes}`
             name        : 'placement',
             type        : 'Object',
             convert     : value => value && typeof value === 'object' ? value : null,
@@ -97,6 +97,12 @@ class SetupStep extends Model {
         }, {
             // step-specific host capability descriptor (such as desktop-wake support metadata)
             name        : 'capability',
+            type        : 'Object',
+            convert     : value => value && typeof value === 'object' ? value : null,
+            defaultValue: null
+        }, {
+            // main-process credential verification state (`{status, login}` — never a secret)
+            name        : 'verification',
             type        : 'Object',
             convert     : value => value && typeof value === 'object' ? value : null,
             defaultValue: null

@@ -119,6 +119,7 @@ class FleetBatchController extends ReadingSurfacesController {
             }
 
             startButton.set({
+                cls     : start.action === null ? ['fm-fleet-start', 'is-idle'] : ['fm-fleet-start'],
                 disabled: false,
                 hidden  : start.hidden,
                 iconCls : 'fa-solid fa-play',

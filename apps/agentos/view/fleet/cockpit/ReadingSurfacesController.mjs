@@ -4,13 +4,16 @@ import FleetAdmission          from '../../../util/FleetAdmission.mjs';
 import GoldenPathEnvelope      from '../../../util/GoldenPathEnvelope.mjs';
 import GraphSceneEnvelope      from '../../../util/GraphSceneEnvelope.mjs';
 import LivenessCadence         from '../../../util/LivenessCadence.mjs';
+import PlaneCredentialCheck    from '../../../util/PlaneCredentialCheck.mjs';
 import TargetBinding           from '../../../util/TargetBinding.mjs';
 import LivenessController      from './LivenessController.mjs';
 import {FLEET_COCKPIT_SOURCES} from '../../../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 /**
- * @summary The owner of the cockpit's resident south reading surfaces: the catch-up history (its
- * read, the explicit mark and the live-activity adjacency) and the computed Golden Path.
+ * @summary The owner of the cockpit's resident south reading surfaces, host connection, and
+ * full-cockpit reconnect: the catch-up history (its read, the explicit mark and the live-activity
+ * adjacency), the computed Golden Path, external-peer exchange reads, and the roster-derived
+ * option builders for those panes.
  *
  * The catch-up snapshot is read by its one pane, so it stays owner-held and is written to that pane
  * at write time, through the view's phase-blind accessors. So a pane torn into a vessel still
@@ -669,6 +672,139 @@ class ReadingSurfacesController extends LivenessController {
         }
 
         return outcome
+    }
+
+    /**
+     * @summary Connects the controller to the cockpit's current host page — shared by initial
+     * construction and main-window reload reclaim. Rebinds roster and visibility listeners without
+     * duplicating timers or wake consumers, and runs one immediate pass so the new page's stores and
+     * provider truths do not wait for the next cadence turn.
+     * @param {Object}  [options={}]
+     * @param {Boolean} [options.returning=false] True when reclaiming a retained cockpit on reload.
+     */
+    connectHost({returning=false}={}) {
+        let me      = this,
+            cockpit = me.component,
+            wasLive = me.livenessTimerId !== null;
+
+        me.bindRosterStore();
+
+        me.loadActivity();
+        me.loadRoster();
+        me.loadTasks();
+        me.loadOpenWork();
+        me.loadExternalPeers();
+        me.loadOperatorIdentity();
+
+        if (returning) {
+            me.loadGoldenPath();
+            me.loadGraphScene()
+        }
+
+        if (me.pushDirtyReads?.size) {
+            ['activity', 'brainHealth', 'deploymentState', 'externalPeers', 'openWork', 'roster', 'tasks', ...(returning ? ['goldenPath'] : [])]
+                .forEach(key => me.pushDirtyReads.delete(key))
+        }
+
+        me.startLiveness();
+
+        if (wasLive) {
+            me.loadBrainHealth();
+            me.loadDeploymentState();
+            me.loadPlaneAdmission();
+            me.livenessSchedule = LivenessCadence.create(Date.now(), LivenessCadence.intervalsFor(cockpit.livenessCadence, {
+                pass     : cockpit.livenessPollInterval,
+                pushLive : me.pushStreamLive,
+                startGate: me.fleetStartGate
+            }))
+        }
+
+        me.ensureViewerWakeStream()
+    }
+
+    /**
+     * @summary The Reconnect affordance's one-click re-drive: every liveness seam immediately —
+     * deliberately NOT capped (a direct call is operator-meant, never suppressed), but the Golden Path joins
+     * its read on the wire. Pane histories ride it through each pane's own guarded refresh handler: they
+     * have no cadence, so a failed first read would otherwise pin its unavailable envelope forever. A
+     * standing credential cause is asked about again too: the shell's answer is the one that clears it.
+     */
+    reconnectFleet() {
+        let me      = this,
+            cockpit = me.component;
+
+        me.loadActivity();
+        me.loadRoster();
+        me.loadPlaneAdmission();
+        me.loadBrainHealth();
+        PlaneCredentialCheck.reconnect(me);
+        me.loadDeploymentState();
+        me.loadGoldenPath();
+        me.loadGraphScene();
+        me.loadExternalPeers();
+        me.ensureViewerWakeStream();
+
+        cockpit.getMemoriesPane()?.onRefreshClick();
+        cockpit.getCatchUpPane()?.onRefreshClick();
+        cockpit.getWakeRoutesPane()?.onRefreshClick();
+
+        me.loadTasks();
+        me.loadOpenWork();
+        me.loadRecentTurns()
+    }
+
+    /**
+     * @summary Roster-joined actor facts for the activity stream's chips — `agentId →
+     * {avatarUrl, displayName}` from the SAME provider-owned roster every other surface reads
+     * (no second resident list). Rows without the facts contribute nothing: the stream renders a
+     * missing entry handle-only, per its honest-absence contract.
+     * @returns {Object}
+     */
+    buildActivityActorDirectory() {
+        let rows = this.resolveFleetRosterStore()?.items ?? [];
+
+        return Object.fromEntries(rows
+            .filter(row => row.agentId)
+            .map(row => [row.agentId, {
+                ...(row.avatarUrl   ? {avatarUrl: row.avatarUrl}     : {}),
+                ...(row.displayName ? {displayName: row.displayName} : {})
+            }])
+        )
+    }
+
+    /**
+     * @summary Build the operator-compose recipient options from the LIVE roster — `{id, name}` records
+     * the picker's ChipField store renders. The `id` is the mailbox IDENTITY (`@githubUsername`), NOT the
+     * roster `agentId` (a Fleet key like `vega`), plus the `AGENT:*` broadcast sentinel. Empty until the
+     * roster resolves — the pane picks recipients from a real current fleet, never a hand-mapped list.
+     * @returns {Object[]}
+     */
+    buildOperatorRecipientOptions() {
+        let rows = this.resolveFleetRosterStore()?.items ?? [];
+
+        return [
+            {id: 'AGENT:*', name: 'All agents (broadcast)'},
+            ...rows
+                .filter(row => row.githubUsername)
+                .map(row => ({id: `@${row.githubUsername}`, name: row.githubUsername}))
+        ]
+    }
+
+    /**
+     * @summary Build canonical Fleet/agent Memory partitions from the live roster Store. PR history
+     * remains Fleet-wide; these choices alter only the Memory operation in the Brain adapter.
+     * @returns {Object[]}
+     */
+    buildCatchUpPartitionOptions() {
+        let rows = this.resolveFleetRosterStore()?.items ?? [];
+
+        return rows
+            .filter(row => row.githubUsername)
+            .map(row => ({
+                id       : `catch-up-${row.agentId}`,
+                label    : row.displayName || row.githubUsername,
+                partition: `@${row.githubUsername}`
+            }))
     }
 }
 

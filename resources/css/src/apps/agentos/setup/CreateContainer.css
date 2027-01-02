@@ -215,6 +215,16 @@
         padding: var(--fm-space-2) var(--fm-space-3) 0;
     }
 
+    /* machine-first Docker prerequisite gate: one calm panel naming Docker, one action, auto-recheck note */
+    .fm-setup-docker-gate {
+        gap    : var(--fm-space-1);
+        padding: var(--fm-space-3) var(--fm-space-3) var(--fm-space-1);
+    }
+
+    .neo-button.fm-setup-docker-button {
+        align-self: start;
+    }
+
     .fm-setup-served-line {
         font : var(--fm-text-body);
         color: var(--fm-ink-dim);

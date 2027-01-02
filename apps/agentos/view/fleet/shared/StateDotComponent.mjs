@@ -4,17 +4,18 @@ import NeoArray  from '../../../../../node_modules/neo.mjs/src/util/Array.mjs';
 /**
  * Maps a session-state key to its design token (the `--fm-state-*` values live in the theme skin,
  * `resources/css/theme-neo-{dark,light}/apps/agentos/`).
- * State encodes what a resident is *doing now* — working / idle / wedged / limited / off, plus the
- * transitional `starting` / `stopping` while a lifecycle intent is in flight —
+ * State encodes what a resident is *doing now* — working / idle / sleeping / wedged / limited / off,
+ * plus the transitional `starting` / `stopping` while a lifecycle intent is in flight —
  * and is NEVER identity — session state is what a resident does, not who it is. Unknown keys
  * fall back to `off`. Colors live only in the token layer — zero hand-rolled values here.
  * @type {Object}
  */
 const STATE_TOKEN = {
-    ok     : '--fm-state-ok',
-    idle   : '--fm-state-idle',
-    wedged : '--fm-state-wedged',
-    limited: '--fm-state-limited',
+    ok      : '--fm-state-ok',
+    idle    : '--fm-state-idle',
+    sleeping: '--fm-state-sleeping',
+    wedged  : '--fm-state-wedged',
+    limited : '--fm-state-limited',
     // transitional states — a lifecycle intent is in flight (`pendingAction`), so the resident is
     // neither cleanly `off` nor confirmed `ok`; the dot must not assert a resolved state mid-request.
     starting: '--fm-state-starting',
@@ -56,6 +57,7 @@ export function stateClass(state) {
 const STATE_LABEL = {
     ok      : 'working',
     idle    : 'idle',
+    sleeping: 'sleeping',
     wedged  : 'stuck',
     limited : 'rate-limited',
     starting: 'starting',
@@ -70,6 +72,7 @@ const STATE_LABEL = {
  */
 const STATE_MEANING = {
     benched   : 'benched by the operator',
+    sleeping  : 'resting on a sleep window',
     stopped   : 'Fleet stopped its process',
     unobserved: 'Fleet runs no process for it, so it has no session to read',
     wedged    : 'running, no progress'
@@ -131,9 +134,9 @@ class StateDot extends Component {
          */
         baseCls: ['fm-state-dot'],
         /**
-         * The session state — one of `ok` · `idle` · `wedged` · `limited` · `starting` · `stopping` ·
-         * `off`. `starting` / `stopping` are the transitional states while a lifecycle intent is in
-         * flight. Encodes SESSION state, never identity. Unknown values render as `off`.
+         * The session state — one of `ok` · `idle` · `sleeping` · `wedged` · `limited` · `starting` ·
+         * `stopping` · `off`. `starting` / `stopping` are the transitional states while a lifecycle
+         * intent is in flight. Encodes SESSION state, never identity. Unknown values render as `off`.
          * @member {String} state_='off'
          * @reactive
          */

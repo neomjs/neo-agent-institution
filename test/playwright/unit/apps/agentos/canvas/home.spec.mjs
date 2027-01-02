@@ -293,3 +293,116 @@ test.describe('AgentOS.canvas.Home — the field goes quiet under the hero\'s li
         expect(mark, 'the marks go on top of the haze').toBeGreaterThan(under)
     })
 });
+
+test.describe('AgentOS.canvas.Home — clearGraph ownership guard (#1308)', () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    test.afterEach(() => {
+        clearTimeout(Home.animationId);
+        Home.clearGraph()
+    });
+
+    test('mismatched canvasId or windowId is a no-op; matching call clears subclass and live canvas state', async () => {
+        const context = mount();
+
+        Home.canvasId = 'home-canvas-1';
+        Home.windowId = 'window-1';
+        Home.setTeam({team: {total: 4, up: 2}});
+        Home.setQuiet({rects: [{x: 10, y: 20, width: 100, height: 30, fontSize: 16}]});
+        Home.setMotion({still: false});
+        Home.onMouseClick({x: 50, y: 60});
+        Home.parting[0] = 0.5;
+
+        const {animationId, drawn, lastTime, markAngles, markXY, moteCount, motes, ring} = Home;
+
+        expect(animationId, 'a moving field holds a scheduled frame').not.toBeNull();
+
+        Home.clearGraph({canvasId: 'other-canvas', windowId: 'window-1'});
+
+        expect(Home.canvasId, 'mismatched canvasId preserves canvas ownership').toBe('home-canvas-1');
+        expect(Home.windowId).toBe('window-1');
+        expect(Home.context).toBe(context);
+        expect(Home.canvasSize).toEqual({width: 900, height: 600, devicePixelRatio: 2});
+        expect(Home.animationId).toBe(animationId);
+        expect(Home.motes).toBe(motes);
+        expect(Home.drawn).toBe(drawn);
+        expect(Home.moteCount).toBe(moteCount);
+        expect(Home.ring).toBe(ring);
+        expect(Home.team).toEqual({total: 4, up: 2});
+        expect(Home.markAngles).toBe(markAngles);
+        expect(Home.markXY).toBe(markXY);
+        expect(Home.still).toBe(false);
+        expect(Home.lastTime).toBe(lastTime);
+        expect(Home.parting[0]).toBe(0.5);
+        expect(Home.quiet).toHaveLength(1);
+        expect(Home.ripples[2]).toBe(0);
+
+        Home.clearGraph({canvasId: 'home-canvas-1', windowId: 'other-window'});
+        Home.clearGraph({windowId: 'other-window'});
+
+        expect(Home.canvasId, 'mismatched windowId preserves canvas ownership').toBe('home-canvas-1');
+        expect(Home.windowId).toBe('window-1');
+        expect(Home.context).toBe(context);
+        expect(Home.animationId).toBe(animationId);
+        expect(Home.motes).toBe(motes);
+        expect(Home.drawn).toBe(drawn);
+        expect(Home.moteCount).toBe(moteCount);
+        expect(Home.ring).toBe(ring);
+        expect(Home.team).toEqual({total: 4, up: 2});
+        expect(Home.still).toBe(false);
+        expect(Home.quiet).toHaveLength(1);
+        expect(Home.ripples[2]).toBe(0);
+
+        Home.clearGraph({canvasId: 'home-canvas-1', windowId: 'window-1'});
+
+        const framesAfterClear = Home.frames;
+
+        expect(Home.canvasId, 'matching payload clears base and subclass state').toBeNull();
+        expect(Home.windowId).toBeNull();
+        expect(Home.context).toBeNull();
+        expect(Home.canvasSize).toBeNull();
+        expect(Home.animationId).toBeNull();
+        expect(Home.motes).toBeNull();
+        expect(Home.drawn).toBeNull();
+        expect(Home.moteCount).toBe(0);
+        expect(Home.ring).toBeNull();
+        expect(Home.team).toBeNull();
+        expect(Home.markAngles).toBeNull();
+        expect(Home.markXY).toBeNull();
+        expect(Home.still).toBe(true);
+        expect(Home.lastTime).toBe(0);
+        expect(Home.parting[0]).toBe(0);
+        expect(Home.quiet).toEqual([]);
+        expect(Home.ripples[2]).toBe(-1);
+
+        await wait(40);
+        expect(Home.frames, 'matching clearGraph cancels the pending frame').toBe(framesAfterClear)
+    });
+
+    test('clearGraph() with no arguments clears unconditionally', () => {
+        mount();
+
+        Home.canvasId = 'home-canvas-1';
+        Home.windowId = 'window-1';
+        Home.setTeam({team: {total: 3, up: 1}});
+        Home.setQuiet({rects: [{x: 10, y: 20, width: 100, height: 30, fontSize: 16}]});
+        Home.setMotion({still: false});
+
+        Home.clearGraph();
+
+        expect(Home.canvasId).toBeNull();
+        expect(Home.windowId).toBeNull();
+        expect(Home.context).toBeNull();
+        expect(Home.canvasSize).toBeNull();
+        expect(Home.animationId).toBeNull();
+        expect(Home.motes).toBeNull();
+        expect(Home.drawn).toBeNull();
+        expect(Home.moteCount).toBe(0);
+        expect(Home.ring).toBeNull();
+        expect(Home.team).toBeNull();
+        expect(Home.markAngles).toBeNull();
+        expect(Home.markXY).toBeNull();
+        expect(Home.still).toBe(true);
+        expect(Home.quiet).toEqual([])
+    })
+});

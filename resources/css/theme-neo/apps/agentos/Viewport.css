@@ -55,6 +55,7 @@
 
     --fm-state-ok      : var(--neo-color-text-success);
     --fm-state-idle    : var(--neo-color-text-warning);
+    --fm-state-sleeping: var(--neo-color-text-info);
     --fm-state-wedged  : var(--neo-color-text-danger);
     --fm-state-limited : oklch(from var(--neo-color-text-info) l c 295);
     /* transitional (a lifecycle intent is in flight): sky = activating, slate = winding down.
@@ -164,6 +165,7 @@
 
     --fm-state-ok      : var(--neo-color-text-success);
     --fm-state-idle    : var(--neo-color-text-warning);
+    --fm-state-sleeping: var(--neo-color-text-info);
     --fm-state-wedged  : var(--neo-color-text-danger);
     --fm-state-limited : oklch(from var(--neo-color-text-info) l c 295);
     /* transitional (a lifecycle intent is in flight): sky = activating, slate = winding down.

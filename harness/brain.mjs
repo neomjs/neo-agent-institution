@@ -47,6 +47,8 @@ export const BRAIN_SHUTDOWN_GRACE_MS     = 10000;
 export const BRAIN_SHUTDOWN_MARGIN_MS    = 2000;
 export const RUNTIME_VERIFICATION_FD     = PLANE_CREDENTIAL_FD + 1;
 export const RUNTIME_VERIFICATION_FD_ENV = 'NEO_FLEET_RUNTIME_VERIFICATION_FD';
+export const FLEET_BEARER_FD             = RUNTIME_VERIFICATION_FD + 1;
+export const FLEET_BEARER_FD_ENV         = 'NEO_FLEET_BEARER_FD';
 
 // The daemon logs this exact line when its poll loop is live (Orchestrator.start's last act) —
 // the earliest honest "the supervisor supervises" observable. The PID file is NOT it: the daemon
@@ -359,17 +361,19 @@ export function planeProbeCause(answer, storedIdentity) {
 }
 
 /**
- * @summary The cause a plane probe's answer names while the shell runs, or `null` when the stored PAT
- * is not what failed. Only the credential's own answers count: a plane that does not answer, or answers
- * as no plane, is a transport fact mid-session, and Reconnect is the action that fits it.
+ * @summary The cause a plane probe's answer names while the shell runs, or `null` when the answer says
+ * nothing about the Agent OS. A refused PAT, another account, and a plane that does not answer all name
+ * their cause; a plane that answers as no plane, or names no identity, stays `null`.
  * @param {Object|null} answer `{verdict, identity}` from `probePlaneCredential`, or `null` when it threw.
  * @param {String|null} storedIdentity The identity the stored plane record was saved with.
- * @returns {String|null} `plane-credential-refused`, `plane-identity-changed`, or `null`.
+ * @returns {String|null} `plane-credential-refused`, `plane-identity-changed`, `plane-unreachable`, or `null`.
  */
 export function runtimePlaneCause(answer, storedIdentity) {
     const cause = planeProbeCause(answer, storedIdentity);
 
-    return cause === 'plane-credential-refused' || cause === 'plane-identity-changed' ? cause : null
+    return cause === 'plane-credential-refused' || cause === 'plane-identity-changed' || cause === 'plane-unreachable'
+        ? cause
+        : null
 }
 
 /**
@@ -556,6 +560,7 @@ function abortableWait(ms, signal) {
  * @param {String} options.mode The boot plan's mode (`'plane-attach'|'attach'|'own'`).
  * @param {Function} [options.now=Date.now] Clock seam for tests.
  * @param {Function} [options.onPlaneStarting] Called when entering `plane-starting`.
+ * @param {Function} [options.onPlaneSilent] Called after each re-probe nobody answered. The wait doesn't wait for it.
  * @param {Object|null} [options.planeConfig=null] The stored plane record (`launchedPlaneRecord`).
  * @param {Function|null} [options.probe=null] `probePlaneCredential`.
  * @param {Number} [options.retryMs=PLANE_STARTING_RETRY_MS] Delay after each settled probe before the next.
@@ -569,6 +574,7 @@ export async function bootFleetWithPlaneRecovery({
     children = null,
     mode,
     now = Date.now,
+    onPlaneSilent = () => {},
     onPlaneStarting = () => {},
     planeConfig = null,
     probe = null,
@@ -638,6 +644,10 @@ export async function bootFleetWithPlaneRecovery({
 
             if (signal?.aborted) {
                 break
+            }
+
+            if (cause === 'plane-unreachable') {
+                onPlaneSilent()
             }
 
             if (answer?.verdict === 'accepted' && cause === 'plane-refused') {
@@ -814,12 +824,16 @@ export function resolveBrainPaths({repoRoot, env = {}, execFileFn = execFile}) {
  * @returns {Promise<Object>}
  */
 export function runBrainScript({repoRoot, script, label, env = {}, execFileFn = execFile}) {
-    const runtime = nodeRuntime();
+    const
+        runtime  = nodeRuntime(),
+        childEnv = {...process.env, ...env, ...runtime.env};
+
+    delete childEnv.NEO_FLEET_BEARER;
 
     return new Promise((resolve, reject) => {
         execFileFn(runtime.bin, ['--input-type=module', '-e', script], {
             cwd: repoRoot,
-            env: {...process.env, ...env, ...runtime.env}
+            env: childEnv
         }, (error, stdout, stderr) => {
             if (error) {
                 reject(new Error(`${label} failed: ${String(stderr || error.message).slice(0, 800)}`));
@@ -891,6 +905,7 @@ function buildPlaneMemberPaths(dataRoot) {
         NEO_AI_ORCHESTRATOR_DIR                            : path.join(dataRoot, 'orchestrator'),
         NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH                  : path.join(dataRoot, 'seat-tokens', 'registry.json'),
         NEO_CHROMA_DATA_DIR                                : path.join(dataRoot, 'chroma', 'unified'),
+        NEO_CONCEPTS_DIR                                   : path.join(dataRoot, 'concepts'),
         NEO_DEPLOYMENT_STATE_BRIDGE_SNAPSHOT_PATH          : path.join(dataRoot, 'deployment-state', 'snapshot.json'),
         NEO_FLEET_DATA_DIR                                 : path.join(dataRoot, 'fleet'),
         NEO_FLEET_INSTANCE_ROOT                            : path.join(dataRoot, 'fleet', 'instances'),
@@ -1304,6 +1319,9 @@ function forwardLines(child, onLog) {
  *     `formatRuntimeVerificationProof(generation)`; when present, opens dedicated private pipe fd
  *     `RUNTIME_VERIFICATION_FD` (`4`, leaving `PLANE_CREDENTIAL_FD` ignored when `!credentialPipe`) and
  *     writes the proof frame once so the Fleet child skips redundant payload re-hashing.
+ * @param {String|null} [options.fleetBearer=null] Main-owned Fleet process bearer; when non-empty, opens
+ *     dedicated private pipe fd `FLEET_BEARER_FD` (`5`), writes `{"bearer": ...}\n` once and closes it,
+ *     and never passes `NEO_FLEET_BEARER` in the child environment.
  * @param {Function} [options.onLog] Receives trimmed child stdout/stderr lines.
  * @param {Function} [options.ownershipTokenFn=randomUUID] Per-spawn identity seam for tests.
  * @param {Function} [options.spawnFn=spawn] Injection seam for tests.
@@ -1315,6 +1333,7 @@ export function startBrainChild({
     args = [],
     credentialPipe = false,
     verificationProof = null,
+    fleetBearer = null,
     env = {},
     onLog,
     ownershipTokenFn = randomUUID,
@@ -1338,12 +1357,13 @@ export function startBrainChild({
         ownershipToken   = ownershipTokenFn(),
         runtime          = nodeRuntime(),
         runtimeProof     = verificationProof && typeof verificationProof === 'object' ? verificationProof : null,
+        bearerToken      = typeof fleetBearer === 'string' && fleetBearer.length > 0 ? fleetBearer : null,
         stdio            = ['ignore', 'pipe', 'pipe'];
 
-    // Each protocol owns a fixed fd slot: fd 3 is always the credential pipe (ignored when absent so
-    // `pipeLaunchedPlane` never mistakes the proof pipe for it), and fd 4 is always the verification proof.
-    if (credentialPipe || runtimeProof) stdio.push(credentialPipe ? 'pipe' : 'ignore');
-    if (runtimeProof)                   stdio.push('pipe');
+    // Fixed fd slots: fd 3 = plane credential pipe, fd 4 = runtime verification proof, fd 5 = Fleet bearer.
+    if (credentialPipe || runtimeProof || bearerToken) stdio.push(credentialPipe ? 'pipe' : 'ignore');
+    if (runtimeProof || bearerToken)                   stdio.push(runtimeProof   ? 'pipe' : 'ignore');
+    if (bearerToken)                                   stdio.push('pipe');
 
     if (relativeEntry === '..' || relativeEntry.startsWith(`..${path.sep}`) || path.isAbsolute(relativeEntry)) {
         throw new TypeError('entry must resolve inside repoRoot')
@@ -1356,17 +1376,22 @@ export function startBrainChild({
         throw new TypeError('args must be script strings without a second ownership marker')
     }
 
+    const childEnv = {
+        ...process.env,
+        ...env,
+        NEO_FLEET_PLANE_CREDENTIAL_FD    : credentialPipe ? String(PLANE_CREDENTIAL_FD) : '',
+        NEO_FLEET_RUNTIME_VERIFICATION_FD: runtimeProof ? String(RUNTIME_VERIFICATION_FD) : '',
+        [FLEET_BEARER_FD_ENV]            : bearerToken ? String(FLEET_BEARER_FD) : '',
+        ...runtime.env,
+        PATH: `${binPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH ?? ''}`
+    };
+
+    delete childEnv.NEO_FLEET_BEARER;
+
     const child = spawnFn(runtime.bin, ['--import', OWNER_MARKER_STRIP, absoluteEntry, `--neo-harness-owner=${ownershipToken}`, ...args], {
         cwd     : absoluteRepoRoot,
         detached: true,
-        env     : {
-            ...process.env,
-            ...env,
-            NEO_FLEET_PLANE_CREDENTIAL_FD    : credentialPipe ? String(PLANE_CREDENTIAL_FD) : '',
-            NEO_FLEET_RUNTIME_VERIFICATION_FD: runtimeProof ? String(RUNTIME_VERIFICATION_FD) : '',
-            ...runtime.env,
-            PATH: `${binPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH ?? ''}`
-        },
+        env     : childEnv,
         stdio
     });
 
@@ -1375,6 +1400,14 @@ export function startBrainChild({
         if (proofStream && typeof proofStream.end === 'function') {
             proofStream.on?.('error', () => {});
             proofStream.end(`${JSON.stringify(runtimeProof)}\n`);
+        }
+    }
+
+    if (bearerToken) {
+        const bearerStream = child.stdio?.[FLEET_BEARER_FD];
+        if (bearerStream && typeof bearerStream.end === 'function') {
+            bearerStream.on?.('error', () => {});
+            bearerStream.end(`${JSON.stringify({bearer: bearerToken})}\n`);
         }
     }
 

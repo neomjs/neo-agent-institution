@@ -32,6 +32,8 @@ import {
     DEFAULT_LOCAL_PLANE_PORT,
     detectLiveBrain,
     drainSupervisedBrainChildren,
+    FLEET_BEARER_FD,
+    FLEET_BEARER_FD_ENV,
     FLEET_SERVER_ENTRY,
     KNOWLEDGE_BASE_SERVER_ENTRY,
     MEMORY_CORE_SERVER_ENTRY,
@@ -311,6 +313,7 @@ test.describe('harness brain lifecycle', () => {
             'NEO_AUTH_SEAT_TOKEN_REGISTRY_PATH',
             'NEO_BACKUP_PATH',
             'NEO_CHROMA_DATA_DIR_TEST',
+            'NEO_CONCEPTS_DIR',
             'NEO_FLEET_AGENTS_ROOT',
             'NEO_FLEET_DATA_DIR',
             'NEO_KB_EMBEDDING_RESUME_STATE_DIR',
@@ -462,11 +465,11 @@ test.describe('harness brain lifecycle', () => {
         expect(planeProbeCause(null, '@ada'), 'a probe that threw tells nothing apart').toBe('plane-refused')
     });
 
-    test('while the shell runs, only the credential\'s own answers name a cause', () => {
+    test('while the shell runs, a refused token, another account, and an unreachable Agent OS name a cause', () => {
         expect(runtimePlaneCause({verdict: 'rejected', identity: null}, '@ada')).toBe('plane-credential-refused');
         expect(runtimePlaneCause({verdict: 'accepted', identity: '@grace'}, '@ada')).toBe('plane-identity-changed');
         expect(runtimePlaneCause({verdict: 'accepted', identity: '@ada'}, '@ada'), 'the PAT still holds').toBe(null);
-        expect(runtimePlaneCause({verdict: 'unreachable', identity: null}, '@ada'), 'a plane restarting mid-session').toBe(null);
+        expect(runtimePlaneCause({verdict: 'unreachable', identity: null}, '@ada'), 'a plane restarting mid-session').toBe('plane-unreachable');
         expect(runtimePlaneCause({verdict: 'not-a-plane', identity: null}, '@ada')).toBe(null);
         expect(runtimePlaneCause({verdict: 'no-identity', identity: null}, '@ada')).toBe(null);
         expect(runtimePlaneCause(null, '@ada'), 'a probe that threw').toBe(null)
@@ -1246,6 +1249,177 @@ test.describe('harness brain lifecycle', () => {
         }
     });
 
+    test('startBrainChild pipes fleetBearer on fd 5 across all credential/proof combinations, strips NEO_FLEET_BEARER from env, and keeps it off ps eww (#1423)', async () => {
+        const
+            previousFd     = process.env[FLEET_BEARER_FD_ENV],
+            previousBearer = process.env.NEO_FLEET_BEARER,
+            bearer         = crypto.randomBytes(32).toString('hex'),
+            leakedAmbient  = `ambient-${crypto.randomBytes(16).toString('hex')}`,
+            leakedCaller   = `caller-${crypto.randomBytes(16).toString('hex')}`,
+            proof          = {version: 1, id: 'c'.repeat(64)},
+            spawned        = [],
+            spawnFn        = (command, args, options) => {
+                const
+                    errorHandlers = new Map(),
+                    written       = new Map(),
+                    fake          = createFakeChild();
+
+                fake.stdio = options.stdio.map((entry, index) => index >= 3 && entry === 'pipe' ? {
+                    on(event, fn) { event === 'error' && errorHandlers.set(index, fn) },
+                    end(data) {
+                        written.set(index, data);
+                        // Simulate EPIPE on fd 5 to verify stream errors are absorbed silently
+                        if (index === FLEET_BEARER_FD && options.env.SIMULATE_BEARER_EPIPE === '1') {
+                            errorHandlers.get(index)?.(Object.assign(new Error('write EPIPE'), {code: 'EPIPE'}))
+                        }
+                    }
+                } : null);
+                spawned.push({
+                    bearerFd    : options.env[FLEET_BEARER_FD_ENV],
+                    credFd      : options.env.NEO_FLEET_PLANE_CREDENTIAL_FD,
+                    hasBearerEnv: Object.hasOwn(options.env, 'NEO_FLEET_BEARER'),
+                    proofFd     : options.env[RUNTIME_VERIFICATION_FD_ENV],
+                    stdio       : options.stdio,
+                    written
+                });
+                return fake
+            };
+
+        expect(FLEET_BEARER_FD).toBe(RUNTIME_VERIFICATION_FD + 1);
+        expect(FLEET_BEARER_FD).toBe(5);
+        expect(FLEET_BEARER_FD_ENV).toBe('NEO_FLEET_BEARER_FD');
+
+        try {
+            process.env[FLEET_BEARER_FD_ENV] = '5';
+            process.env.NEO_FLEET_BEARER     = leakedAmbient;
+
+            // All 4 combinations of credentialPipe x verificationProof with fleetBearer set
+            startBrainChild({entry: FLEET_SERVER_ENTRY, fleetBearer: bearer, env: {NEO_FLEET_BEARER: leakedCaller}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({credentialPipe: true, entry: FLEET_SERVER_ENTRY, fleetBearer: bearer, env: {NEO_FLEET_BEARER: leakedCaller}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({entry: FLEET_SERVER_ENTRY, verificationProof: proof, fleetBearer: bearer, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            startBrainChild({credentialPipe: true, entry: FLEET_SERVER_ENTRY, verificationProof: proof, fleetBearer: bearer, env: {SIMULATE_BEARER_EPIPE: '1'}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+            // Non-Fleet child: no fd 5, blanked fd pointer, stripped NEO_FLEET_BEARER
+            startBrainChild({entry: ORCHESTRATOR_ENTRY, env: {NEO_FLEET_BEARER: leakedCaller, [FLEET_BEARER_FD_ENV]: '5'}, ownershipTokenFn: () => 't', repoRoot: workDir, spawnFn});
+
+            // One-shot runBrainScript helper also strips ambient and caller NEO_FLEET_BEARER
+            let scriptEnv;
+            await runBrainScript({
+                env       : {NEO_FLEET_BEARER: leakedCaller},
+                execFileFn: (command, args, options, callback) => {
+                    scriptEnv = options.env;
+                    callback(null, '{}', '')
+                },
+                label   : 'bearer-strip-probe',
+                repoRoot: workDir,
+                script  : ''
+            });
+            expect(Object.hasOwn(scriptEnv, 'NEO_FLEET_BEARER')).toBe(false);
+
+            expect(spawned.map(({bearerFd, credFd, hasBearerEnv, proofFd, stdio}) => ({bearerFd, credFd, hasBearerEnv, proofFd, stdio}))).toEqual([
+                {bearerFd: '5', credFd: '',  hasBearerEnv: false, proofFd: '',  stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'ignore', 'pipe']},
+                {bearerFd: '5', credFd: '3', hasBearerEnv: false, proofFd: '',  stdio: ['ignore', 'pipe', 'pipe', 'pipe',   'ignore', 'pipe']},
+                {bearerFd: '5', credFd: '',  hasBearerEnv: false, proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'pipe',   'pipe']},
+                {bearerFd: '5', credFd: '3', hasBearerEnv: false, proofFd: '4', stdio: ['ignore', 'pipe', 'pipe', 'pipe',   'pipe',   'pipe']},
+                {bearerFd: '',  credFd: '',  hasBearerEnv: false, proofFd: '',  stdio: ['ignore', 'pipe', 'pipe']}
+            ]);
+
+            for (const entry of spawned.slice(0, 4)) {
+                expect(entry.written.get(FLEET_BEARER_FD)).toBe(`${JSON.stringify({bearer})}\n`)
+            }
+            expect(spawned[0].written.has(PLANE_CREDENTIAL_FD)).toBe(false);
+            expect(spawned[0].written.has(RUNTIME_VERIFICATION_FD)).toBe(false);
+            expect(spawned[2].written.get(RUNTIME_VERIFICATION_FD)).toBe(`${JSON.stringify(proof)}\n`);
+            expect(spawned[3].written.get(RUNTIME_VERIFICATION_FD)).toBe(`${JSON.stringify(proof)}\n`);
+            expect(spawned[4].written.size).toBe(0);
+
+            // Real child: verify fd 5 delivers the JSON frame + EOF, fd 3/4 stay closed when omitted,
+            // and live process environment inspection (`ps eww` on macOS, `/proc/<pid>/environ` + `ps` on Linux)
+            // never exposes NEO_FLEET_BEARER or the bearer bytes.
+            const canary = `canary-${crypto.randomBytes(8).toString('hex')}`;
+            writeFileSync(path.join(workDir, 'bearer-reader.mjs'), [
+                'import fs from "node:fs";',
+                'const readFd = fd => new Promise((resolve, reject) => {',
+                '    const chunks = [];',
+                '    const stream = fs.createReadStream(null, {fd, autoClose: true});',
+                '    stream.on("data", chunk => chunks.push(chunk));',
+                '    stream.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));',
+                '    stream.on("error", reject);',
+                '});',
+                `const bearerRaw = await readFd(Number(process.env.${FLEET_BEARER_FD_ENV}));`,
+                `const proofRaw  = process.env.${RUNTIME_VERIFICATION_FD_ENV} ? await readFd(Number(process.env.${RUNTIME_VERIFICATION_FD_ENV})) : null;`,
+                'process.stdout.write(JSON.stringify({',
+                '    bearerFrame : JSON.parse(bearerRaw),',
+                '    hasBearerEnv: Object.hasOwn(process.env, "NEO_FLEET_BEARER"),',
+                '    proofFrame  : proofRaw ? JSON.parse(proofRaw) : null',
+                '}) + "\\n");',
+                'setTimeout(() => {}, 10000);'
+            ].join('\n'));
+
+            const inspectProcessEnv = pid => process.platform === 'linux'
+                ? readFileSync(`/proc/${pid}/environ`, 'utf8') + '\n' + execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], {encoding: 'utf8'})
+                : execFileSync('ps', ['eww', '-o', 'command=', '-p', String(pid)], {encoding: 'utf8'});
+
+            // Case 1: fleetBearer only (no credentialPipe, no verificationProof)
+            const bareChild = startBrainChild({
+                entry           : 'bearer-reader.mjs',
+                env             : {NEO_FLEET_BEARER: leakedCaller, NEO_HARNESS_PS_CANARY: canary},
+                fleetBearer     : bearer,
+                ownershipTokenFn: () => 'bearer-bare-token',
+                repoRoot        : workDir
+            });
+            try {
+                expect(bareChild.stdio[PLANE_CREDENTIAL_FD]).toBeNull();
+                expect(bareChild.stdio[RUNTIME_VERIFICATION_FD]).toBeNull();
+                const [output] = await once(bareChild.stdout, 'data');
+                expect(JSON.parse(String(output))).toEqual({
+                    bearerFrame : {bearer},
+                    hasBearerEnv: false,
+                    proofFrame  : null
+                });
+
+                const observed = inspectProcessEnv(bareChild.pid);
+                expect(observed, 'positive control: process env inspection sees child env vars').toMatch(new RegExp(`(?:^|[\\s\\0])NEO_HARNESS_PS_CANARY=${canary}(?:$|[\\s\\0])`));
+                expect(observed).toMatch(new RegExp(`(?:^|[\\s\\0])${FLEET_BEARER_FD_ENV}=${FLEET_BEARER_FD}(?:$|[\\s\\0])`));
+                expect(observed).not.toMatch(/(?:^|[\s\0])NEO_FLEET_BEARER=/);
+                expect(observed).not.toContain(bearer);
+                expect(observed).not.toContain(leakedAmbient);
+                expect(observed).not.toContain(leakedCaller);
+            } finally {
+                await stopBrainChild(bareChild, {graceMs: 1000})
+            }
+
+            // Case 2: credentialPipe + verificationProof + fleetBearer simultaneously (fd 3, fd 4, fd 5)
+            const fullChild = startBrainChild({
+                credentialPipe   : true,
+                entry            : 'bearer-reader.mjs',
+                env              : {NEO_HARNESS_PS_CANARY: canary},
+                fleetBearer      : bearer,
+                ownershipTokenFn : () => 'bearer-full-token',
+                repoRoot         : workDir,
+                verificationProof: proof
+            });
+            try {
+                expect(fullChild.stdio[PLANE_CREDENTIAL_FD]).not.toBeNull();
+                const [output] = await once(fullChild.stdout, 'data');
+                expect(JSON.parse(String(output))).toEqual({
+                    bearerFrame : {bearer},
+                    hasBearerEnv: false,
+                    proofFrame  : proof
+                });
+
+                const observed = inspectProcessEnv(fullChild.pid);
+                expect(observed).toMatch(new RegExp(`(?:^|[\\s\\0])NEO_HARNESS_PS_CANARY=${canary}(?:$|[\\s\\0])`));
+                expect(observed).not.toMatch(/(?:^|[\s\0])NEO_FLEET_BEARER=/);
+                expect(observed).not.toContain(bearer);
+            } finally {
+                await stopBrainChild(fullChild, {graceMs: 1000})
+            }
+        } finally {
+            previousFd === undefined ? delete process.env[FLEET_BEARER_FD_ENV] : process.env[FLEET_BEARER_FD_ENV] = previousFd;
+            previousBearer === undefined ? delete process.env.NEO_FLEET_BEARER : process.env.NEO_FLEET_BEARER = previousBearer
+        }
+    });
+
     // The Memory Core's commander refuses an unknown option, so the entry must never see the marker,
     // while the sweep still reads it right after the entry.
     test('a real child never sees its owner marker, and ps still shows it after the entry', async () => {
@@ -1842,6 +2016,48 @@ test.describe('transport starting fact & plane-starting recovery (#735, #739)', 
         expect(result.ok).toBe(true);
         expect(attemptCount).toBe(2);
         expect(clock, 'the wait outlived the 180 s it used to end at').toBe(205_000)
+    });
+
+    test('#1296: each unanswered re-probe says so, and the wait goes on without waiting for whoever listens', async () => {
+        let attemptCount = 0,
+            clock        = 0;
+
+        const
+            silentAt     = [],
+            // the boot's own typing probe, two silent re-probes, one the plane refuses while it comes up, then the plane
+            probeAnswers = [{verdict: 'unreachable'}, {verdict: 'unreachable'}, {verdict: 'unreachable'}, null, {verdict: 'accepted', identity: '@ada'}];
+
+        const result = await bootFleetWithPlaneRecovery({
+            mode         : 'plane-attach',
+            now          : () => clock,
+            onPlaneSilent: () => {
+                silentAt.push(clock);
+                return new Promise(() => {})
+            },
+            planeConfig  : {bearer: 'pat-secret', identity: '@ada', planeBase: 'http://127.0.0.1:8080'},
+            probe        : async () => probeAnswers.shift(),
+            sleep        : async ms => {clock += ms},
+            spawnAttempt : async () => {
+                attemptCount++;
+                const child = createFakeChild({pid: 6100 + attemptCount});
+
+                return attemptCount === 1
+                    ? {
+                        awaitReady: async () => {
+                            child.exitCode = 1;
+                            queueMicrotask(() => child.emit('close', 1, null));
+                            throw new Error('fleet transport exited before readiness (code=1)')
+                        },
+                        child,
+                        lastLine: () => '[fleet] plane unreachable'
+                    }
+                    : {awaitReady: async () => {}, child}
+            }
+        });
+
+        expect(result.ok).toBe(true);
+        expect(silentAt).toEqual([5_000, 10_000]);
+        expect(clock).toBe(20_000)
     });
 
     test('#847: quit ends a silent wait with the boot\'s plane-unreachable refusal', async () => {

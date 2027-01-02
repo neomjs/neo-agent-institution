@@ -152,7 +152,12 @@ test.describe('AgentOS Fleet Manager — sleeping seats & sleep/wake controls (#
             // Legacy top-level `asleep` map renders calm sleeping badge on Grace's card while Ada has none
             await expect(graceCard.locator('.fm-card-sleep')).toBeVisible();
             await expect(graceCard.locator('.fm-card-sleep')).toContainText('Sleeping until operator');
+            // Grace is stopped (`off`), so sleep does not mask offline; Ada is running + awake (`working`)
+            await expect(graceCard.locator('.fm-card-state')).toHaveText('offline');
             await expect(adaCard.locator('.fm-card-sleep')).toBeHidden();
+            await expect(adaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-ok/);
+            await expect(adaCard.locator('.fm-card-state')).toHaveText('working');
+            await expect(page.locator('.fm-health-swatch.fm-state-sleeping')).toHaveCount(0);
 
             // Select Ada -> open Agent Detail -> put Ada to sleep for 4h with early wakes muted
             await adaCard.click();
@@ -175,10 +180,20 @@ test.describe('AgentOS Fleet Manager — sleeping seats & sleep/wake controls (#
                 wakeEarly     : false
             });
 
-            // Roster card, detail ledger, and sleep panel all reflect Ada's sleeping state
+            // Roster card, HealthBar, detail dot/ledger, and sleep panel all reflect Ada's sleeping state
             await expect(adaCard.locator('.fm-card-sleep')).toBeVisible();
             await expect(adaCard.locator('.fm-card-sleep')).toContainText('early wakes muted');
-            await expect(page.locator('.fm-detail-ledger .fm-freshness.is-sleeping')).toBeVisible();
+            await expect(adaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-sleeping/);
+            await expect(adaCard.locator('.fm-state-dot')).not.toHaveClass(/fm-state-ok|fm-live/);
+            await expect(adaCard.locator('.fm-card-state')).toHaveText('sleeping');
+            await expect(page.locator('.fm-health-swatch.fm-state-sleeping')).toBeVisible();
+            await expect(page.locator('.fm-health-swatch.fm-state-sleeping .fm-sw-count')).toHaveText('1');
+            await expect(page.locator('.fm-health-swatch.fm-state-ok .fm-sw-count')).toHaveText('0');
+            await expect(page.locator('.fm-agent-detail .fm-detail-header .fm-state-dot')).toHaveClass(/fm-state-sleeping/);
+            const detailSleepingPills = page.locator('.fm-detail-ledger .fm-freshness.is-sleeping');
+            await expect(detailSleepingPills).toHaveCount(2);
+            await expect(detailSleepingPills.nth(0)).toHaveText('sleeping');
+            await expect(detailSleepingPills.nth(1)).toContainText('muted');
             await expect(sleepPanel.getByRole('button', {name: 'Wake now'})).toBeVisible();
             await page.screenshot({path: testInfo.outputPath('after-sleep-active-dark.png')});
 
@@ -191,6 +206,10 @@ test.describe('AgentOS Fleet Manager — sleeping seats & sleep/wake controls (#
             });
 
             await expect(adaCard.locator('.fm-card-sleep')).toBeHidden();
+            await expect(adaCard.locator('.fm-state-dot')).toHaveClass(/fm-state-ok/);
+            await expect(adaCard.locator('.fm-card-state')).toHaveText('working');
+            await expect(page.locator('.fm-health-swatch.fm-state-sleeping')).toHaveCount(0);
+            await expect(page.locator('.fm-health-swatch.fm-state-ok .fm-sw-count')).toHaveText('1');
             await expect(sleepPanel.getByRole('button', {name: 'Sleep until…'})).toBeVisible()
         } finally {
             await fleet.close()

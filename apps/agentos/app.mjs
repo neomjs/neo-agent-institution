@@ -112,7 +112,7 @@ export const onStart = () => {
         // Joining windows share this custodian. Keep its bridge identity while it is current;
         // the send closure resolves live window membership on every call.
         if (!shellFleetBridge || globalThis.AgentOS?.fleet?.registryBridge !== shellFleetBridge) {
-            const subscribeEvents = listener => {
+            const subscribeEvents = (listener, options = null) => {
                 const
                     windowId  = route(),
                     appWorker = Neo.worker?.App,
@@ -126,10 +126,17 @@ export const onStart = () => {
                     subscriptionId = `shell-fleet-sub-${++shellFleetSubscriptionSeq}`,
                     handler        = data => {
                         data?.subscriptionId === subscriptionId && data.frame && listener(data.frame)
-                    };
+                    },
+                    seatFields     = options && typeof options === 'object' && typeof options.seatId === 'string' && options.seatId
+                        ? {
+                            seatId: options.seatId,
+                            ...(options.after !== undefined ? {after: options.after} : {}),
+                            ...(typeof options.sessionId === 'string' && options.sessionId ? {sessionId: options.sessionId} : {})
+                        }
+                        : {};
 
                 appWorker.on('shellFleetEvent', handler);
-                Neo.main.addon.ShellPlane.subscribeFleetEvents({subscriptionId, targetId, windowId}).catch(() => {});
+                Neo.main.addon.ShellPlane.subscribeFleetEvents({subscriptionId, targetId, windowId, ...seatFields}).catch(() => {});
 
                 let active = true;
 

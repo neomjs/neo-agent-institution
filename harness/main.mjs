@@ -17,6 +17,7 @@
 //   §2.1.5   one retained cockpit + tray; explicit quit owns exact-once Brain teardown
 
 import {app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, session, shell, Tray} from 'electron';
+import {execFile}                                                                                                 from 'node:child_process';
 import crypto                                                                                        from 'node:crypto';
 import {createReadStream, readFileSync, rmSync}                                                      from 'node:fs';
 import {fileURLToPath, pathToFileURL}                                                                from 'node:url';
@@ -29,6 +30,7 @@ import {
 import {createAppLifecycle}                                                                              from './appLifecycle.mjs';
 import {loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, loadRuntimeMaintenanceContracts} from './runtimeGeneration.mjs';
 import {retireRuntimeGenerations, runtimeMaintenanceReporter, startRuntimeMaintenance}                   from './runtimeMaintenance.mjs';
+import {createConsentPrompt}                                                                             from './consentPrompt.mjs';
 import {createCredentialPrompt}                                                                          from './credentialPrompt.mjs';
 import {createAbsentFleetCapability, createFleetCapability}                                              from './fleetCapability.mjs';
 import {FLEET_EVENT_CHANNELS, createFleetEventHub, createFleetEventStream}                               from './fleetEventStream.mjs';
@@ -94,6 +96,12 @@ import {
 import {createInstalledBuildReader} from './installedBuild.mjs';
 import {createSmokeSafeStorage, FIXTURE_PLANE_ID, startFixturePlane} from './fixturePlane.mjs';
 import {
+    FIRST_PERSISTENCE_RECEIPT_PREFIX,
+    buildFirstPersistenceReceipt,
+    collectMachineProvenance,
+    createLaunchClock
+} from './firstPersistence.mjs';
+import {
     awaitFirstBackupOutcome,
     probeServerHealthRows,
     REHEARSAL_FAMILIES,
@@ -110,9 +118,9 @@ import {
     viewerSeedScript,
     writeReceipt
 } from './rehearsal.mjs';
-import {resolveSmokeHold, watchPlaneControl, writeWalkManifest}      from './walkControl.mjs';
-import {carriesSecret, createBootTimer, createMainLog}               from './mainLog.mjs';
-import {readExternalPeers}                                           from './externalPeers.mjs';
+import {keepWindowHidden, resolveSmokeHold, watchPlaneControl, writeWalkManifest} from './walkControl.mjs';
+import {carriesSecret, createBootTimer, createMainLog}                            from './mainLog.mjs';
+import {readExternalPeers}                                                        from './externalPeers.mjs';
 import {
     createPlaneBroker,
     launchedPlaneRecord,
@@ -125,11 +133,13 @@ import {settleSeatRoot, writeSeatRootRecord}                                    
 import {findFleetWriters, runSeatMoveStep, seatMoveBootHold, settleSeatRootMove}                    from './seatRootMove.mjs';
 import {SEAT_RENAME_CHANNELS, createSeatRenameBroker, createSeatRenameRuntime}                     from './seatRenameBroker.mjs';
 import {SEAT_ROOT_CHANNELS, createSeatRootBroker, createSeatRootRuntime}                           from './seatRootBroker.mjs';
-import {CONFIG_SOURCE_PATH, SETUP_CHANNELS, createSetupBroker, loadSetupModules, resolveSetupRoots} from './setupBroker.mjs';
+import {probeDocker}                                                                                from './dockerProbe.mjs';
+import {CONFIG_SOURCE_PATH, buildPackagedSetupRuntime, createSetupBroker, loadSetupModules, registerSetupChannels, resolveSetupRoots} from './setupBroker.mjs';
 import {
+    WAKE_RECEIVER_CUSTODY_FILE,
     WAKE_RECEIVER_LAUNCH_AGENT,
-    settleWakeReceiver,
-    wakeReceiverEnv
+    createWakeReceiverCustody,
+    settleWakeReceiver
 } from './wakeReceiver.mjs';
 
 const
@@ -150,7 +160,9 @@ const
     // on a checkout (dev machines carry a canonical Brain; see brain.mjs#resolveBrainMode).
     brainMode              = resolveBrainMode({env: process.env, packaged: packagedMode}),
     hasConfiguredBrainRoot = packagedMode || brainMode || process.env.NEO_AGENTOS_RUNTIME_ROOT !== undefined,
-    bootEpochMs            = Date.now() - Math.round(process.uptime() * 1000),
+    readProcessUptimeMs    = () => Math.round(process.uptime() * 1000),
+    launchClock            = createLaunchClock({uptimeMs: readProcessUptimeMs}),
+    bootEpochMs            = launchClock.bootEpochMs,
     FLEET_SLOW_BOOT_MS     = 15_000,
     // The fixture-plane arm: the Brain smoke attaches to a plane of its own, through a record whose
     // bearer only this run can decrypt, so the OS keychain is never touched.
@@ -189,9 +201,20 @@ if (rehearsal.refusal) {
 
 smokeRoot && app.setPath('userData', path.join(smokeRoot, 'userData'));
 
+// A hidden held run shows nothing on the machine it runs on: no Dock icon, and every window is created hidden and
+// stays so. One that the platform shows all the same leaves a line in the run's log.
+const hiddenWindow = smokeHold.hidden ? {show: false} : {};
+
+if (smokeHold.hidden) {
+    app.dock?.hide();
+    app.on('browser-window-created', (event, win) => keepWindowHidden(win, () => console.log(`HARNESS_SMOKE_HIDDEN_SHOWN ${win.getTitle()}`)))
+}
+
 let
     agentosRuntimeRoot     = null,
     brainBootPromise       = Promise.resolve(null),
+    // The question to Docker a silent local plane raised, while it is open.
+    dockerProbe            = null,
     finishCockpitMounted   = null,
     fleetCapabilityPromise = null,
     // Ends a boot still waiting for a slow Fleet, so quitting never waits on a child that never answers.
@@ -199,11 +222,14 @@ let
     fleetRuntimeContracts  = null,
     launcherRuntime        = null,
     primaryCockpitLogged   = false,
+    primaryFirstPaint      = null,
     primaryWebContentsId   = null,
     runtimeBootstrapPromise = null,
     runtimeMaintenance     = null,
     slowBootTimer          = null,
     fleetBearerToken       = null,
+    // The wake receiver the owned Fleet child runs with. Null outside a packaged app.
+    wakeReceiverCustody    = null,
     resolveHarnessAsset,
     // The shell's transport-boot fact for the cockpit banner — attached to every brain-health
     // answer so the renderer can name WHICH shell case is live instead of guessing "offline".
@@ -245,6 +271,72 @@ try {
 const bootTimer = createBootTimer();
 
 bootTimer.step('main-log-ready', {brainMode, diagnosticMode, packaged: packagedMode});
+
+const
+    launchMachine = collectMachineProvenance(),
+    launchProfile = `${packagedMode ? 'packaged' : 'checkout'}-${
+        rehearsal.rehearsal ? 'rehearsal' : lifecycleWitnessMode ? 'lifecycle-witness' :
+        smokePlaneMode ? 'smoke-fixture' : smokeMode ? 'smoke' : packagedMode ? 'product' : 'dev'
+    }`;
+
+let
+    lastPersistenceSnapshot = null,
+    loggedHistoryOnlyRunId  = null;
+
+/**
+ * @summary Reads path-free, secret-free candidate identity lazily when emitting a persistence receipt.
+ * @returns {Object}
+ */
+function readFirstPersistenceCandidate() {
+    const electronVersion = process.versions.electron ?? null;
+
+    if (packagedMode) {
+        try { return {source: 'packaged', ...readOrganismIdentity(packagedOrganismRoot)} }
+        catch { return {digest: null, electronVersion, owners: null, source: 'packaged'} }
+    }
+
+    try { return {electronVersion, revision: readCheckoutIdentity(agentosRuntimeRoot ?? repoRoot).revision ?? null, source: 'checkout'} }
+    catch { return {electronVersion, revision: null, source: 'checkout'} }
+}
+
+/**
+ * @summary Builds a J3 first-persistence receipt from one setup snapshot and this launch's context.
+ * @param {Object} [options={}]
+ * @returns {Object}
+ */
+function currentFirstPersistenceReceipt({
+    record        = lastPersistenceSnapshot?.record ?? null,
+    evaluation    = lastPersistenceSnapshot?.evaluation ?? null,
+    refusalReason = lastPersistenceSnapshot?.refusalReason ?? null,
+    firstPaint    = primaryFirstPaint
+} = {}) {
+    return buildFirstPersistenceReceipt({
+        bootEpochMs, candidate: readFirstPersistenceCandidate(), evaluation, firstPaint,
+        fixture: smokePlaneMode, launchProfile, machine: launchMachine, record, refusalReason
+    })
+}
+
+/**
+ * @summary Retains the latest setup snapshot and logs `HARNESS_FIRST_PERSISTENCE_RECEIPT` on `verify`
+ * settlements or once when an already-accepted `history-only` record is evaluated.
+ * @param {Object} [snapshot={}]
+ */
+function onSetupPersistence({record = null, evaluation = null, refusalReason = null, source = 'verify'} = {}) {
+    if (source === 'verify-refused' && lastPersistenceSnapshot && currentFirstPersistenceReceipt().verified) return;
+
+    lastPersistenceSnapshot = {evaluation, record, refusalReason};
+    const receipt = currentFirstPersistenceReceipt();
+
+    if (source === 'evaluate') {
+        if (receipt.classification === 'history-only' && record?.runId !== loggedHistoryOnlyRunId) {
+            loggedHistoryOnlyRunId = record?.runId ?? '__history__';
+            console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`)
+        }
+        return
+    }
+
+    console.log(`${FIRST_PERSISTENCE_RECEIPT_PREFIX} ${JSON.stringify(receipt)}`)
+}
 
 protocol.registerSchemesAsPrivileged([
     {scheme: 'app', privileges: {standard: true, secure: true, supportFetchAPI: true}}
@@ -420,14 +512,14 @@ function configureWebContents(contents) {
 
         if (disposition.action === 'deny') {
             // An allowlisted https link leaves for the operator's browser; the shell still opens
-            // nothing for it (shell ADR §2.3 item 2, the external hand-off).
-            disposition.openExternal && shell.openExternal(target);
+            // nothing for it (shell ADR §2.3 item 2, the external hand-off). A hidden run only names it.
+            disposition.openExternal && (smokeHold.hidden ? console.log('HARNESS_SMOKE_HIDDEN_LINK ' + target) : shell.openExternal(target));
             return {action: 'deny'}
         }
 
         return {
             action                      : 'allow',
-            overrideBrowserWindowOptions: {webPreferences: getSecureWebPreferences()}
+            overrideBrowserWindowOptions: {...hiddenWindow, webPreferences: getSecureWebPreferences()}
         }
     });
 
@@ -494,8 +586,8 @@ const MACOS_TITLE_BAR = Object.freeze({
 });
 
 /**
- * Creates a visible harness window. Hidden windows do not mount because Neo's main-thread delta
- * application rides requestAnimationFrame; background throttling is disabled for the same reason.
+ * Neo applies its deltas in requestAnimationFrame, so background throttling is disabled: a covered window
+ * keeps up, and one that a hidden held run never shows still mounts, draws and can be captured.
  * @summary Creates a primary harness BrowserWindow with the explicit secure renderer posture.
  * @param {String} url
  * @returns {BrowserWindow}
@@ -505,6 +597,7 @@ function createHarnessWindow(url) {
         backgroundColor: HARNESS_WINDOW_BACKGROUND,
         height         : 900,
         width          : 1400,
+        ...hiddenWindow,
         ...(process.platform === 'darwin' ? MACOS_TITLE_BAR : {}),
         webPreferences : getSecureWebPreferences()
     });
@@ -595,6 +688,12 @@ const promptFleetCredential = createCredentialPrompt({
     preloadPath: path.join(harnessDir, 'credentialPrompt.preload.cjs')
 });
 
+// One confirmation window serves every Fleet verb the Brain marks `requiresConfirmation: true`.
+const promptFleetConsent = createConsentPrompt({
+    BrowserWindow,
+    preloadPath: path.join(harnessDir, 'consentPrompt.preload.cjs')
+});
+
 /**
  * @summary Lazily initializes the single renderer→Fleet IPC capability once runtime verification settles,
  * keeping the window unblocked at launch and falling back to `createAbsentFleetCapability` when
@@ -610,6 +709,7 @@ function resolveFleetCapability() {
                 .then(() => fleetRuntimeContracts
                     ? createFleetCapability({
                         bearerToken        : fleetBearerToken,
+                        confirmProvider    : promptFleetConsent,
                         createWireOffer    : fleetRuntimeContracts.createFleetWireOffer,
                         createWireRequest  : fleetRuntimeContracts.createFleetWireRequest,
                         createWireResponse : fleetRuntimeContracts.createFleetWireResponse,
@@ -706,7 +806,7 @@ function sanitizeFirstPaintReport(report) {
         cardCount           : report.cardCount,
         cockpitVisible      : report.cockpitVisible,
         emptyCta            : report.emptyCta,
-        firstPaintMs        : report.rendererFirstPaintMs === null ? null : Math.round(process.uptime() * 1000),
+        firstPaintMs        : report.rendererFirstPaintMs === null ? null : readProcessUptimeMs(),
         rendererFirstPaintMs: report.rendererFirstPaintMs,
         rosterLabel         : report.rosterLabel,
         rosterState         : report.rosterState,
@@ -780,11 +880,19 @@ function onFirstPaintReport(event, report) {
         return
     }
 
-    const
-        senderId = event.sender.id,
-        waiter   = firstPaintWaiters.get(senderId);
+    const senderId = event.sender.id;
 
-    diagnosticMode && console.log('HARNESS_FIRST_PAINT_REPORT ' + JSON.stringify(normalized));
+    if (senderId === primaryWebContentsId && primaryFirstPaint === null) {
+        primaryFirstPaint = normalized
+    }
+
+    if (!diagnosticMode) {
+        return
+    }
+
+    const waiter = firstPaintWaiters.get(senderId);
+
+    console.log('HARNESS_FIRST_PAINT_REPORT ' + JSON.stringify(normalized));
 
     if (waiter) {
         clearTimeout(waiter.timer);
@@ -1389,15 +1497,16 @@ async function bootProductBrain() {
 
     // The host receiver the Fleet publishes its seats' wake routes to, settled against the plane the paths
     // resolved. Only the Fleet consumes it, so it joins the Fleet child's env alone (wakeReceiver.mjs).
-    const wakeReceiver = packagedMode ? settleWakeReceiver({
-        env      : process.env,
-        planeBase: paths.fleetPlaneBase,
-        plistPath: path.join(app.getPath('home'), 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT)
+    wakeReceiverCustody = packagedMode ? createWakeReceiverCustody({
+        booted      : () => brainBootPromise,
+        onSettled   : receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`),
+        restartFleet: restartOwnedFleet,
+        settle      : () => settleWakeReceiver({
+            env      : process.env,
+            planeBase: paths.fleetPlaneBase,
+            plistPath: path.join(app.getPath('home'), 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT)
+        })
     }) : null;
-
-    if (wakeReceiver) {
-        console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(wakeReceiver)}`)
-    }
 
     const
         live      = await detectLiveBrain({
@@ -1474,6 +1583,19 @@ async function bootProductBrain() {
                 uiTransportFact = fact;
                 console.log(`HARNESS_BRAIN_PLANE_STARTING plane at ${plan.planeBase} not reachable at boot; re-probing while Agent OS starts`)
             },
+            onPlaneSilent  : () => {
+                dockerProbe ??= probeDocker({planeBase: plan.planeBase, runtimeRoot: agentosRuntimeRoot}).catch(() => null).then(docker => {
+                    dockerProbe = null;
+
+                    if (uiTransportFact?.reason === 'plane-starting') {
+                        if (docker === false && uiTransportFact.docker !== false) {
+                            console.log(`HARNESS_BRAIN_DOCKER_DOWN Docker is not running on this machine, and the plane at ${plan.planeBase} is a local one`)
+                        }
+
+                        uiTransportFact = {...uiTransportFact, docker}
+                    }
+                })
+            },
             planeConfig    : launchedPlane,
             probe          : probePlaneCredential,
             signal         : fleetReadyAbort.signal,
@@ -1484,8 +1606,9 @@ async function bootProductBrain() {
                         entry            : FLEET_SERVER_ENTRY,
                         args             : launcherRuntime.launchArgs,
                         credentialPipe   : launchedPlane !== null,
+                        fleetBearer      : fleetBearerToken,
                         verificationProof: launcherRuntime.verificationProof,
-                        env              : {...packagedEnv, ...wakeReceiverEnv(wakeReceiver), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
+                        env              : {...packagedEnv, ...wakeReceiverCustody?.env(), NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
                         onLog            : line => {fleetLastLine = line; brainLog(line)},
                         repoRoot         : agentosRuntimeRoot
                     })),
@@ -1721,8 +1844,9 @@ async function bootUiFleetTransport() {
         spawnUiFleet = port => startBrainChild({
             entry            : FLEET_SERVER_ENTRY,
             args             : launcherRuntime.launchArgs,
+            fleetBearer      : fleetBearerToken,
             verificationProof: launcherRuntime.verificationProof,
-            env              : {...(app.isPackaged ? {ELECTRON_RUN_AS_NODE: '1'} : {}), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(port)},
+            env              : {...(app.isPackaged ? {ELECTRON_RUN_AS_NODE: '1'} : {}), NEO_FLEET_PORT: String(port)},
             onLog            : brainLog,
             repoRoot         : agentosRuntimeRoot
         });
@@ -1774,6 +1898,17 @@ async function quiesceOwnedFleet(work) {
 }
 
 /**
+ * @summary Restarts the shell's owned Fleet child and awaits wire readiness.
+ * @returns {Promise<Boolean>} False when the shell owns none: it attached to a Fleet that runs elsewhere, or its boot failed.
+ */
+async function restartOwnedFleet() {
+    if (!brainState.children.some(entry => entry.label === 'fleet')) return false;
+
+    await quiesceOwnedFleet(() => {});
+    return true
+}
+
+/**
  * The smoke Brain boot. TWO profile shapes, deliberately distinct:
  * - **Packaged:** the EXACT product profile (`buildPackagedBrainEnv` — the artifact's lane and
  *   resource closure, unreduced), shifted only in COORDINATES: allocated Chroma/fleet ports and a
@@ -1817,7 +1952,6 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
             ...(packagedMode
                 ? {...buildPackagedBrainEnv({agentsRoot: path.join(isolationRoot, 'fleet', 'agents'), backupRoot: path.join(isolationRoot, 'backups'), dataRoot: isolationRoot}), ...runtimeEnv, NEO_CHROMA_PORT: String(chromaPort), NEO_FLEET_PORT: String(fleetPort), NEO_NL_PORT: String(bridgePort)}
                 : buildBrainProfile({bridgePort, chromaPort, fleetPort, isolationRoot})),
-            NEO_FLEET_BEARER: fleetBearerToken,
             ...planeEnv,
             ...extraEnv
         },
@@ -1870,6 +2004,7 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
             entry            : FLEET_SERVER_ENTRY,
             args             : launcherRuntime.launchArgs,
             credentialPipe   : launchedPlane !== null,
+            fleetBearer      : fleetBearerToken,
             verificationProof: launcherRuntime.verificationProof,
             env              : fleetProfile,
             onLog          : line => {
@@ -1982,7 +2117,8 @@ function readHeldCandidate() {
  * the window stays open for a walker, instead of the teardown and the verdict. It names its candidate and
  * auth mode, writes the walk manifest `walkControl.mjs` acts on, and answers plane stop/start through the
  * fixture plane's own handles. Closing the window quits through `window-all-closed` → `will-quit`, which
- * runs the same owned-Brain teardown `exitTerminal` runs, so the organism and the plane stop with it.
+ * runs the same owned-Brain teardown `exitTerminal` runs, so the organism and the plane stop with it. In a
+ * hidden run the walker closes the page over the debugging port, with the same effect.
  * @returns {Promise<never>}
  */
 async function holdForWalk() {
@@ -2002,7 +2138,13 @@ async function holdForWalk() {
         }});
 
     brainState.walkControl = watchPlaneControl({handlers: {'plane-start': plane.startPlane, 'plane-stop': plane.stopPlane}, onLog: brainLog, smokeRoot});
-    console.log('HARNESS_SMOKE_HOLD ' + JSON.stringify({auth: manifest.auth, candidate: manifest.candidate, planeBase: manifest.planeBase, smokeRoot: manifest.smokeRoot}));
+    console.log('HARNESS_SMOKE_HOLD ' + JSON.stringify({
+        auth          : manifest.auth,
+        candidate     : manifest.candidate,
+        planeBase     : manifest.planeBase,
+        smokeRoot     : manifest.smokeRoot,
+        visibleWindows: BrowserWindow.getAllWindows().filter(win => win.isVisible()).length
+    }));
 
     return new Promise(() => {})
 }
@@ -2160,7 +2302,15 @@ async function runRehearsalArm() {
                 });
                 await beforeBoot();
 
-                const next = startBrainChild({args: launcherRuntime.launchArgs, entry: FLEET_SERVER_ENTRY, env: profile, onLog: brainLog, repoRoot: agentosRuntimeRoot, verificationProof: launcherRuntime.verificationProof});
+                const next = startBrainChild({
+                    args             : launcherRuntime.launchArgs,
+                    entry            : FLEET_SERVER_ENTRY,
+                    env              : profile,
+                    fleetBearer      : fleetBearerToken,
+                    onLog            : brainLog,
+                    repoRoot         : agentosRuntimeRoot,
+                    verificationProof: launcherRuntime.verificationProof
+                });
 
                 registerBrainChild({child: next, ...next.neoHarnessIdentity, label: 'fleet'});
                 recordSmokeRunState(smokeRoot);
@@ -2243,29 +2393,32 @@ app.whenReady().then(async () => {
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback(false));
 
-    // One-shot primary-cockpit mount timing is logged on every launch; waiter/cache retention stays
-    // diagnostic-only inside `onBootReport` so normal operation retains zero per-window reports.
+    // One-shot primary-cockpit mount and first-paint timings are observed on every launch;
+    // waiter/cache retention stays diagnostic-only inside each listener so normal operation retains
+    // at most one primary-window snapshot.
     ipcMain.on('shell-boot-report', onBootReport);
+    ipcMain.on('shell-first-paint-report', onFirstPaintReport);
 
     if (diagnosticMode) {
-        ipcMain.on('shell-first-paint-report', onFirstPaintReport);
         ipcMain.on('shell-runtime-error', onRuntimeError)
     }
 
     ipcMain.handle('fleet-request', fleetCapability.request);
     ipcMain.handle('shell-plane-probe', fleetCapability.probe);
 
-    // Single class-1 SSE consumer + sanitized push hub.
+    // Single class-1 SSE consumer + sanitized push & per-seat stream hub.
+    const getFleetEndpoint = async () => {
+        const boot = await brainBootPromise?.catch(() => null);
+
+        if (boot?.up !== true || !Number.isInteger(boot.fleetPort) || !fleetBearerToken) {
+            return null
+        }
+
+        return {bearerToken: fleetBearerToken, fleetPort: boot.fleetPort}
+    };
+
     fleetEventStream = createFleetEventStream({
-        getEndpoint: async () => {
-            const boot = await brainBootPromise?.catch(() => null);
-
-            if (boot?.up !== true || !Number.isInteger(boot.fleetPort) || !fleetBearerToken) {
-                return null
-            }
-
-            return {bearerToken: fleetBearerToken, fleetPort: boot.fleetPort}
-        },
+        getEndpoint: getFleetEndpoint,
         onEvent(frame) {
             fleetEventHub?.broadcast(frame);
             frame.kind === 'topic' && activeOperatorNotifier?.notifyTopic(frame.topic)
@@ -2275,6 +2428,7 @@ app.whenReady().then(async () => {
         }
     });
     fleetEventHub = createFleetEventHub({
+        getEndpoint       : getFleetEndpoint,
         getProtectedValues: mainSecrets,
         getState          : () => fleetEventStream.getState(),
         isTrustedSender   : isTrustedIpcSender
@@ -2362,21 +2516,47 @@ app.whenReady().then(async () => {
         configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
         isTrustedSender : isTrustedIpcSender,
         loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
+        now             : launchClock.now,
+        onPersistence   : onSetupPersistence,
+        openDocker      : async ({action, url}) => {
+            if (action === 'install') {
+                if (smokeHold.hidden) {
+                    console.log('HARNESS_SMOKE_HIDDEN_LINK ' + url);
+                    return {ok: true}
+                }
+
+                await shell.openExternal(url);
+                return {ok: true}
+            }
+
+            if (smokeHold.hidden) {
+                console.log('HARNESS_SMOKE_HIDDEN_APP Docker');
+                return {ok: true}
+            }
+
+            if (process.platform === 'darwin') {
+                await new Promise((resolve, reject) => {
+                    execFile('open', ['-a', 'Docker'], error => error ? reject(error) : resolve())
+                });
+                return {ok: true}
+            }
+
+            return {ok: false, reason: 'Open Docker manually on this machine; setup checks again automatically.'}
+        },
         packaged        : packagedMode,
         promptCredential: promptFleetCredential,
         refusalReason   : runtimeError ? `runtime-refused: runtime verification failed (${runtimeError.code ?? runtimeError.message})` : null,
-        ...resolveSetupRoots({env: process.env})
+        runtime         : packagedMode ? buildPackagedSetupRuntime(launcherRuntime) : null,
+        ...resolveSetupRoots({env: process.env, homeDir: app.getPath('home'), smokeRoot})
     }));
 
-    for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
-        ipcMain.handle(channel, async (event, request) => {
-            if (!isTrustedIpcSender(event)) {
-                throw new Error(`${channel}: untrusted sender`)
-            }
-
-            return (await getSetupBroker())[name](event, request)
-        })
-    }
+    registerSetupChannels({
+        getBroker      : getSetupBroker,
+        handle         : (channel, handler) => ipcMain.handle(channel, handler),
+        isTrustedSender: isTrustedIpcSender,
+        onHostRead     : () => wakeReceiverCustody?.refresh().catch(error =>
+            console.warn(`HARNESS_WAKE_RECEIVER_REFRESH_FAILED ${error.message}`))
+    });
 
     // Register before boot: `status` reads `userData` directly without waiting on runtime verification,
     // so a held transition remains readable immediately from System while `plan`/`consent` join the runtime.
@@ -2517,9 +2697,14 @@ app.whenReady().then(async () => {
                 const [verifier, references, contracts] = await Promise.all([
                     loadRuntimeGenerationVerifier(source), loadRuntimeGenerationReferences(source), loadRuntimeMaintenanceContracts(source)
                 ]);
+                const
+                    homeDir     = app.getPath('home'),
+                    {stateRoot} = resolveSetupRoots({env: process.env, homeDir});
                 runtimeMaintenance = startRuntimeMaintenance(({signal}) => retireRuntimeGenerations({
-                    directory       : path.dirname(launcherRuntime.generation.directory), currentGeneration: launcherRuntime.generation,
-                    journalDirectory: path.join(app.getPath('userData'), 'brain', 'fleet', 'launch-admission'),
+                    directory              : path.dirname(launcherRuntime.generation.directory), currentGeneration: launcherRuntime.generation,
+                    journalDirectory       : path.join(app.getPath('userData'), 'brain', 'fleet', 'launch-admission'),
+                    wakeReceiverPlistPath  : path.join(homeDir, 'Library', 'LaunchAgents', WAKE_RECEIVER_LAUNCH_AGENT),
+                    wakeReceiverCustodyPath: path.join(stateRoot, 'wake-receiver', WAKE_RECEIVER_CUSTODY_FILE),
                     verifier, references, ...contracts, signal
                 }), {
                     onResult: runtimeMaintenanceReporter(),
@@ -2675,7 +2860,7 @@ app.whenReady().then(async () => {
                 expectedShellKeys = [
                     'attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'installedBuild', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
-                    'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupPresets', 'setupProbe',
+                    'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe',
                     'shellVersion', 'subscribeFleetEvents', 'verifyPlane'
                 ],
                 probes            = [primary, popup, primaryAfterPopup, forgedSender],
@@ -2776,12 +2961,14 @@ app.whenReady().then(async () => {
             productWitnessPassed,
             productWitnessUnmet
         },
+        firstPersistenceReceipt = currentFirstPersistenceReceipt({firstPaint: firstPaintReceipt}),
         results = {
             assetFailures,
             boot1,
             boot2,
             brain,
             firstPaint       : firstPaintReceipt,
+            firstPersistence : firstPersistenceReceipt,
             popupMaterialized: Boolean(win2),
             rendererErrors,
             requiredAssetsReady,
@@ -2824,6 +3011,7 @@ app.whenReady().then(async () => {
             brainPassed;
 
     console.log('HARNESS_FIRST_PAINT_RESULTS=' + JSON.stringify(firstPaintReceipt, null, 2));
+    console.log('HARNESS_FIRST_PERSISTENCE_RESULTS=' + JSON.stringify(firstPersistenceReceipt, null, 2));
     console.log('HARNESS_SMOKE_RESULTS=' + JSON.stringify(results, null, 2));
     await appLifecycle.exitTerminal(passed ? 0 : 1)
 });

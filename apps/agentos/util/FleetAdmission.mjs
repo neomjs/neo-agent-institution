@@ -120,7 +120,7 @@ class FleetAdmission extends Base {
             return null
         }
 
-        if (provider?.getData?.('planeCause')) {
+        if (['plane-credential-refused', 'plane-identity-changed'].includes(provider?.getData?.('planeCause'))) {
             return null
         }
 

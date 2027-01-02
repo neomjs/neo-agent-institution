@@ -3,18 +3,30 @@ import os             from 'node:os';
 import path           from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {randomUUID}   from 'node:crypto';
+import {
+    VALID_VERIFICATION_STATUSES,
+    VERIFY_MESSAGES,
+    publicVerification,
+    verifySetupCredential
+} from './credentialVerify.mjs';
 
 /**
  * @module harness/setupBroker
- * @summary The main-process handlers behind the preload's six `setup*` calls — the setup card's Create
+ * @summary The main-process handlers behind the preload's seven `setup*` calls — the setup card's Create
  * door (the shell spec's inline, dismissible first run). Every reply is the recipe's own JSON: main
  * evaluates the recipe live for the bound target through the Brain's recipe module, records a
- * consent through its host-effect module, and runs nothing the operator did not consent to. A
- * credential enters main's own window and leaves as the path of an owner-only file; no value crosses
- * the IPC in either direction. Like `createPlaneBroker`, every handler refuses an untrusted sender,
- * and a boot without a Brain root answers each channel with the named reason instead of a missing
- * handler.
+ * consent through its host-effect module, opens Docker Desktop or its download page on explicit
+ * request, and runs nothing the operator did not consent to. A credential enters main's own window
+ * and leaves as the path of an owner-only file; no value crosses the IPC in either direction. Like
+ * `createPlaneBroker`, every handler refuses an untrusted sender, and a boot without a Brain root
+ * answers each channel with the named reason instead of a missing handler.
  */
+
+/**
+ * Canonical Docker Desktop download page opened when setup finds Docker is not installed.
+ * @type {String}
+ */
+export const dockerDesktopDownloadUrl = 'https://www.docker.com/products/docker-desktop/';
 
 /**
  * The preload key → IPC channel of every setup call.
@@ -25,9 +37,37 @@ export const SETUP_CHANNELS = Object.freeze({
     credential: 'shell-setup-credential',
     effect    : 'shell-setup-effect',
     evaluate  : 'shell-setup-evaluate',
+    openDocker: 'shell-setup-open-docker',
     presets   : 'shell-setup-presets',
     probe     : 'shell-setup-probe'
 });
+
+/**
+ * @summary Registers the setup channels. A step that ran and a fresh evaluation can leave the host with something
+ * new, so `onHostRead` is told after those two. The card has its reply by then and never waits for what follows.
+ * @param {Object}   options
+ * @param {Function} options.getBroker       `async () => broker`, a {@link createSetupBroker} result.
+ * @param {Function} options.handle          `(channel, handler) => {}`, the main process's IPC registration.
+ * @param {Function} options.isTrustedSender `event => Boolean`.
+ * @param {Function} options.onHostRead      Called without arguments. It handles its own failures.
+ */
+export function registerSetupChannels({getBroker, handle, isTrustedSender, onHostRead}) {
+    for (const [name, channel] of Object.entries(SETUP_CHANNELS)) {
+        handle(channel, async (event, request) => {
+            if (!isTrustedSender(event)) {
+                throw new Error(`${channel}: untrusted sender`)
+            }
+
+            const reply = await (await getBroker())[name](event, request);
+
+            if (name === 'effect' || name === 'evaluate') {
+                onHostRead()
+            }
+
+            return reply
+        })
+    }
+}
 
 /**
  * The Brain modules the broker reaches through the runtime root, relative to it.
@@ -51,21 +91,41 @@ export const SETUP_MODULE_PATHS = Object.freeze({
  */
 export const CONFIG_SOURCE_PATH = 'ai/configBase.mjs';
 
+/**
+ * Setup question step ids answered with an owner-only credential file in main custody.
+ * @type {Readonly<String[]>}
+ */
+const CREDENTIAL_STEP_IDS = Object.freeze(['plane-credential', 'provider-key']);
+
+/**
+ * Minimum interval in milliseconds before an unchanged `unverified` or `invalid` credential is
+ * re-checked during `evaluate()`. `verified` verdicts hold until the file or provider changes.
+ * @type {Number}
+ */
+export const VERIFY_RETRY_COOLDOWN_MS = 60_000;
+
 const setupModules = new Map();
 
 /**
- * @summary The host state roots the CLI uses, from the same environment names: the state root
- * (`~/.neo-ai`) and the setup-record root under it.
+ * @summary The home folder the setup works in and the host state roots the CLI uses, from the same
+ * environment names: the state root (`~/.neo-ai`) and the setup-record root under it. A diagnostic run
+ * gets a home of its own under its smoke root, and no exported name leads out of it: its answers, its
+ * token and its launch agent would otherwise land in the installation of the person who runs it.
  * @param {Object} options
  * @param {Object} options.env
  * @param {String} [options.homeDir=os.homedir()]
- * @returns {{setupRoot: String, stateRoot: String}}
+ * @param {String|null} [options.smokeRoot=null] The root a diagnostic run owns, or `null` in a product boot.
+ * @returns {{homeDir: String, setupRoot: String, stateRoot: String}}
  */
-export function resolveSetupRoots({env, homeDir = os.homedir()}) {
-    const stateRoot = path.resolve(env.NEO_HOST_STATE_ROOT || path.join(homeDir, '.neo-ai'));
+export function resolveSetupRoots({env, homeDir = os.homedir(), smokeRoot = null}) {
+    const
+        home      = smokeRoot ? path.join(smokeRoot, 'home') : homeDir,
+        exported  = smokeRoot ? {} : env,
+        stateRoot = path.resolve(exported.NEO_HOST_STATE_ROOT || path.join(home, '.neo-ai'));
 
     return {
-        setupRoot: path.resolve(env.NEO_HOST_SETUP_RECORD_ROOT || path.join(stateRoot, 'setup')),
+        homeDir  : home,
+        setupRoot: path.resolve(exported.NEO_HOST_SETUP_RECORD_ROOT || path.join(stateRoot, 'setup')),
         stateRoot
     }
 }
@@ -128,6 +188,160 @@ async function newestRecord({setupRoot, record, fsModule}) {
 }
 
 /**
+ * @summary Tests whether `value` is a non-empty canonical absolute path without NUL bytes.
+ * @param {*} value
+ * @returns {Boolean}
+ * @private
+ */
+function isCanonicalAbsolutePath(value) {
+    return typeof value === 'string' && value.length > 0 && !value.includes('\0') &&
+        path.isAbsolute(value) && path.resolve(value) === value
+}
+
+/**
+ * @summary Tests whether `target` stays inside `root` without matching sibling path prefixes.
+ * @param {String} root
+ * @param {String} target
+ * @returns {Boolean}
+ * @private
+ */
+function isInsideDir(root, target) {
+    const relative = path.relative(root, target);
+
+    return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
+}
+
+/**
+ * @summary Verifies a runtime generation descriptor or persisted pin carries the 5 canonical pin fields
+ * (`id`, `directory`, `runtimeRoot`, `executable`, `payloadDigest`) contained under `<directory>/host.runtime`.
+ * @param {*} generation
+ * @returns {Boolean}
+ * @private
+ */
+function isValidGenerationPinShape(generation) {
+    if (!generation || typeof generation !== 'object' || Array.isArray(generation)) {
+        return false
+    }
+
+    const {directory, executable, id, payloadDigest, runtimeRoot} = generation;
+
+    if (![id, payloadDigest].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))) {
+        return false
+    }
+
+    if (![directory, executable, runtimeRoot].every(isCanonicalAbsolutePath)) {
+        return false
+    }
+
+    const payload = path.join(directory, 'host.runtime');
+
+    return path.basename(directory) === id &&
+        runtimeRoot !== payload &&
+        executable !== payload &&
+        isInsideDir(payload, runtimeRoot) &&
+        isInsideDir(payload, executable)
+}
+
+/**
+ * @summary Projects a packaged `resolveLauncherRuntime` result into the `runtime` contract accepted
+ * by Brain `firstRun.mjs#hostLayout` and `wakeReceiverSetup.mjs`. Always includes
+ * `ELECTRON_RUN_AS_NODE: '1'` so the LaunchAgent runs the bundled Electron executable in Node mode.
+ * Missing fields stay `null` so {@link validatePackagedSetupRuntime} refuses incomplete inputs loudly.
+ * @param {Object|null|undefined} launcherRuntime Result of `resolveLauncherRuntime` in packaged mode.
+ * @returns {{runtimeRoot: (String|null), executable: (String|null), generation: (Object|null), env: {ELECTRON_RUN_AS_NODE: String}}}
+ */
+export function buildPackagedSetupRuntime(launcherRuntime) {
+    return {
+        runtimeRoot: launcherRuntime?.runtimeRoot ?? null,
+        executable : launcherRuntime?.executable ?? null,
+        generation : launcherRuntime?.generation ?? null,
+        env        : {ELECTRON_RUN_AS_NODE: '1'}
+    }
+}
+
+/**
+ * @summary Validates a packaged `runtime: {runtimeRoot, executable, generation, env}` descriptor
+ * before forwarding it to Brain `cli.hostLayout(...)` or permitting `start-wake-receiver`.
+ * Omitted (`null`/`undefined`) runtime stays `{provided: false}` for checkout/fixture callers;
+ * a provided but incomplete descriptor returns named missing/invalid inputs so no broken plist or
+ * setup receipt is written.
+ * @param {Object|null|undefined} runtime Candidate packaged runtime object.
+ * @returns {{provided: Boolean, ok: Boolean, missing: String[], reason: (String|null), runtime: (Object|null)}}
+ */
+export function validatePackagedSetupRuntime(runtime) {
+    if (runtime === null || runtime === undefined) {
+        return {provided: false, ok: false, missing: [], reason: null, runtime: null}
+    }
+
+    if (typeof runtime !== 'object' || Array.isArray(runtime)) {
+        return {
+            provided: true,
+            ok      : false,
+            missing : ['runtime'],
+            reason  : 'packaged-runtime-incomplete: packaged runtime must be an object with runtimeRoot, executable, generation, and env',
+            runtime : null
+        }
+    }
+
+    const missing = [];
+
+    if (!isCanonicalAbsolutePath(runtime.runtimeRoot)) {
+        missing.push('runtimeRoot')
+    }
+
+    if (!isCanonicalAbsolutePath(runtime.executable)) {
+        missing.push('executable')
+    }
+
+    if (!isValidGenerationPinShape(runtime.generation)) {
+        missing.push('generation')
+    } else {
+        if (isCanonicalAbsolutePath(runtime.runtimeRoot) && runtime.generation.runtimeRoot !== runtime.runtimeRoot) {
+            missing.push('runtimeRoot (disagrees with generation.runtimeRoot)')
+        }
+
+        if (isCanonicalAbsolutePath(runtime.executable) && runtime.generation.executable !== runtime.executable) {
+            missing.push('executable (disagrees with generation.executable)')
+        }
+    }
+
+    if (!runtime.env || typeof runtime.env !== 'object' || Array.isArray(runtime.env)) {
+        missing.push('env', 'env.ELECTRON_RUN_AS_NODE')
+    } else {
+        if (Object.values(runtime.env).some(value => typeof value !== 'string')) {
+            missing.push('env (values must be strings)')
+        }
+
+        if (runtime.env.ELECTRON_RUN_AS_NODE !== '1') {
+            missing.push('env.ELECTRON_RUN_AS_NODE')
+        }
+    }
+
+    if (missing.length > 0) {
+        return {
+            provided: true,
+            ok      : false,
+            missing,
+            reason  : `packaged-runtime-incomplete: missing or invalid packaged runtime input(s) for wake-receiver creation: ${missing.join(', ')}`,
+            runtime : null
+        }
+    }
+
+    return {
+        provided: true,
+        ok      : true,
+        missing : [],
+        reason  : null,
+        runtime : {
+            runtimeRoot: runtime.runtimeRoot,
+            executable : runtime.executable,
+            generation : runtime.generation,
+            env        : {...runtime.env}
+        }
+    }
+}
+
+/**
  * @summary The main-process setup broker.
  * @param {Object} options
  * @param {Function} options.isTrustedSender `(event) => Boolean`, the §2.3.4 check.
@@ -139,19 +353,33 @@ async function newestRecord({setupRoot, record, fsModule}) {
  * @param {String|null} [options.homeDir=null] Optional home directory override passed to `cli.hostLayout`.
  * @param {String|null} [options.configSourcePath=null] The Brain's `ai/configBase.mjs` under the runtime root; `null` without a Brain root.
  * @param {String|null} [options.refusalReason=null] Explicit runtime-verification refusal reason when the packaged generation is rejected.
+ * @param {Object|null} [options.runtime=null] Packaged `{runtimeRoot, executable, generation, env}` forwarded to `cli.hostLayout` only when packaged and provided.
  * @param {Object} [options.fsModule=fs]
  * @param {Function} [options.now=Date.now]
+ * @param {Function|null} [options.onPersistence=null] Optional `({record, evaluation, refusalReason, source})` observer called on `evaluate` and `verify` settlement/refusal.
+ * @param {Function|null} [options.openDocker=null] Optional `({action, url}) => Promise<{ok, reason?}>` host handler for opening Docker Desktop or its download page.
+ * @param {Function} [options.verifyCredential=verifySetupCredential] Main-process credential verifier (`({stepId, value, provider}) => Promise<{status, login, message}>`).
  * @returns {Object} One handler per {@link SETUP_CHANNELS} key: `(event, request) => Promise<Object>`.
  */
-export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, fsModule = fs, now = Date.now}) {
+export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, runtime = null, fsModule = fs, now = Date.now, onPersistence = null, openDocker = null, verifyCredential = verifySetupCredential}) {
     const
-        refuse    = (reason, extra = {}) => ({ok: false, reason, ...extra}),
-        layoutFor = cli => cli.hostLayout({stateRoot, ...(homeDir ? {homeDir} : {})});
+        refuse         = (reason, extra = {}) => ({ok: false, reason, ...extra}),
+        checkedRuntime = packaged
+            ? validatePackagedSetupRuntime(runtime)
+            : {provided: false, ok: false, missing: [], reason: null, runtime: null},
+        layoutFor      = cli => cli.hostLayout({
+            stateRoot,
+            ...(homeDir ? {homeDir} : {}),
+            ...(checkedRuntime.ok ? {runtime: checkedRuntime.runtime} : {})
+        });
 
     // the broker holds the run's BINDING only — the path of its record. The record itself is read
     // from disk by every operation: a write the host rejected may or may not have landed (an
     // effect's handler ran, its acknowledgement did not), and only the record on disk says which.
     let boundRecordPath = null;
+
+    // In-memory verdict cache (`stepId -> {path, mtimeMs, provider, verification, checkedAt}`).
+    const verificationCache = new Map();
 
     // the run owner's record operations are SERIALIZED: one chain, every read-modify-write of the
     // record (resolve, consent, retire, evaluate) runs after the previous one settled, so two answers
@@ -295,19 +523,126 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
     }
 
     /**
-     * @summary One live evaluation of a resolved run over the CLI's production observers.
+     * @summary Resolves the consented preset's model provider from the record and preset table.
+     * @param {Object} record
+     * @param {Object} presets
+     * @returns {String|null}
+     */
+    function providerFor(record, presets) {
+        const
+            presetId = record?.consents?.find(consent => consent.stepId === 'preset')?.answer,
+            preset   = presets?.presets?.find(row => row.id === presetId);
+
+        return preset?.env?.NEO_MODEL_PROVIDER ?? null
+    }
+
+    /**
+     * @summary Invokes the configured main-process verifier and normalizes its verdict to one of
+     * `verified`, `invalid`, or `unverified` with non-secret fields only.
+     * @param {Object} options
+     * @param {String|null} options.provider
+     * @param {String}      options.stepId
+     * @param {String}      options.value
+     * @returns {Promise<{login: String|null, message: String|null, status: String}>}
+     */
+    async function runVerification({provider, stepId, value}) {
+        let result;
+
+        try {
+            result = await verifyCredential({provider, stepId, value})
+        } catch {
+            result = {login: null, message: null, status: 'unverified'}
+        }
+
+        const status = VALID_VERIFICATION_STATUSES.has(result?.status) ? result.status : 'unverified';
+
+        return {
+            login  : status === 'verified' && typeof result?.login === 'string' && result.login ? result.login : null,
+            message: typeof result?.message === 'string' && result.message.trim() ? result.message.trim() : null,
+            status
+        }
+    }
+
+    /**
+     * @summary Attaches non-secret credential verification state (`{status, login}`) onto consented
+     * credential steps using an in-memory cache (`stepId -> {path, mtimeMs, provider, verification,
+     * checkedAt}`). A `verified` verdict holds while the secret file's path, `mtimeMs`, and provider
+     * stay unchanged; `unverified` and `invalid` verdicts hold for {@link VERIFY_RETRY_COOLDOWN_MS}
+     * before re-checking once. No sidecar file is ever written on disk.
+     * @param {Object} options
+     * @param {Object}      options.evaluation
+     * @param {Object|null} [options.freshVerification=null] Map of `stepId -> verification` just verified in this call.
+     * @param {Object}      options.presets
+     * @param {Object}      options.record
+     * @returns {Promise<Object>}
+     */
+    async function enrichCredentialSteps({evaluation, freshVerification = null, presets, record}) {
+        if (!Array.isArray(evaluation?.steps)) return evaluation;
+
+        const
+            provider = providerFor(record, presets),
+            steps    = await Promise.all(evaluation.steps.map(async step => {
+                if (!CREDENTIAL_STEP_IDS.includes(step?.id) || step.status !== 'ok' || typeof step.answer !== 'string' || !step.answer) {
+                    return step
+                }
+
+                if (freshVerification?.[step.id]) {
+                    return {...step, verification: publicVerification(freshVerification[step.id])}
+                }
+
+                const stat = await fsModule.stat(step.answer).catch(() => null);
+
+                if (!stat) {
+                    verificationCache.delete(step.id);
+                    return step
+                }
+
+                const
+                    stepProvider = step.id === 'provider-key' ? provider : null,
+                    cached       = verificationCache.get(step.id),
+                    elapsed      = cached ? now() - cached.checkedAt : Infinity;
+
+                if (cached && cached.path === step.answer && cached.mtimeMs === stat.mtimeMs && cached.provider === stepProvider &&
+                    (cached.verification.status === 'verified' || (elapsed >= 0 && elapsed < VERIFY_RETRY_COOLDOWN_MS))) {
+                    return {...step, verification: publicVerification(cached.verification)}
+                }
+
+                const rawSecret = await fsModule.readFile(step.answer, 'utf8').catch(() => null),
+                      secret    = rawSecret?.trim() ?? '';
+
+                if (!secret) {
+                    verificationCache.delete(step.id);
+                    return step
+                }
+
+                const fresh = await runVerification({provider: stepProvider, stepId: step.id, value: secret});
+
+                verificationCache.set(step.id, {checkedAt: now(), mtimeMs: stat.mtimeMs, path: step.answer, provider: stepProvider, verification: fresh});
+
+                return {...step, verification: publicVerification(fresh)}
+            }));
+
+        return {...evaluation, steps}
+    }
+
+    /**
+     * @summary One live evaluation of a resolved run over the CLI's production observers, enriched
+     * with main-process credential verification state.
      * @param {Object} modules
      * @param {Object} resolved From {@link resolveRun}, its `record` the operation's current one
+     * @param {Object} [options={}]
+     * @param {Object|null} [options.freshVerification=null] Map of `stepId -> verification` just checked by `credential()`.
      * @returns {Promise<Object>} The CLI's `--json` shape: `{runId, recordPath, ...evaluation}`
      */
-    async function evaluateRun(modules, {host, record, recordPath, target}) {
+    async function evaluateRun(modules, {host, record, recordPath, target}, {freshVerification = null} = {}) {
         const
             {cli, presets, recipe} = modules,
             layout                 = layoutFor(cli),
             observers              = cli.productionObservers({layout, host}),
-            evaluation             = await recipe.evaluateRecipe({target, record, observers, presets: presets.presets, now});
+            evaluation             = await recipe.evaluateRecipe({target, record, observers, presets: presets.presets, now}),
+            enriched               = await enrichCredentialSteps({evaluation, freshVerification, presets, record});
 
-        return {runId: record.runId, recordPath, ...evaluation}
+        return {runId: record.runId, recordPath, ...enriched}
     }
 
     /**
@@ -359,7 +694,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                 return await serialize(async () => {
                     request?.fresh && (retired.retiredRunId = await startFreshRun(admitted.modules, requested));
 
-                    return {ok: true, evaluation: (await settleThenEvaluate(admitted.modules, requested)).evaluation, ...retired}
+                    const {evaluation, resolved} = await settleThenEvaluate(admitted.modules, requested);
+
+                    onPersistence?.({evaluation, record: resolved.record, source: 'evaluate'});
+
+                    return {ok: true, evaluation, ...retired}
                 })
             } catch (error) {
                 return refuse(`the recipe could not be evaluated: ${error.message}`, retired)
@@ -367,8 +706,44 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
         },
 
         /**
+         * @summary Opens Docker Desktop's download page (`install`) or Docker Desktop itself (`open`)
+         * through the shell's host authority. Accepts only those two named actions — never a URL,
+         * path, or command from the renderer.
          * @param {Electron.IpcMainInvokeEvent} event
-         * @returns {Promise<Object>} `{ok: true, probe}` or a refusal
+         * @param {{action: ('install'|'open')}} [request]
+         * @returns {Promise<Object>} `{ok: true, action}` or `{ok: false, reason}`
+         */
+        async openDocker(event, request = {}) {
+            const admitted = await admit(event, SETUP_CHANNELS.openDocker);
+
+            if (!admitted.modules) return admitted;
+
+            const action = request?.action;
+
+            if (action !== 'install' && action !== 'open') {
+                return refuse("openDocker action must be 'install' or 'open'")
+            }
+
+            if (typeof openDocker !== 'function') {
+                return refuse('open-docker-unavailable: this shell cannot open Docker')
+            }
+
+            try {
+                const result = await openDocker({action, url: dockerDesktopDownloadUrl});
+
+                if (result && result.ok === false) {
+                    return refuse(result.reason ?? 'Docker could not be opened', {action})
+                }
+
+                return {ok: true, action}
+            } catch (error) {
+                return refuse(error?.message ?? 'Docker could not be opened', {action})
+            }
+        },
+
+        /**
+         * @param {Electron.IpcMainInvokeEvent} event
+         * @returns {Promise<Object>} `{ok: true, docker, probe}` or a refusal
          */
         async probe(event) {
             const admitted = await admit(event, SETUP_CHANNELS.probe);
@@ -378,9 +753,16 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             const {hostEffects, probe} = admitted.modules;
 
             try {
-                const host = hostEffects.createHost({fsModule, now});
+                const
+                    host   = hostEffects.createHost({fsModule, now}),
+                    placed = await probe.probePlacement({target: {kind: 'local'}, readers: probe.createDefaultReaders({run: host.run})}),
+                    failed = placed.uncertainty?.find(row => row.reader === 'vmInfo');
 
-                return {ok: true, probe: await probe.probePlacement({target: {kind: 'local'}, readers: probe.createDefaultReaders({run: host.run})})}
+                return {
+                    ok    : true,
+                    docker: failed ? probe.describeUncertainty('vmInfo', failed.reason).class : null,
+                    probe : placed
+                }
             } catch (error) {
                 return refuse(`the placement probe failed: ${error.message}`)
             }
@@ -482,6 +864,10 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                 return refuse('no-brain-root: the preset\'s env set has no config to be checked against', {effectId})
             }
 
+            if (effectId === 'start-wake-receiver' && checkedRuntime.provided && !checkedRuntime.ok) {
+                return refuse(checkedRuntime.reason, {effectId})
+            }
+
             try {
                 return await serialize(async () => {
                     const
@@ -491,7 +877,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         reported                           = [];
 
                     if (newAttempt && !evaluation.steps.find(step => step.effectId === effectId)?.exits?.includes(verify.VERIFY_EXITS.newAttempt)) {
-                        return refuse(`new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`, {effectId})
+                        const reason = `new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`;
+
+                        effectId === 'verify' && onPersistence?.({evaluation, record, refusalReason: reason, source: 'verify-refused'});
+
+                        return refuse(reason, {effectId})
                     }
 
                     const performed = await orchestration.performEffects({
@@ -507,13 +897,25 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         moved     = receiptOf(performed) !== receiptOf(record);
 
                     if (reported.length > 0 && !moved) {
-                        return refuse(reported.join('; '), {effectId})
+                        const reason = reported.join('; ');
+
+                        effectId === 'verify' && onPersistence?.({evaluation, record: performed, refusalReason: reason, source: 'verify-refused'});
+
+                        return refuse(reason, {effectId})
                     }
 
-                    return {ok: true, evaluation: await evaluateRun(admitted.modules, {...resolved, record: performed})}
+                    const postEvaluation = await evaluateRun(admitted.modules, {...resolved, record: performed});
+
+                    effectId === 'verify' && onPersistence?.({evaluation: postEvaluation, record: performed, source: 'verify'});
+
+                    return {ok: true, evaluation: postEvaluation}
                 })
             } catch (error) {
-                return refuse(`${effectId} could not run: ${error.message}`, {effectId})
+                const reason = `${effectId} could not run: ${error.message}`;
+
+                effectId === 'verify' && onPersistence?.({evaluation: null, record: null, refusalReason: reason, source: 'verify-refused'});
+
+                return refuse(reason, {effectId})
             }
         },
 
@@ -531,9 +933,9 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             if (!admitted.modules) return admitted;
 
             const
-                {hostEffects, recipe} = admitted.modules,
-                stepId                = request?.stepId,
-                step                  = recipe.RECIPE_STEPS.find(row => row.id === stepId);
+                {hostEffects, presets, recipe} = admitted.modules,
+                stepId                         = request?.stepId,
+                step                           = recipe.RECIPE_STEPS.find(row => row.id === stepId);
 
             if (!step || step.answer !== 'file') {
                 return refuse(`'${stepId}' is not a credential question of this recipe`, {stepId})
@@ -547,16 +949,51 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                 expected = await serialize(async () => {
                     const {record, target} = await resolveRun(admitted.modules, null);
 
-                    return {runId: record.runId, target: JSON.stringify(target)}
+                    return {provider: providerFor(record, presets), runId: record.runId, target: JSON.stringify(target)}
                 })
             } catch (error) {
                 return refuse(`the run could not be resolved: ${error.message}`, {stepId})
             }
 
-            const value = await promptCredential({event, method: 'setup-credential'});
+            const defaultInvalidMessage = stepId === 'provider-key' ? VERIFY_MESSAGES.geminiInvalid : VERIFY_MESSAGES.githubInvalid;
+
+            let validated = null;
+
+            const value = await promptCredential({
+                event,
+                intent: {provider: expected.provider, stepId},
+                method: 'setup-credential',
+                async validate(candidate) {
+                    const verification = await runVerification({
+                        provider: stepId === 'provider-key' ? expected.provider : null,
+                        stepId,
+                        value   : candidate
+                    });
+
+                    if (verification.status === 'invalid') {
+                        return {message: verification.message ?? defaultInvalidMessage, ok: false}
+                    }
+
+                    validated = {credential: candidate, verification};
+
+                    return {ok: true}
+                }
+            });
 
             if (!value) {
                 return refuse('canceled', {stepId})
+            }
+
+            const verification = validated?.credential === value
+                ? validated.verification
+                : await runVerification({
+                    provider: stepId === 'provider-key' ? expected.provider : null,
+                    stepId,
+                    value
+                });
+
+            if (verification.status === 'invalid') {
+                return refuse(verification.message ?? defaultInvalidMessage, {stepId})
             }
 
             try {
@@ -587,9 +1024,19 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         return refuse(reference.reason, {stepId})
                     }
 
+                    const stat = await fsModule.stat(reference.path).catch(() => null);
+
+                    stat
+                        ? verificationCache.set(stepId, {checkedAt: now(), mtimeMs: stat.mtimeMs, path: reference.path, provider: stepId === 'provider-key' ? expected.provider : null, verification})
+                        : verificationCache.delete(stepId);
+
                     const consented = (await hostEffects.recordConsent({stepId, answer: reference.path, record, recordPath, host})).record;
 
-                    return {ok: true, evaluation: await evaluateRun(admitted.modules, {...current, record: consented}), path: reference.path}
+                    return {
+                        ok        : true,
+                        evaluation: await evaluateRun(admitted.modules, {...current, record: consented}, {freshVerification: {[stepId]: verification}}),
+                        path      : reference.path
+                    }
                 })
             } catch (error) {
                 return refuse(`the credential was not kept: ${error.message}`, {stepId})

@@ -56,6 +56,36 @@ test.describe('AgentOS.util.SourceHealth.resolveFleetDisplayState', () => {
         expect(resolve({sources: wired}), 'a wired row without a state reads stopped').toEqual({reason: 'stopped', state: 'off'});
         // an unrecognized runtime state passes through, so the card can still name it
         expect(resolve({sources: wired, state: 'quarantined'})).toEqual({reason: null, state: 'quarantined'})
+    });
+
+    test('a wired running or idle seat with an active sleep window resolves to sleeping without masking faults or offline (#1292)', () => {
+        const
+            structured = {wakeAt: '2026-12-23T18:00:00.000Z', wakeEarly: true, reason: 'budget', source: 'seat_sleep'},
+            operator   = 'operator';
+
+        for (const state of ['ok', 'idle']) {
+            for (const sleep of [structured, operator, '2026-12-23T18:00:00.000Z']) {
+                expect(resolve({sleep, sources: wired, state}), JSON.stringify({state, sleep}))
+                    .toEqual({reason: null, state: 'sleeping'})
+            }
+        }
+
+        // awake, null, or malformed sleep leaves ok/idle untouched
+        for (const sleep of [null, undefined, '', {state: 'awake', wakeAt: '2026-12-23T18:00:00.000Z'}, {wakeAt: 'not-a-date'}]) {
+            expect(resolve({sleep, sources: wired, state: 'ok'})).toEqual({reason: null, state: 'ok'})
+        }
+
+        // sleep never masks benched, unobserved, stopped, stuck, or rate-limited states
+        expect(resolve({participationStatus: 'operator_benched', sleep: structured, sources: wired, state: 'ok'}))
+            .toEqual({reason: 'benched', state: 'off'});
+        expect(resolve({participationStatus: 'active', sleep: structured, sources: runtime('not-wired'), state: 'ok'}))
+            .toEqual({reason: 'unobserved', state: 'off'});
+        expect(resolve({sleep: structured, sources: wired, state: 'off'}))
+            .toEqual({reason: 'stopped', state: 'off'});
+        expect(resolve({sleep: structured, sources: wired, state: 'wedged'}))
+            .toEqual({reason: null, state: 'wedged'});
+        expect(resolve({sleep: structured, sources: wired, state: 'limited'}))
+            .toEqual({reason: null, state: 'limited'})
     })
 });
 

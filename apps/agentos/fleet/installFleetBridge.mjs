@@ -17,6 +17,19 @@ import {
 const FORBIDDEN_URL_CREDENTIAL_PARAMS = ['bearer', 'bearerToken', 'fleetBearer', 'token', 'authorization', 'mcAuthorization'];
 
 /**
+ * Maximum concurrent direct-browser seat SSE streams per bridge, keeping connection headroom
+ * under the browser HTTP/1.1 six-connections-per-origin limit for `/fleet/events` and `POST /fleet`.
+ * @type {Number}
+ */
+const MAX_BROWSER_SEAT_STREAMS = 4;
+
+/**
+ * Plain-language error reason emitted when a browser bridge reaches {@link MAX_BROWSER_SEAT_STREAMS}.
+ * @type {String}
+ */
+const BROWSER_SEAT_STREAM_LIMIT_REASON = 'A browser can follow four agents at a time. Close one, or use the app.';
+
+/**
  * Bounded local launch-state errors that may cross the injected shell transport verbatim. Every
  * other rejection collapses to the generic transport failure before reaching the pane.
  * @type {Readonly<Object>}
@@ -422,6 +435,247 @@ export function installFleetBridge({
                     ...(retryFloorMs  !== undefined ? {retryFloorMs} : {}),
                     ...(now           !== undefined ? {now} : {})
                 })
+            }
+        })
+    }
+
+    const openSeatStreamOptions = ['after', 'onEvent', 'sessionId'];
+
+    if (shellTransport && typeof subscribeEvents === 'function') {
+        Object.defineProperty(registryBridge, 'openSeatStream', {
+            configurable: true,
+            value       : (seatId, opts = {}) => {
+                if (typeof seatId !== 'string' || !seatId.trim()) {
+                    throw new TypeError('openSeatStream requires a non-empty seatId')
+                }
+
+                const offered = Object.keys(opts).filter(key => !openSeatStreamOptions.includes(key));
+
+                if (offered.length) {
+                    throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${openSeatStreamOptions.join(', ')}) project through`)
+                }
+
+                let closed = false;
+
+                const
+                    {after = 0, onEvent, sessionId = null} = opts,
+                    unsubscribe                            = subscribeEvents(frame => {
+                        if (!closed && frame?.kind === 'seat-stream' && typeof onEvent === 'function') {
+                            onEvent(frame)
+                        }
+                    }, {after, seatId: seatId.trim(), ...(sessionId ? {sessionId} : {})});
+
+                return {
+                    close() {
+                        if (closed) return;
+                        closed = true;
+                        unsubscribe?.()
+                    }
+                }
+            }
+        })
+    } else if (!shellTransport) {
+        let openBrowserSeatStreams = 0;
+
+        Object.defineProperty(registryBridge, 'openSeatStream', {
+            configurable: true,
+            value       : (seatId, opts = {}) => {
+                if (typeof seatId !== 'string' || !seatId.trim()) {
+                    throw new TypeError('openSeatStream requires a non-empty seatId')
+                }
+
+                const offered = Object.keys(opts).filter(key => !openSeatStreamOptions.includes(key));
+
+                if (offered.length) {
+                    throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${openSeatStreamOptions.join(', ')}) project through`)
+                }
+
+                const
+                    {after = 0, onEvent, sessionId = null} = opts,
+                    trimmedSeatId                          = seatId.trim();
+
+                if (openBrowserSeatStreams >= MAX_BROWSER_SEAT_STREAMS) {
+                    let closed = false;
+
+                    queueMicrotask(() => {
+                        if (closed) return;
+
+                        onEvent?.({
+                            data      : {reason: BROWSER_SEAT_STREAM_LIMIT_REASON, status: 400},
+                            event     : 'error',
+                            id        : null,
+                            kind      : 'seat-stream',
+                            receivedAt: Date.now(),
+                            seatId    : trimmedSeatId
+                        })
+                    });
+
+                    return {
+                        close() {
+                            closed = true
+                        }
+                    }
+                }
+
+                openBrowserSeatStreams++;
+
+                let released = false;
+
+                const
+                    release         = () => {
+                        if (released) return;
+                        released = true;
+                        openBrowserSeatStreams--
+                    },
+                    abortController = new AbortController(),
+                    query           = new URLSearchParams({after: String(after)});
+
+                if (sessionId) query.set('sessionId', sessionId);
+
+                const
+                    streamUrl = new URL(`/fleet/seats/${encodeURIComponent(trimmedSeatId)}/stream?${query.toString()}`, fleetUrl.origin).href,
+                    headers   = {
+                        accept: 'text/event-stream',
+                        ...(bearerToken ? {authorization: `Bearer ${bearerToken}`} : {})
+                    };
+
+                (async () => {
+                    try {
+                        const response = await fetchImpl(streamUrl, {headers, signal: abortController.signal});
+
+                        if (abortController.signal.aborted) {
+                            await response?.body?.cancel?.().catch(() => {});
+                            return
+                        }
+
+                        if (!response?.ok || !response.body) {
+                            await response?.body?.cancel?.().catch(() => {});
+                            release();
+
+                            if (!abortController.signal.aborted) {
+                                onEvent?.({
+                                    data      : {reason: `stream refused: HTTP ${response?.status ?? 0}`, status: response?.status ?? 0},
+                                    event     : 'error',
+                                    id        : null,
+                                    kind      : 'seat-stream',
+                                    receivedAt: Date.now(),
+                                    seatId    : trimmedSeatId
+                                })
+                            }
+                            return
+                        }
+
+                        const
+                            decoder = new TextDecoder(),
+                            reader  = response.body.getReader();
+
+                        let buffer           = '',
+                            disconnectReason = null,
+                            sawTerminalEvent = false;
+
+                        try {
+                            for (;;) {
+                                const {done, value} = await reader.read();
+
+                                if (done || abortController.signal.aborted) break;
+
+                                buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
+
+                                const parts = buffer.split('\n\n');
+
+                                buffer = parts.pop() ?? '';
+
+                                for (const block of parts) {
+                                    if (abortController.signal.aborted) break;
+                                    if (!block) continue;
+
+                                    let event = 'message', id = null;
+                                    const dataLines = [];
+
+                                    for (const line of block.split('\n')) {
+                                        if (!line || line.startsWith(':')) continue;
+
+                                        const
+                                            colon = line.indexOf(':'),
+                                            field = colon === -1 ? line : line.slice(0, colon),
+                                            val   = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+
+                                        if (field === 'event') event = val || 'message';
+                                        else if (field === 'id') id = val;
+                                        else if (field === 'data') dataLines.push(val)
+                                    }
+
+                                    if (abortController.signal.aborted) break;
+
+                                    if (dataLines.length === 0) {
+                                        onEvent?.({data: null, event: 'heartbeat', id: null, kind: 'seat-stream', receivedAt: Date.now(), seatId: trimmedSeatId});
+                                        continue
+                                    }
+
+                                    try {
+                                        const parsed = JSON.parse(dataLines.join('\n'));
+
+                                        if (event === 'replaced' || event === 'gap') {
+                                            sawTerminalEvent = true;
+                                            release()
+                                        }
+
+                                        onEvent?.({
+                                            data      : parsed,
+                                            event,
+                                            id,
+                                            kind      : 'seat-stream',
+                                            receivedAt: Date.now(),
+                                            seatId    : trimmedSeatId
+                                        })
+                                    } catch {/* skip malformed JSON frame */}
+
+                                    if (sawTerminalEvent) break
+                                }
+
+                                if (abortController.signal.aborted || sawTerminalEvent) break
+                            }
+                        } catch (error) {
+                            disconnectReason = error?.message || 'stream disconnected'
+                        } finally {
+                            await reader.cancel().catch(() => {});
+                            release();
+
+                            if (!abortController.signal.aborted && !sawTerminalEvent) {
+                                onEvent?.({
+                                    data      : {reason: disconnectReason || 'stream ended'},
+                                    event     : 'closed',
+                                    id        : null,
+                                    kind      : 'seat-stream',
+                                    receivedAt: Date.now(),
+                                    seatId    : trimmedSeatId
+                                })
+                            }
+                        }
+                    } catch (error) {
+                        release();
+
+                        if (!abortController.signal.aborted) {
+                            onEvent?.({
+                                data      : {reason: error?.message || 'stream disconnected'},
+                                event     : 'closed',
+                                id        : null,
+                                kind      : 'seat-stream',
+                                receivedAt: Date.now(),
+                                seatId    : trimmedSeatId
+                            })
+                        }
+                    } finally {
+                        release()
+                    }
+                })();
+
+                return {
+                    close() {
+                        release();
+                        abortController.abort()
+                    }
+                }
             }
         })
     }

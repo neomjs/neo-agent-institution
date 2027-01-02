@@ -113,4 +113,31 @@ test.describe('AgentOS.util.SeatLaunchAdmission', () => {
         expect(SeatLaunchAdmission.cardLine(snapshot([entry('proof-unavailable', 'plane endpoint unreachable'), admitted(20_000)]), {...live, now: start + 30_000})).toBeNull();
         expect(SeatLaunchAdmission.cardLine(snapshot([entry('proof-unavailable', 'plane endpoint unreachable')]), {rosterState: 'stale', runtime: live.runtime, now})).toBeNull();
     });
+
+    test('stale and revoked launches lead with Restart needed when a restart is possible (#1370 AC-1)', () => {
+        for (const state of ['stale', 'revoked']) {
+            const closed = {state, reason: 'issuer-replaced', generation: null, since: null, servers: [], recent: []};
+
+            expect(SeatLaunchAdmission.cardLine(closed, {...live, canRestart: true})).toMatchObject({
+                restart: true,
+                text   : "Restart needed: its tools can't reconnect"
+            });
+
+            expect(SeatLaunchAdmission.cardLine(closed, {...live, canRestart: false})).toMatchObject({
+                restart: false,
+                text   : "Its tools can't reconnect"
+            });
+        }
+    });
+
+    test('recovery-unverified has its own reason in the tooltip (#1370 AC-2)', () => {
+        const line = SeatLaunchAdmission.cardLine(
+            {state: 'stale', reason: 'recovery-unverified', generation: null, since: null, servers: [], recent: []},
+            {...live, canRestart: true}
+        );
+
+        expect(line.text).toBe("Restart needed: its tools can't reconnect");
+        expect(line.title).toContain('the Fleet Manager was restarted and could not confirm this launch');
+        expect(line.title).toContain('Restart this seat to allow new tool connections.');
+    });
 });

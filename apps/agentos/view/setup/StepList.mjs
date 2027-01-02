@@ -1,4 +1,5 @@
-import BaseList from '../../../../node_modules/neo.mjs/src/list/Base.mjs';
+import BaseList  from '../../../../node_modules/neo.mjs/src/list/Base.mjs';
+import SetupAsks from '../../util/SetupAsks.mjs';
 
 /**
  * @summary The glyph and the word for every status — two channels per row, never hue alone.
@@ -176,11 +177,13 @@ class StepList extends BaseList {
      * @returns {Object[]}
      */
     createItemContent(record) {
-        const
-            me      = this,
+        let me      = this,
             mark    = STATUS_MARKS[record.status] ?? STATUS_MARKS.unknown,
             fresh   = record.status === 'reconcile-required' && Boolean(me.freshRunIds?.includes(record.id)),
             actions = [...actionsFor(record), ...(fresh ? [FRESH_RUN] : [])],
+            reason  = (record.id === 'plane-credential' || record.id === 'provider-key') && record.status === 'ok' && record.answer
+                ? `${record.reason ?? 'consented'} · ${record.answer}`
+                : SetupAsks.formatStepReason(record),
             chips   = record.waitsFor
                 ? [{cls: ['fm-setup-step-wait'], text: `waits for ${record.waitsFor}`}]
                 : actions.length > 0
@@ -196,7 +199,7 @@ class StepList extends BaseList {
             {cls: ['fm-setup-step-glyph'],   text: mark.glyph, 'aria-hidden': 'true'},
             {cls: ['fm-setup-step-status'],  text: mark.word},
             {cls: ['fm-setup-step-id'],      text: record.id, title: record.summary ?? null},
-            {cls: ['fm-setup-step-reason'],  text: record.reason ?? ''},
+            {cls: ['fm-setup-step-reason'],  text: reason},
             {cls: ['fm-setup-step-actions'], cn: chips},
             ...(me.confirmingId === record.id ? [{cls: ['fm-setup-step-confirm'], role: 'status', text: CONFIRM_LINES[me.confirmingAction] ?? CONFIRM_LINES['write again']}] : [])
         ]

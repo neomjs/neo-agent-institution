@@ -410,7 +410,7 @@
 
         /* intentional sleep is a calm resting state — never red, amber, or error tone */
         &.is-sleeping {
-            background: color-mix(in srgb, var(--fm-state-starting) 16%, transparent);
+            background: color-mix(in srgb, var(--fm-state-sleeping) 16%, transparent);
             color     : var(--fm-ink);
         }
     }

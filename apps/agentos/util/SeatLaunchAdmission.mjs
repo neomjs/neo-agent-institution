@@ -98,6 +98,7 @@ class SeatLaunchAdmission extends Base {
             const restart = canRestart === true,
                   reason = {
                       [REASONS.ISSUER_REPLACED]: 'Fleet no longer holds this launch',
+                      [REASONS.RECOVERY_UNVERIFIED]: 'the Fleet Manager was restarted and could not confirm this launch',
                       [REASONS.STOP_REQUESTED]: 'Stop withdrew this launch',
                       [REASONS.START_FAILED]: 'the managed launch failed',
                       [REASONS.LEASE_FAILED]: 'Fleet could not retain this launch',
@@ -108,7 +109,7 @@ class SeatLaunchAdmission extends Base {
 
             return {
                 restart,
-                text : 'New tool connections are blocked',
+                text : restart ? "Restart needed: its tools can't reconnect" : "Its tools can't reconnect",
                 title: `New tool connections are blocked because ${reason}; already-running tools may still work.${restart ? ' Restart this seat to allow new tool connections.' : ''}`
             }
         }

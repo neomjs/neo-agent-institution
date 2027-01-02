@@ -6,10 +6,13 @@ setup({
     }
 });
 
+import {readFileSync}         from 'node:fs';
 import {test, expect}         from '@playwright/test';
 import Neo                    from '../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core              from '../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import                             '../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
+import WindowManager          from '../../../../../node_modules/neo.mjs/src/manager/Window.mjs';
+import {resolveStartTheme}    from '../../../../../node_modules/neo.mjs/src/util/Theme.mjs';
 import BaseContainer          from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import Controller             from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
 import StateProvider          from '../../../../../node_modules/neo.mjs/src/state/Provider.mjs';
@@ -20,7 +23,8 @@ import FleetAdmission         from '../../../../../apps/agentos/util/FleetAdmiss
 import FleetCockpit           from '../../../../../apps/agentos/view/fleet/cockpit/Container.mjs';
 import FleetRoster            from '../../../../../apps/agentos/store/FleetRoster.mjs';
 import FleetTenants           from '../../../../../apps/agentos/store/FleetTenants.mjs';
-import {deriveFleetProfileId} from '../../../../../apps/agentos/fleet/connectionProfiles.mjs';
+import {createFleetProfile, deriveFleetProfileId} from '../../../../../apps/agentos/fleet/connectionProfiles.mjs';
+import FleetInstanceRoster  from '../../../../../apps/agentos/util/FleetInstanceRoster.mjs';
 import SetupPanel             from '../../../../../apps/agentos/view/setup/Panel.mjs';
 import SpineAction            from '../../../../../apps/agentos/util/SpineAction.mjs';
 import Viewport               from '../../../../../apps/agentos/view/Viewport.mjs';
@@ -266,13 +270,13 @@ test.describe('AgentOS.view.ViewportController — the plane-setup card mounts o
         expect((await mountWith(async () => ({available: false}), controller => controller.showPlaneSetup())).inserted, 'a browser still gets none').toEqual([])
     });
 
-    test('the shell switcher\'s attach intent opens the card (#241)', () => {
-        let shown = 0;
+    test('the shell switcher\'s attach intent opens the card on Connect (#241, #1364)', () => {
+        const calls = [];
 
-        const controller = Object.assign(Object.create(ViewportController.prototype), {showPlaneSetup: () => { shown++ }});
+        const controller = Object.assign(Object.create(ViewportController.prototype), {showPlaneSetup: options => calls.push(options)});
 
         controller.onAttachPlane();
-        expect(shown).toBe(1)
+        expect(calls).toEqual([{door: 'connect'}])
     });
 
     test('under shell custody the switcher mirrors the shell\'s binding: custody at once, then the plane main attached (#241)', async () => {
@@ -451,6 +455,48 @@ test.describe('AgentOS.view.ViewportController — setup card lifecycle across C
             expect(card.hidden).toBe(false);
             expect(card.activeDoor).toBe('connect')
         } finally {
+            cleanup()
+        }
+    });
+
+    test('with the card hidden on Create, the switcher\'s Connect and the banner\'s Connect both open it on Connect and focus the address field (#1364)', async () => {
+        const {card, cockpit, controller, host, cleanup} = await createSetupFlowHost({door: 'create'}),
+              originalFocus = Neo.main.DomAccess.focus,
+              focused       = [];
+
+        Neo.main.DomAccess.focus = data => focused.push(data.id);
+
+        try {
+            const
+                field = card.getReference('connect-door').getReference('plane-base-field');
+
+            expect(card.activeDoor).toBe('create');
+
+            // the field follows the Viewport provider through the card's nesting
+            host.getStateProvider().setData({shellPlaneBase: 'https://team.example:8443'});
+            expect(field.value, 'the connected address prefills the field').toBe('https://team.example:8443');
+            host.getStateProvider().setData({shellPlaneBase: null});
+            expect(field.value, 'without a binding the default stands').toBe('http://127.0.0.1:3102');
+
+            card.hidden = true;
+            controller.onAttachPlane();
+            await Promise.resolve();
+
+            expect(card.hidden, 'the switcher\'s Connect shows the card').toBe(false);
+            expect(card.activeDoor, 'the switcher\'s Connect opens the Connect door').toBe('connect');
+            expect(focused, 'the address field takes the focus').toEqual([field.getInputElId()]);
+
+            card.activeDoor = 'create';
+            card.hidden     = true;
+            focused.length  = 0;
+
+            await cockpit.getController().onSpineAction();
+
+            expect(card.hidden, 'the banner\'s Connect shows the card').toBe(false);
+            expect(card.activeDoor, 'the banner\'s Connect opens the Connect door').toBe('connect');
+            expect(focused, 'the address field takes the focus').toEqual([field.getInputElId()])
+        } finally {
+            Neo.main.DomAccess.focus = originalFocus;
             cleanup()
         }
     })
@@ -747,7 +793,7 @@ test.describe('AgentOS.view.Viewport — accepted-definition composition boundar
     });
 
     test('every method the Viewport and its controller call on the cockpit exists on the real class', () => {
-        ['loadRoster', 'pushVesselTitles', 'reconnectFleet'].forEach(method => {
+        ['getDetachedWindowIds', 'loadRoster', 'pushVesselTitles', 'reconnectFleet', 'syncVesselTheme'].forEach(method => {
             expect(typeof FleetCockpit.prototype[method], method).toBe('function')
         })
     });
@@ -1034,5 +1080,346 @@ test.describe('AgentOS.view.ViewportController — the Nightshift toggle writes 
         const {installFleetBridge} = await import('../../../../../apps/agentos/fleet/installFleetBridge.mjs');
 
         expect(typeof installFleetBridge({credentialIngress: 'shell', send: async () => ({}), target: {}}).setOperatorPresence).toBe('function')
+    })
+});
+
+test.describe('AgentOS.view.ViewportController — cross-window theme reveal and boot themeStorageKey (#1312)', () => {
+    /**
+     * @summary Builds a controller over a real `FleetCockpit` prototype whose detached vessel registry
+     * mixes live `AgentOSWidget` windows (with a duplicate across owners and connections), a destroyed
+     * vessel, and an unrelated app, so `getDetachedWindowIds()` and `syncVesselTheme()` run real code.
+     * @param {Object} [options]
+     * @param {String} [options.initialTheme='neo-theme-neo-dark']
+     * @returns {Object}
+     */
+    function createThemeHarness({initialTheme = 'neo-theme-neo-dark'} = {}) {
+        let currentTheme = initialTheme;
+
+        const
+            events       = [],
+            vesselViews  = {
+                liveA    : {isDestroyed: false, theme: initialTheme},
+                liveB    : {isDestroyed: false, theme: initialTheme},
+                destroyed: {isDestroyed: true,  theme: initialTheme},
+                otherApp : {isDestroyed: false, theme: initialTheme}
+            },
+            injectedApps = {
+                'win-vessel-1' : {name: 'AgentOSWidget', mainView: vesselViews.liveA},
+                'win-vessel-2' : {name: 'AgentOSWidget', mainView: vesselViews.liveB},
+                'win-destroyed': {name: 'AgentOSWidget', mainView: vesselViews.destroyed},
+                'win-other-app': {name: 'OtherApp',      mainView: vesselViews.otherApp}
+            },
+            priorApps    = Object.fromEntries(Object.keys(injectedApps).map(id => [id, Neo.apps[id]])),
+            cockpit      = Object.create(FleetCockpit.prototype, {
+                id           : {value: 'cockpit-theme-test'},
+                nativeWindows: {value: {
+                    ownerEntries     : id => id === 'cockpit-theme-test'
+                        ? [['k1', {windowId: 'win-vessel-1'}], ['k2', {windowId: 'win-destroyed'}], ['k3', {windowId: 'win-other-app'}]]
+                        : [],
+                    connectionEntries: id => id === 'cockpit-theme-test'
+                        ? [['k1', {windowId: 'win-vessel-1'}], ['k4', {windowId: 'win-vessel-2'}]]
+                        : []
+                }}
+            }),
+            controller   = Object.assign(Object.create(ViewportController.prototype), {
+                component   : {getTheme: () => currentTheme},
+                getReference: reference => reference === 'fleet-cockpit' ? cockpit : null,
+                setTheme    : theme => {
+                    currentTheme = theme;
+                    events.push(['setTheme', theme]);
+                    cockpit.syncVesselTheme(theme)
+                },
+                windowId    : 'win-main'
+            });
+
+        Object.assign(Neo.apps, injectedApps);
+
+        return {
+            cockpit,
+            controller,
+            events,
+            vesselViews,
+            cleanup: () => {
+                for (const [id, value] of Object.entries(priorApps)) {
+                    if (value === undefined) {
+                        delete Neo.apps[id]
+                    } else {
+                        Neo.apps[id] = value
+                    }
+                }
+            }
+        }
+    }
+
+    test('onSwitchTheme delegates to WindowManager.startReveal with detached AgentOSWidget windowIds and coordinates, then flips theme', async () => {
+        const
+            harness       = createThemeHarness(),
+            originalStart = WindowManager.startReveal;
+
+        WindowManager.startReveal = async params => {
+            harness.events.push(['startReveal', params]);
+            return true
+        };
+
+        try {
+            await harness.controller.onSwitchTheme({detail: 1, clientX: 420, clientY: 24, pointerType: 'mouse'});
+
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2'], x: 420, y: 24}],
+                ['setTheme', 'neo-theme-neo-light']
+            ]);
+            expect(harness.vesselViews.liveA.theme).toBe('neo-theme-neo-light');
+            expect(harness.vesselViews.liveB.theme).toBe('neo-theme-neo-light');
+            expect(harness.vesselViews.destroyed.theme, 'destroyed vessel is skipped').toBe('neo-theme-neo-dark');
+            expect(harness.vesselViews.otherApp.theme, 'unrelated app is skipped').toBe('neo-theme-neo-dark');
+
+            // Absent coordinates omit both x and y so the reveal cross-fades cleanly
+            harness.events.length = 0;
+            await harness.controller.onSwitchTheme({});
+
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2']}],
+                ['setTheme', 'neo-theme-neo-dark']
+            ])
+        } finally {
+            WindowManager.startReveal = originalStart;
+            harness.cleanup()
+        }
+    });
+
+    test('onSwitchTheme omits reveal coordinates for detail: 0 keyboard clicks while retaining genuine pointer clicks at (0, 0)', async () => {
+        const
+            harness       = createThemeHarness(),
+            originalStart = WindowManager.startReveal;
+
+        WindowManager.startReveal = async params => {
+            harness.events.push(['startReveal', params]);
+            return true
+        };
+
+        try {
+            // Native Enter/Space activation on a button dispatches click with detail 0 and (0, 0)
+            await harness.controller.onSwitchTheme({detail: 0, clientX: 0, clientY: 0, pointerType: ''});
+
+            const [, keyboardReveal] = harness.events[0];
+
+            expect(keyboardReveal).toStrictEqual({
+                delay    : 100,
+                windowId : 'win-main',
+                windowIds: ['win-vessel-1', 'win-vessel-2']
+            });
+            expect(Object.hasOwn(keyboardReveal, 'x')).toBe(false);
+            expect(Object.hasOwn(keyboardReveal, 'y')).toBe(false);
+            expect(harness.events[1]).toEqual(['setTheme', 'neo-theme-neo-light']);
+
+            // Genuine pointer click at viewport origin (0, 0) preserves both coordinates
+            harness.events.length = 0;
+            await harness.controller.onSwitchTheme({detail: 1, clientX: 0, clientY: 0, pointerType: 'mouse'});
+
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2'], x: 0, y: 0}],
+                ['setTheme', 'neo-theme-neo-dark']
+            ]);
+
+            // Any detail: 0 activation omits coordinates even if non-zero client coordinates arrive
+            harness.events.length = 0;
+            await harness.controller.onSwitchTheme({detail: 0, clientX: 120, clientY: 40, pointerType: ''});
+
+            expect(harness.events).toStrictEqual([
+                ['startReveal', {delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1', 'win-vessel-2']}],
+                ['setTheme', 'neo-theme-neo-light']
+            ])
+        } finally {
+            WindowManager.startReveal = originalStart;
+            harness.cleanup()
+        }
+    });
+
+    test('onSwitchTheme honors prefersReducedMotion natively without calling DomAccess.startViewTransition, and still flips theme', async () => {
+        const
+            harness             = createThemeHarness(),
+            originalReduced     = Neo.config.prefersReducedMotion,
+            originalMain        = Neo.main,
+            originalDomAccess   = Neo.main?.DomAccess;
+
+        let transitionCalls = 0;
+
+        Neo.config.prefersReducedMotion = true;
+        Neo.main                        = Neo.main || {};
+        Neo.main.DomAccess              = {
+            startViewTransition: async () => {
+                transitionCalls++;
+                return true
+            }
+        };
+
+        try {
+            expect(await WindowManager.startReveal({delay: 100, windowId: 'win-main', windowIds: ['win-vessel-1'], x: 10, y: 20})).toBe(false);
+
+            await harness.controller.onSwitchTheme({clientX: 120, clientY: 30});
+
+            expect(transitionCalls).toBe(0);
+            expect(harness.events).toEqual([['setTheme', 'neo-theme-neo-light']])
+        } finally {
+            Neo.config.prefersReducedMotion = originalReduced;
+
+            if (originalMain === undefined) {
+                delete Neo.main
+            } else if (originalDomAccess === undefined) {
+                delete Neo.main.DomAccess
+            } else {
+                Neo.main.DomAccess = originalDomAccess
+            }
+
+            harness.cleanup()
+        }
+    });
+
+    test('onSwitchTheme catches a rejected WindowManager.startReveal transport call and still flips theme', async () => {
+        const
+            harness       = createThemeHarness(),
+            originalStart = WindowManager.startReveal;
+
+        WindowManager.startReveal = async () => {
+            throw new Error('window transport unavailable')
+        };
+
+        try {
+            await harness.controller.onSwitchTheme({clientX: 80, clientY: 16});
+
+            expect(harness.events).toEqual([['setTheme', 'neo-theme-neo-light']])
+        } finally {
+            WindowManager.startReveal = originalStart;
+            harness.cleanup()
+        }
+    });
+
+    test('apps/agentos/neo-config.json declares themeStorageKey=agentosTheme and resolveStartTheme boots dark-first or stored light', () => {
+        const
+            configPath = new URL('../../../../../apps/agentos/neo-config.json', import.meta.url),
+            appConfig  = JSON.parse(readFileSync(configPath, 'utf8'));
+
+        expect(appConfig.themeStorageKey).toBe('agentosTheme');
+        expect(appConfig.themes).toEqual(['neo-theme-neo-dark', 'neo-theme-neo-light']);
+
+        // Fresh profile boots dark-first regardless of OS preference
+        expect(resolveStartTheme({prefersDarkTheme: false, storedTheme: null, themes: appConfig.themes})).toBe('neo-theme-neo-dark');
+        expect(resolveStartTheme({prefersDarkTheme: true,  storedTheme: null, themes: appConfig.themes})).toBe('neo-theme-neo-dark');
+
+        // Returning light-theme preference resolves before first paint even on a dark OS
+        expect(resolveStartTheme({prefersDarkTheme: false, storedTheme: 'neo-theme-neo-light', themes: appConfig.themes})).toBe('neo-theme-neo-light');
+        expect(resolveStartTheme({prefersDarkTheme: true,  storedTheme: 'neo-theme-neo-light', themes: appConfig.themes})).toBe('neo-theme-neo-light');
+
+        // onComponentConstructed uses synchronous storedTheme when themeStorageKey is active without redundant LocalStorage IPC
+        const
+            originalWindowConfigs = Neo.windowConfigs,
+            addon                 = Neo.ns('Neo.main.addon', true),
+            originalLS            = addon.LocalStorage,
+            applied               = [];
+
+        let storageReads = 0;
+
+        addon.LocalStorage = {
+            readLocalStorageItem: async () => {
+                storageReads++;
+                return {value: null}
+            }
+        };
+        Neo.windowConfigs = {...(originalWindowConfigs || {})};
+
+        const runConstruct = windowConfig => {
+            Neo.windowConfigs['win-boot-test'] = windowConfig;
+            const controller = Object.assign(Object.create(ViewportController.prototype), {
+                component         : {getTheme: () => resolveStartTheme(windowConfig)},
+                initInstanceRoster: () => {},
+                mountPlaneSetup   : () => {},
+                setTheme          : (theme, updateStorage) => applied.push([theme, updateStorage]),
+                syncShellBinding  : () => {},
+                windowId          : 'win-boot-test'
+            });
+
+            controller.onComponentConstructed()
+        };
+
+        try {
+            // Fresh profile with light OS: leaves dark-first boot baseline untouched (no visual-golden icon drift)
+            runConstruct({prefersDarkTheme: false, storedTheme: null, themes: appConfig.themes, themeStorageKey: appConfig.themeStorageKey});
+            expect(applied).toEqual([]);
+            expect(storageReads).toBe(0);
+
+            // Stored light theme: synced immediately without writing back or triggering async LocalStorage IPC
+            runConstruct({prefersDarkTheme: true, storedTheme: 'neo-theme-neo-light', themes: appConfig.themes, themeStorageKey: appConfig.themeStorageKey});
+            expect(applied).toEqual([['neo-theme-neo-light', false]]);
+            expect(storageReads).toBe(0)
+        } finally {
+            addon.LocalStorage = originalLS;
+            Neo.windowConfigs  = originalWindowConfigs
+        }
+    })
+});
+
+test.describe('AgentOS.view.ViewportController — switchToProfile positional record authority', () => {
+    test('keeps the first positional profile authoritative over competing or undefined opts.record while forwarding bearerToken and preserving controller overrides', async () => {
+        const primary   = createFleetProfile({custodian: 'session-only', endpoint: 'http://127.0.0.1:8083/fleet'}),
+              competing = createFleetProfile({custodian: 'session-only', endpoint: 'http://127.0.0.1:8099/fleet'}),
+              original  = FleetInstanceRoster.switchToProfile,
+              forwarded = [],
+              controller = Object.create(ViewportController.prototype);
+
+        FleetInstanceRoster.switchToProfile = async (owner, payload) => {
+            forwarded.push({owner, payload});
+            return true
+        };
+
+        try {
+            await expect(controller.switchToProfile(primary)).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {})).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {bearerToken: 'tok-1'})).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {bearerToken: 'tok-2', record: competing, extra: 'ignored'})).resolves.toBe(true);
+            await expect(controller.switchToProfile(primary, {record: undefined})).resolves.toBe(true);
+
+            expect(forwarded).toEqual([
+                {owner: controller, payload: {bearerToken: undefined, record: primary}},
+                {owner: controller, payload: {bearerToken: undefined, record: primary}},
+                {owner: controller, payload: {bearerToken: 'tok-1',   record: primary}},
+                {owner: controller, payload: {bearerToken: 'tok-2',   record: primary}},
+                {owner: controller, payload: {bearerToken: undefined, record: primary}}
+            ])
+        } finally {
+            FleetInstanceRoster.switchToProfile = original
+        }
+
+        // End-to-end through the real helper: positional primary wins over opts.record and controller hooks still run
+        const originalGlobal = globalThis.AgentOS,
+              hookCalls      = [],
+              writes         = [],
+              realController = Object.assign(Object.create(ViewportController.prototype), {
+                  component: {
+                      stateProvider: {
+                          setData: data => writes.push(data)
+                      }
+                  },
+                  getReference   : ref => ref === 'fleet-cockpit' ? {reconnectFleet: () => hookCalls.push('reconnectFleet')} : null,
+                  pushTearOutTitles: () => hookCalls.push('pushTearOutTitles'),
+                  syncBoundInstance: () => hookCalls.push('syncBoundInstance')
+              });
+
+        try {
+            globalThis.AgentOS = {};
+
+            await expect(realController.switchToProfile(primary, {record: competing})).resolves.toBe(false);
+            expect(globalThis.AgentOS.fleet.registryBridge.profileId).toBe(primary.profileId);
+            expect(hookCalls).toEqual(['syncBoundInstance', 'pushTearOutTitles', 'reconnectFleet']);
+            expect(writes[0]).toEqual({instanceState: 'starting', operatorPresence: FleetAdmission.operatorPresenceOf(null)});
+
+            hookCalls.length   = 0;
+            globalThis.AgentOS = {};
+
+            await expect(realController.switchToProfile(primary, {record: undefined})).resolves.toBe(false);
+            expect(globalThis.AgentOS.fleet.registryBridge.profileId).toBe(primary.profileId);
+            expect(hookCalls).toEqual(['syncBoundInstance', 'pushTearOutTitles', 'reconnectFleet'])
+        } finally {
+            globalThis.AgentOS = originalGlobal
+        }
     })
 });

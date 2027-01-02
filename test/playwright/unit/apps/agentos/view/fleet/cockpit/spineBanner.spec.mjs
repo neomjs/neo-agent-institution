@@ -7,6 +7,7 @@ import Neo                                        from '../../../../../../../../
 import * as core                                  from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import FleetAdmission                             from '../../../../../../../../apps/agentos/util/FleetAdmission.mjs';
 import PlaneVerdict                               from '../../../../../../../../apps/agentos/util/PlaneVerdict.mjs';
+import SpineAction                                from '../../../../../../../../apps/agentos/util/SpineAction.mjs';
 import SpineBanner                                from '../../../../../../../../apps/agentos/util/SpineBanner.mjs';
 import {bootFailureCause, RETRYABLE_BOOT_REFUSALS} from '../../../../../../../../harness/brain.mjs';
 
@@ -360,6 +361,41 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             expect(verdict.text).toBe('fleet failed')
         });
 
+        test('the status line\'s Connect opens the plane card on its Connect door (#1364)', async () => {
+            const calls = [];
+
+            await SpineAction.run({
+                component: {getStateProvider: () => ({getData: key => key === 'spineBanner' ? {action: 'connect-plane'} : undefined})},
+                getParent: () => ({showPlaneSetup: options => calls.push(options)})
+            });
+
+            expect(calls).toEqual([{door: 'connect'}])
+        });
+
+        test('an Agent OS that stops answering names itself over last-known data, and Reconnect stays the action', () => {
+            const verdict = derive('plane-unreachable');
+
+            expect(verdict).toMatchObject({
+                action: null,
+                hidden: false,
+                kind  : 'degraded',
+                lead  : "Your Agent OS doesn't answer. You see the last known data. The Fleet Manager reconnects by itself.",
+                text  : 'agent os not answering'
+            });
+            expect(verdict.title.startsWith(verdict.lead)).toBe(true);
+            expect(verdict.ariaLabel).toBe(verdict.title)
+        });
+
+        test('with live data the Agent OS sentence stays hidden', () => {
+            expect(derive('plane-unreachable', live)).toEqual(HIDDEN_LIVE)
+        });
+
+        test('over a cold roster the Agent OS sentence does not claim last-known data', () => {
+            const cold = {state: 'cold'};
+
+            expect(derive('plane-unreachable', cold)).toEqual(derive(null, cold))
+        });
+
         test('a boot refusal still outranks it', () => {
             expect(SpineBanner.deriveSpineBanner({
                 daemon: {cause: 'plane-unreachable', reason: 'http://127.0.0.1:9', state: 'degraded'},
@@ -425,6 +461,45 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
                 expect(result.title, state).toContain(state === 'stopped' ? 'stopped' : 'degraded');
                 expect(result.ariaLabel, state).toBe(result.title)
             }
+        });
+
+        test('the visible sentence names the daemon reason, or the fallback when there is none', () => {
+            for (const state of ['degraded', 'stopped']) {
+                const label = state === 'stopped' ? 'stopped' : 'degraded',
+                      withReason = SpineBanner.deriveSpineBanner({...live, daemon: {state, reason: 'the wake daemon stopped answering'}}),
+                      without    = SpineBanner.deriveSpineBanner({...live, daemon: {state}});
+
+                expect(withReason.lead, state).toBe(`Agent OS ${label} — the wake daemon stopped answering`);
+                expect(withReason.title, state).toBe(withReason.lead);
+                expect(withReason.ariaLabel, state).toBe(withReason.lead);
+
+                expect(without.lead, state).toBe(`Agent OS ${label} — check the tray state and the daemon log`);
+                expect(without.title, state).toBe(without.lead);
+                expect(without.ariaLabel, state).toBe(without.lead)
+            }
+        });
+
+        test('a technical daemon reason stays on the title, and the visible sentence keeps the fallback', () => {
+            const technical = [
+                      '[fleet] plane mode refused (http://127.0.0.1:3102): TypeError — fix fleet.planeBase',
+                      'https://plane.example:443 refused',
+                      'ReferenceError: x is not defined',
+                      'fleet: error spawn /usr/local/bin/node ENOENT'
+                  ],
+                  plain = 'fleet: exit code 1';
+
+            for (const reason of technical) {
+                const verdict = SpineBanner.deriveSpineBanner({...live, daemon: {state: 'stopped', reason}});
+
+                expect(verdict.lead, reason).toBe('Agent OS stopped — check the tray state and the daemon log');
+                expect(verdict.title, reason).toBe(`${verdict.lead} · ${reason}`);
+                expect(verdict.ariaLabel, reason).toBe(verdict.title)
+            }
+
+            const shown = SpineBanner.deriveSpineBanner({...live, daemon: {state: 'stopped', reason: plain}});
+
+            expect(shown.lead).toBe(`Agent OS stopped — ${plain}`);
+            expect(shown.title).toBe(shown.lead)
         });
 
         test('⭐ daemon silence renders NOTHING and does not claim health', () => {
@@ -752,7 +827,9 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
 
             for (const [cause, sentence] of Object.entries(words)) {
                 expect(SpineBanner.deriveSpineBanner({daemon: {cause, reason: CAUSE}, grid: {state: 'cold'}, stream: {state: 'cold'}}).lead.startsWith(sentence), cause).toBe(true);
-                expect(SpineBanner.deriveSpineBanner({grid: {state: 'cold'}, plane: {cause}, stream: {state: 'cold'}}).lead.startsWith(sentence), `${cause} at runtime`).toBe(true)
+                if (cause !== 'plane-unreachable') {
+                    expect(SpineBanner.deriveSpineBanner({grid: {state: 'cold'}, plane: {cause}, stream: {state: 'cold'}}).lead.startsWith(sentence), `${cause} at runtime`).toBe(true)
+                }
             }
 
             // the shell refuses a PAT for another account, so Connect fixes this with one of the operator's own
@@ -841,6 +918,30 @@ test.describe('fleet/spineBanner — the per-spine honesty derivation', () => {
             expect(at3min.action).toBeNull();
             expect(at3min.kind).toBe('cold');
             expect(at(25 * 60_000 + 59_000).text).toBe('Agent OS not answering · 25 min')
+        });
+
+        test('plane-starting with Docker down (#1296): from a minute on the pill names Docker and the next step, before that and for every other answer the words stay', () => {
+            const at = (elapsedMs, docker) => SpineBanner.deriveSpineBanner({
+                grid     : {state: 'cold', connection: {state: 'connecting'}},
+                stream   : {state: 'cold'},
+                transport: {docker, elapsedMs, phase: 'starting', reason: 'plane-starting', since: 1_000}
+            });
+
+            expect(at(59_999, false).text).toBe('Agent OS starting · 59 s');
+
+            const at60s = at(60_000, false);
+
+            expect(at60s.text).toBe('Docker not running · 60 s');
+            expect(at60s.lead).toBe('Docker is not running on this machine, and a local Agent OS needs it. Start Docker; the Fleet joins by itself.');
+            expect(at60s.title).toBe(at60s.lead);
+            expect(at60s.action).toBeNull();
+            expect(at60s.kind).toBe('cold');
+            expect(at(14 * 60_000, false).text).toBe('Docker not running · 14 min');
+
+            for (const docker of [null, undefined]) {
+                expect(at(60_000, docker).text).toBe('Agent OS starting · 60 s');
+                expect(at(180_000, docker).text).toBe('Agent OS not answering · 3 min')
+            }
         });
 
         test('a starting transport outranks a cold grid connection verdict even before the 15s slow window', () => {

@@ -43,8 +43,7 @@ test.describe('FamilyRail family token mapping (#15621)', () => {
             ['claude-desktop', 'claude'],
             ['codex',          'gpt'],
             ['codex-desktop',  'gpt'],
-            ['antigravity',    'gemini'],
-            ['kimi-code',      'kimi']
+            ['antigravity',    'gemini']
         ];
 
         for (const [harnessType, expected] of cases) {
@@ -55,7 +54,7 @@ test.describe('FamilyRail family token mapping (#15621)', () => {
     });
 
     test('resolveDisplayFamily leaves multi-provider, unknown, and prototype-shaped harnesses unclassified', () => {
-        for (const harnessType of ['opencode', 'native-neo', 'custom-harness', null, undefined, 'toString', '__proto__']) {
+        for (const harnessType of ['acp', 'opencode', 'native-neo', 'custom-harness', null, undefined, 'toString', '__proto__']) {
             expect(FamilyTokens.resolveDisplayFamily('unknown', harnessType), `unknown + ${String(harnessType)}`).toBeNull();
             expect(FamilyTokens.resolveDisplayFamily(null, harnessType), `null + ${String(harnessType)}`).toBeNull();
         }

@@ -114,13 +114,20 @@ class AddAgentFlow extends Base {
      * @returns {{valid: Boolean, reason: String}} Operator-facing reason when invalid.
      */
     static validateDefinePayload(
-        {credential, forge, forgeHost, githubUsername, harnessType}={},
+        {acpAgent, credential, forge, forgeHost, githubUsername, harnessType}={},
         {credentialRequired=true}={}
     ) {
-        const gitlab = forge === 'gitlab';
+        const
+            gitlab      = forge === 'gitlab',
+            needsAcp    = harnessType === 'acp' && !acpAgent?.trim();
 
-        if (!githubUsername?.trim() || (gitlab && !forgeHost?.trim()) || !harnessType || (credentialRequired && !credential)) {
-            const needs = ['Username', ...(gitlab ? ['GitLab instance'] : []), 'harness', ...(credentialRequired ? ['personal access token'] : [])];
+        if (!githubUsername?.trim() || (gitlab && !forgeHost?.trim()) || !harnessType || needsAcp || (credentialRequired && !credential)) {
+            const needs = [
+                'Username',
+                ...(gitlab ? ['GitLab instance'] : []),
+                needsAcp ? 'agent from the gallery' : 'harness',
+                ...(credentialRequired ? ['personal access token'] : [])
+            ];
 
             return {valid: false, reason: `${needs.slice(0, -1).join(', ')} and ${needs.at(-1)} are required.`}
         }
@@ -210,14 +217,19 @@ class AddAgentFlow extends Base {
      * @returns {Object}
      */
     static createDefineAgentIntent(payload={}, bridge=null) {
-        const intent = {
-            githubUsername: payload.githubUsername?.trim(),
-            harnessType   : payload.harnessType,
-            launchOwner   : 'fleet',
-            ...(payload.forge === 'gitlab' ? {forge: 'gitlab', forgeHost: payload.forgeHost?.trim()} : {}),
-            // the operator's memory choice: a candidate's `source`, or 'none' for a fresh seat
-            ...(typeof payload.memoryImport === 'string' && payload.memoryImport ? {memoryImport: payload.memoryImport} : {})
-        };
+        const
+            acpAgent   = payload.harnessType === 'acp' && typeof payload.acpAgent === 'string' ? payload.acpAgent.trim() : '',
+            acpVersion = acpAgent && typeof payload.acpVersion === 'string' ? payload.acpVersion.trim() : '',
+            intent     = {
+                githubUsername: payload.githubUsername?.trim(),
+                harnessType   : payload.harnessType,
+                launchOwner   : 'fleet',
+                ...(acpAgent ? {acpAgent} : {}),
+                ...(acpVersion ? {acpVersion} : {}),
+                ...(payload.forge === 'gitlab' ? {forge: 'gitlab', forgeHost: payload.forgeHost?.trim()} : {}),
+                // the operator's memory choice: a candidate's `source`, or 'none' for a fresh seat
+                ...(typeof payload.memoryImport === 'string' && payload.memoryImport ? {memoryImport: payload.memoryImport} : {})
+            };
 
         if (!AddAgentFlow.isShellCredentialIngress(bridge)) {
             intent.credential = payload.credential
