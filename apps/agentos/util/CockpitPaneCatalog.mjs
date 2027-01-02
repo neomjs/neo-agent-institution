@@ -209,6 +209,7 @@ class CockpitPaneCatalog extends Base {
             conversation: {
                 module   : ConversationPane,
                 header   : {text: 'Conversation'},
+                listeners: {lifecycleIntent: 'onAgentLifecycleIntent'},
                 reference: 'seat-conversation'
             },
             // south reading surfaces: per-agent session-summary recall, the WHAT axis of mission

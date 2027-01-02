@@ -261,7 +261,7 @@ apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
 
 apps/agentos/util/CockpitPaneCatalog.mjs
-    ba8ea3cf1cb92cb449d906f421e776110daa507b
+    7fbfe1ccdff116c5af9487cba3290e7e811fbf1e
 
 apps/agentos/util/CockpitPerspectives.mjs
     0a587051c8eed910e09b8a048866fb8f34a28e59
@@ -368,6 +368,12 @@ apps/agentos/util/RecentTurnsRead.mjs
 apps/agentos/util/RosterRow.mjs
     4c989bd0cadd8d5abbc8e5a1789abbe9a4e107dc
 
+apps/agentos/util/SeatConversationHistory.mjs
+    4187cffd18ad4f8c7dbbf1d10a53aa64cf549d11
+
+apps/agentos/util/SeatConversationStream.mjs
+    a444202788cec09445e19a43ba3335b58b47c201
+
 apps/agentos/util/SeatCredential.mjs
     06b5df76fe54a915182c0baf763ce1486f006add
 
@@ -391,6 +397,9 @@ apps/agentos/util/SeatSessionFolder.mjs
 
 apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
+
+apps/agentos/util/SeatStoppedStatus.mjs
+    cb83fd83289414bccdc8385748d404ce69133b46
 
 apps/agentos/util/SeatStreamReconciler.mjs
     4a862659825ae334dcce56a8edbe981fb5d05398
@@ -498,10 +507,10 @@ apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
 
 apps/agentos/view/fleet/conversation/Container.mjs
-    1c08e6baba80f690a83041669877dc6629b54595
+    9bd50efc4ffd52a978af8f9c9ed226b425fcf75f
 
 apps/agentos/view/fleet/conversation/Controller.mjs
-    5ff98a4da8e763b75a3b2353997b6a8bc7263e49
+    50ee85a0de4b5971bc6b875ac2b5ce653ad1eab2
 
 apps/agentos/view/fleet/conversation/Interrupt.mjs
     a5552af60226edbe92a6fc7dda12b7c10ba267d5
@@ -513,7 +522,7 @@ apps/agentos/view/fleet/conversation/PlanPartComponent.mjs
     d907ebf2f2b20a8fb37bd6b580da288ac995aa46
 
 apps/agentos/view/fleet/conversation/StateProvider.mjs
-    ddbf4f664f9961d025ecb116922ed22cc5da43dc
+    037a1cd52f019d299a25c3ebc968093f0fe3586e
 
 apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
     6d14713ed056c755dcb73ee7463d460b9ac5eace
@@ -846,7 +855,7 @@ resources/css/src/apps/agentos/fleet/cockpit/SpineBannerComponent.css
     78396fee2f02dc6f9be60acb5144170b269178ce
 
 resources/css/src/apps/agentos/fleet/conversation/Container.css
-    935b259fad82b07007ab7221f056d0411a8e1fb1
+    04af7062a5da716796f64a2a0da42d89167af8f8
 
 resources/css/src/apps/agentos/fleet/conversation/PlanPartComponent.css
     400d419733c28867ebf0f47eda6827904bb6885c

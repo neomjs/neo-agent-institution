@@ -1,9 +1,12 @@
-import Controller               from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import HarnessChoice            from '../../../util/HarnessChoice.mjs';
-import MessagesStore            from '../../../../../node_modules/neo.mjs/src/chat/store/Messages.mjs';
-import SeatEventReducer         from '../../../fleet/SeatEventReducer.mjs';
-import SeatTranscriptTranslator from '../../../util/SeatTranscriptTranslator.mjs';
-import {isSelfOwningHarness}    from '../../../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
+import Controller                  from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import FleetLifecycleIntentAdapter from '../../../util/FleetLifecycleIntentAdapter.mjs';
+import HarnessChoice               from '../../../util/HarnessChoice.mjs';
+import SeatConversationHistory     from '../../../util/SeatConversationHistory.mjs';
+import SeatConversationStream      from '../../../util/SeatConversationStream.mjs';
+import SeatEventReducer            from '../../../fleet/SeatEventReducer.mjs';
+import SeatStoppedStatus           from '../../../util/SeatStoppedStatus.mjs';
+import SeatTranscriptTranslator    from '../../../util/SeatTranscriptTranslator.mjs';
+import {isSelfOwningHarness}       from '../../../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 const defaultPageLimit = 100;
 
@@ -60,10 +63,30 @@ class ConversationController extends Controller {
      */
     hasMoreHistory = false
     /**
+     * @member {String|null} historySessionId=null
+     * @protected
+     */
+    historySessionId = null
+    /**
+     * @member {String|null} lastSessionEnd=null
+     * @protected
+     */
+    lastSessionEnd = null
+    /**
      * @member {Boolean} loadingOlder=false
      * @protected
      */
     loadingOlder = false
+    /**
+     * @member {String|null} localStartError=null
+     * @protected
+     */
+    localStartError = null
+    /**
+     * @member {Boolean} localStarting=false
+     * @protected
+     */
+    localStarting = false
     /**
      * @member {Number} reconnectAttempts=0
      * @protected
@@ -92,57 +115,37 @@ class ConversationController extends Controller {
 
     /**
      * @summary Writes one of the honest non-active pane states into the StateProvider.
-     * @param {'no-selection'|'unsupported-protocol'|'stopped'|'no-session'|'error'} viewState
-     * @param {Object|null} record
-     * @param {Object}      [extra={}]
+     * @param {Object}                                                     data           Non-active state payload
+     * @param {Object}                                                     [data.extra={}] Optional extra fields (`liveStatus`, `reason`, `sessionId`, `streamError`)
+     * @param {Object|null}                                                data.record    Selected FleetAgent record or null
+     * @param {'no-selection'|'unsupported-protocol'|'stopped'|'no-session'|'error'} data.viewState Target non-active view state
      * @protected
      */
-    applyNonActiveState(viewState, record, extra={}) {
-        let provider     = this.getStateProvider(),
+    applyNonActiveState({extra={}, record, viewState}) {
+        let me           = this,
+            provider     = me.getStateProvider(),
             displayName  = record?.displayName || record?.agentId || 'This seat',
-            harnessLabel = this.describeHarness(record);
+            harnessLabel = me.describeHarness(record),
+            stoppedState = viewState === 'stopped' ? me.buildStoppedPatch(record) : me.clearStoppedPatch(),
+            copy;
 
         if (!provider) return;
 
-        let copy = {
-            error: {
-                badge   : 'Conversation unavailable',
-                detail  : extra.reason || 'The Fleet bridge did not answer the transcript or live stream request.',
-                headline: `Could not load ${displayName}'s conversation`,
-                nextStep: 'Check the Fleet connection in the top bar, then try again.'
+        copy = SeatConversationHistory.buildNonActiveCopy({
+            displayName,
+            extra,
+            harnessLabel,
+            record,
+            stoppedOptions: {
+                fallbackSince  : me.resolveFallbackSince(),
+                localStartError: me.localStartError,
+                localStarting  : me.localStarting
             },
-            'no-selection': {
-                badge   : 'No agent selected',
-                detail  : 'Choose an agent in the Fleet roster to follow what it says and does.',
-                headline: 'Select a seated agent',
-                nextStep: 'Next step: click any agent card in the Fleet panel to open its conversation.'
-            },
-            'no-session': {
-                badge   : 'Waiting for session',
-                detail  : 'The seat is running and connected, with no recorded or active conversation session yet.',
-                headline: `${displayName} has no session yet`,
-                nextStep: 'Next step: start a turn or wait for mail to wake this seat — live messages will appear here automatically.'
-            },
-            stopped: {
-                badge   : 'Seat stopped',
-                detail  : 'This seat is not running right now, so no live session stream is open.',
-                headline: `${displayName} is stopped`,
-                nextStep: `Next step: start ${displayName} from its card in the Fleet roster to begin a session and watch turns appear here.`
-            },
-            'unsupported-protocol': {
-                badge   : 'Protocol not supported',
-                detail  : `This seat runs on ${harnessLabel}, which does not stream structured conversation transcripts to the cockpit.`,
-                headline: `${displayName} does not speak the Agent Client Protocol`,
-                nextStep: 'Next step: inspect its current status and lane in Agent detail, or seat an ACP-compatible agent from Add agent to follow turns live.'
-            }
-        }[viewState] ?? {
-            badge   : 'No agent selected',
-            detail  : 'Choose an agent in the Fleet roster to follow what it says and does.',
-            headline: 'Select a seated agent',
-            nextStep: 'Next step: click any agent card in the Fleet panel to open its conversation.'
-        };
+            viewState
+        });
 
         provider.setData({
+            ...stoppedState,
             agentId       : record?.agentId ?? null,
             canLoadOlder  : false,
             displayName   : record?.displayName ?? record?.agentId ?? null,
@@ -164,6 +167,34 @@ class ConversationController extends Controller {
     }
 
     /**
+     * @summary Builds the stopped-seat StateProvider patch and syncs hover receipt tooltips.
+     * @param {Object|null} record Selected FleetAgent record or field bag
+     * @returns {Object}
+     * @protected
+     */
+    buildStoppedPatch(record) {
+        let me     = this,
+            result = SeatStoppedStatus.buildStatePatch(record, {
+                fallbackSince  : me.resolveFallbackSince(),
+                localStartError: me.localStartError,
+                localStarting  : me.localStarting
+            });
+
+        me.syncStoppedBarTitles(result.summaryTitle, result.startTitle);
+        return result.patch
+    }
+
+    /**
+     * @summary Returns the cleared stopped-seat StateProvider patch and clears stopped-bar tooltips.
+     * @returns {Object}
+     * @protected
+     */
+    clearStoppedPatch() {
+        this.syncStoppedBarTitles(null, null);
+        return SeatStoppedStatus.clearStatePatch()
+    }
+
+    /**
      * @summary Computes the next reconnect delay: fast fixed delay after a `gap`, or bounded
      * exponential backoff after an unexpected disconnect.
      * @param {Boolean} useBackoff
@@ -171,16 +202,7 @@ class ConversationController extends Controller {
      * @protected
      */
     computeReconnectDelay(useBackoff) {
-        if (!useBackoff) {
-            return Math.max(0, Number(this.component?.reconnectDelayMs ?? 150))
-        }
-
-        this.reconnectAttempts++;
-
-        let floor      = Math.max(0, Number(this.component?.reconnectFloorMs ?? 2000)),
-            maxBackoff = Math.max(floor, Number(this.component?.reconnectMaxBackoffMs ?? 30000));
-
-        return Math.min(floor * (2 ** (this.reconnectAttempts - 1)), maxBackoff)
+        return SeatConversationStream.computeReconnectDelay(this, useBackoff)
     }
 
     /**
@@ -295,7 +317,11 @@ class ConversationController extends Controller {
             activeSessionId  : null,
             firstLoadedSeq   : null,
             hasMoreHistory   : false,
+            historySessionId : null,
+            lastSessionEnd   : null,
             loadingOlder     : false,
+            localStartError  : null,
+            localStarting    : false,
             reconnectAttempts: 0
         });
 
@@ -307,30 +333,37 @@ class ConversationController extends Controller {
 
         if (list) list.set({followEnd: true, unseenCount: 0});
 
-        if (!record) return me.applyNonActiveState('no-selection', null);
-        if (!me.isAcpSeat(record)) return me.applyNonActiveState('unsupported-protocol', record);
-        if (me.isStoppedSeat(record)) return me.applyNonActiveState('stopped', record);
+        if (!record) return me.applyNonActiveState({record: null, viewState: 'no-selection'});
+        if (!me.isAcpSeat(record)) return me.applyNonActiveState({record, viewState: 'unsupported-protocol'});
 
         let provider     = me.getStateProvider(),
             agentId      = record.agentId,
             bridge       = me.getBridge(),
             harnessLabel = me.describeHarness(record),
-            pageLimit    = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit));
+            pageLimit    = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
+            stopped      = me.isStoppedSeat(record);
 
         if (!bridge || (typeof bridge.readTranscript !== 'function' && typeof bridge.openSeatStream !== 'function')) {
-            return me.applyNonActiveState('error', record, {
-                reason: 'The Fleet bridge does not expose seat transcripts or live streams yet.'
+            return me.applyNonActiveState({
+                extra    : {reason: 'The Fleet bridge does not expose seat transcripts or live streams yet.'},
+                record,
+                viewState: 'error'
             })
         }
 
+        if (stopped && typeof bridge.readTranscript !== 'function') {
+            return me.applyNonActiveState({record, viewState: 'stopped'})
+        }
+
         provider?.setData({
+            ...(stopped ? me.buildStoppedPatch(record) : me.clearStoppedPatch()),
             agentId,
             canLoadOlder  : false,
             displayName   : record.displayName ?? agentId,
             harnessLabel,
             harnessType   : record.harnessType ?? null,
             hasMoreHistory: false,
-            liveStatus    : 'connecting',
+            liveStatus    : stopped ? 'idle' : 'connecting',
             loadingHistory: true,
             loadingOlder  : false,
             sessionId     : null,
@@ -350,8 +383,9 @@ class ConversationController extends Controller {
                 let newest = listed?.sessions?.[0] ?? null;
 
                 if (newest?.sessionId) {
-                    sessionId    = newest.sessionId;
-                    sessionTitle = newest.title ?? null
+                    sessionId         = newest.sessionId;
+                    sessionTitle      = newest.title ?? null;
+                    me.lastSessionEnd = newest.end ?? newest.updatedAt ?? null
                 }
             }
 
@@ -361,6 +395,7 @@ class ConversationController extends Controller {
                 if (gen !== me.generation || me.isDestroyed) return;
 
                 me.activeSessionId      = page?.sessionId ?? sessionId;
+                me.historySessionId     = me.activeSessionId;
                 me.translator.sessionId = me.activeSessionId;
 
                 if (Array.isArray(page?.entries) && page.entries.length > 0) {
@@ -372,31 +407,51 @@ class ConversationController extends Controller {
         } catch (error) {
             if (gen !== me.generation || me.isDestroyed) return;
 
-            return me.applyNonActiveState('error', record, {
-                liveStatus : 'error',
-                reason     : error?.message || 'Reading the seat transcript failed.',
-                streamError: error?.message || 'Transcript read failed'
+            return me.applyNonActiveState({
+                extra: {
+                    liveStatus : 'error',
+                    reason     : error?.message || 'Reading the seat transcript failed.',
+                    streamError: error?.message || 'Transcript read failed'
+                },
+                record,
+                viewState: 'error'
             })
         }
 
         if (gen !== me.generation || me.isDestroyed) return;
 
+        let currentRecord = me.component?.record?.agentId === agentId ? me.component.record : record;
+
+        stopped = me.isStoppedSeat(currentRecord);
+
         if ((me.getMessageStore()?.count ?? 0) > 0) {
             provider?.setData({
+                ...(stopped ? me.buildStoppedPatch(currentRecord) : me.clearStoppedPatch()),
                 hasMoreHistory: me.hasMoreHistory,
+                liveStatus    : stopped ? 'idle' : (typeof bridge.openSeatStream === 'function' ? 'connecting' : 'idle'),
                 loadingHistory: false,
                 sessionId     : me.activeSessionId,
                 sessionTitle  : me.translator.sessionTitle ?? sessionTitle,
                 viewState     : 'active'
             })
+        } else if (stopped) {
+            return me.applyNonActiveState({
+                extra    : {sessionId: me.activeSessionId},
+                record   : currentRecord,
+                viewState: 'stopped'
+            })
         } else {
-            me.applyNonActiveState('no-session', record, {
-                liveStatus: typeof bridge.openSeatStream === 'function' ? 'connecting' : 'idle',
-                sessionId : me.activeSessionId
+            me.applyNonActiveState({
+                extra: {
+                    liveStatus: typeof bridge.openSeatStream === 'function' ? 'connecting' : 'idle',
+                    sessionId : me.activeSessionId
+                },
+                record   : currentRecord,
+                viewState: 'no-session'
             })
         }
 
-        if (typeof bridge.openSeatStream === 'function') {
+        if (!stopped && typeof bridge.openSeatStream === 'function') {
             me.openLiveStream({gen, seatId: agentId, sessionId: me.activeSessionId})
         }
     }
@@ -411,7 +466,7 @@ class ConversationController extends Controller {
         let me = this;
 
         me.ensureCollaborators();
-        me.component?.record ? me.loadSeat(me.component.record) : me.applyNonActiveState('no-selection', null)
+        me.component?.record ? me.loadSeat(me.component.record) : me.applyNonActiveState({record: null, viewState: 'no-selection'})
     }
 
     /**
@@ -421,10 +476,11 @@ class ConversationController extends Controller {
      * @returns {Promise<Boolean>} True when older records or parts were added.
      */
     async onReachStart() {
-        let me = this;
+        let me               = this,
+            historySessionId = me.historySessionId ?? me.activeSessionId;
 
         if (
-            me.loadingOlder || !me.hasMoreHistory || !me.activeSeatId || !me.activeSessionId ||
+            me.loadingOlder || !me.hasMoreHistory || !me.activeSeatId || !historySessionId ||
             !Number.isInteger(me.firstLoadedSeq) || me.firstLoadedSeq <= 1
         ) {
             return false
@@ -436,7 +492,7 @@ class ConversationController extends Controller {
 
         let gen       = me.generation,
             seatId    = me.activeSeatId,
-            sessionId = me.activeSessionId,
+            sessionId = historySessionId,
             beforeSeq = me.firstLoadedSeq,
             pageLimit = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
             provider  = me.getStateProvider(),
@@ -458,48 +514,16 @@ class ConversationController extends Controller {
                 return false
             }
 
-            let olderTranslator = Neo.create(SeatTranscriptTranslator, {seatId, sessionId}),
-                olderStore      = Neo.create(MessagesStore, {}),
-                olderReducer    = Neo.create(SeatEventReducer, {store: olderStore}),
-                liveStore       = me.getMessageStore(),
-                insertedCount   = 0,
-                merged          = false;
+            let {insertedCount, merged, prepended: didPrepend} = SeatConversationHistory.prependOlderPage({
+                beforeSeq,
+                entries,
+                reducer: me.reducer,
+                seatId,
+                sessionId,
+                store  : me.getMessageStore()
+            });
 
-            try {
-                olderReducer.apply(olderTranslator.translateHistory(entries));
-
-                if (liveStore && olderStore.count > 0) {
-                    let toInsert = [],
-                        i;
-
-                    for (i = 0; i < olderStore.count; i++) {
-                        let rec      = olderStore.getAt(i),
-                            existing = rec ? liveStore.get(rec.id) : null;
-
-                        if (existing) {
-                            me.reducer.mergeOlderRecord({beforeSeq, existing, older: rec});
-                            merged = true
-                        } else if (rec) {
-                            toInsert.push({
-                                createdAt: rec.createdAt, id    : rec.id,    metadata: rec.metadata,
-                                parentId : rec.parentId,  parts : rec.parts, role    : rec.role,
-                                status   : rec.status
-                            })
-                        }
-                    }
-
-                    if (toInsert.length > 0) {
-                        liveStore.insert(0, toInsert);
-                        insertedCount = toInsert.length
-                    }
-
-                    prepended = insertedCount > 0 || merged
-                }
-            } finally {
-                olderReducer.destroy();
-                olderStore.destroy();
-                olderTranslator.destroy()
-            }
+            prepended = didPrepend;
 
             let nextFirst = page.firstSeq ?? entries[0]?.seq ?? beforeSeq;
 
@@ -536,32 +560,123 @@ class ConversationController extends Controller {
     onSelectedRecordUpdate() {
         let me       = this,
             record   = me.component?.record ?? null,
-            provider = me.getStateProvider();
+            provider = me.getStateProvider(),
+            currentView, hasMessages, loading, stopped;
 
         if (!record || !provider) return;
 
-        let currentView = provider.getData('viewState');
+        currentView = provider.getData('viewState');
+        loading     = Boolean(provider.getData('loadingHistory'));
+        hasMessages = (me.getMessageStore()?.count ?? 0) > 0;
 
         if (!me.isAcpSeat(record)) {
             if (currentView !== 'unsupported-protocol') me.loadSeat(record);
             return
         }
 
-        if (me.isStoppedSeat(record)) {
-            if (currentView !== 'stopped') me.loadSeat(record);
+        if (record.agentId !== me.activeSeatId) {
+            me.loadSeat(record);
             return
         }
 
-        if (currentView === 'stopped' || currentView === 'unsupported-protocol' || record.agentId !== me.activeSeatId) {
-            me.loadSeat(record)
-        } else {
+        stopped = me.isStoppedSeat(record);
+
+        if (stopped) {
+            if (loading) {
+                provider.setData({
+                    ...me.buildStoppedPatch(record),
+                    displayName : record.displayName ?? record.agentId ?? null,
+                    harnessLabel: me.describeHarness(record),
+                    harnessType : record.harnessType ?? null,
+                    liveStatus  : 'idle'
+                });
+                return
+            }
+
+            if (currentView === 'active' && hasMessages) {
+                if (!provider.getData('seatStopped')) {
+                    me.generation++;
+                    me.teardownStream();
+                    me.set({
+                        localStartError  : null,
+                        localStarting    : false,
+                        reconnectAttempts: 0
+                    })
+                }
+
+                provider.setData({
+                    ...me.buildStoppedPatch(record),
+                    displayName : record.displayName ?? record.agentId ?? null,
+                    harnessLabel: me.describeHarness(record),
+                    harnessType : record.harnessType ?? null,
+                    liveStatus  : 'idle',
+                    streamError : null
+                });
+                me.refreshMessageChrome();
+                return
+            }
+
+            if (currentView === 'stopped') {
+                me.applyNonActiveState({extra: {sessionId: me.activeSessionId}, record, viewState: 'stopped'});
+                return
+            }
+
+            me.generation++;
+            me.teardownStream();
+            me.applyNonActiveState({extra: {sessionId: me.activeSessionId}, record, viewState: 'stopped'});
+            return
+        }
+
+        if (loading) {
             provider.setData({
+                ...me.clearStoppedPatch(),
                 displayName : record.displayName ?? record.agentId ?? null,
                 harnessLabel: me.describeHarness(record),
                 harnessType : record.harnessType ?? null
             });
-            me.refreshMessageChrome()
+            return
         }
+
+        if (currentView === 'active' && provider.getData('seatStopped') && hasMessages) {
+            me.resumeRunningSeat(record);
+            return
+        }
+
+        if (currentView === 'stopped' || currentView === 'unsupported-protocol') {
+            me.loadSeat(record);
+            return
+        }
+
+        provider.setData({
+            displayName : record.displayName ?? record.agentId ?? null,
+            harnessLabel: me.describeHarness(record),
+            harnessType : record.harnessType ?? null
+        });
+        me.refreshMessageChrome()
+    }
+
+    /**
+     * @summary Starts the selected stopped seat via the cockpit's `lifecycleIntent` seam when hosted,
+     * or directly through {@link AgentOS.util.FleetLifecycleIntentAdapter} when mounted standalone.
+     * @returns {Promise<Object|null>}
+     */
+    onStartClick() {
+        let me     = this,
+            record = me.component?.record ?? null,
+            intent;
+
+        if (!record || !me.isStoppedSeat(record) || me.localStarting || record.pendingAction || record.launchRefusal) {
+            return Promise.resolve(null)
+        }
+
+        intent = {action: 'start', agentId: record.agentId};
+        me.component.fire('lifecycleIntent', intent);
+
+        if (intent.source) {
+            return Promise.resolve(intent)
+        }
+
+        return me.startSeatDirectly(record)
     }
 
     /**
@@ -574,80 +689,8 @@ class ConversationController extends Controller {
      * @param {Number} data.gen
      * @protected
      */
-    onStreamFrame({expectedSeatId, frame, gen}) {
-        let me = this;
-
-        if (gen !== me.generation || me.isDestroyed) return;
-        if (frame?.seatId && frame.seatId !== expectedSeatId) return;
-
-        let provider          = me.getStateProvider(),
-            {control, events} = me.translator.translateStreamFrame(frame);
-
-        if (control) {
-            if (control.type === 'ready') {
-                me.reconnectAttempts = 0;
-
-                if (control.sessionId && !me.activeSessionId) me.activeSessionId = control.sessionId;
-
-                provider?.setData({
-                    liveStatus : 'live',
-                    sessionId  : me.activeSessionId ?? control.sessionId ?? null,
-                    streamError: null
-                })
-            } else if (control.type === 'replaced') {
-                me.teardownStream();
-                me.reconnectAttempts = 0;
-                provider?.setData({
-                    liveStatus : 'replaced',
-                    streamError: control.reason || 'Stream moved to another window'
-                });
-                return
-            } else if (control.type === 'gap') {
-                me.scheduleStreamReconnect({gen, seatId: expectedSeatId, useBackoff: false});
-                return
-            } else if (control.type === 'closed') {
-                me.scheduleStreamReconnect({gen, seatId: expectedSeatId, useBackoff: true});
-                return
-            } else if (control.type === 'error') {
-                if (me.isPermanentStreamError(control.status)) {
-                    me.teardownStream();
-                    provider?.setData({
-                        liveStatus : 'error',
-                        streamError: control.reason || 'Seat stream unavailable'
-                    })
-                } else {
-                    me.scheduleStreamReconnect({gen, seatId: expectedSeatId, useBackoff: true})
-                }
-                return
-            }
-        }
-
-        if (events.length > 0) {
-            me.reducer.apply(events);
-
-            let store     = me.getMessageStore(),
-                cursor    = me.translator.getCursor(),
-                nextPatch = {};
-
-            if (cursor.sessionId && cursor.sessionId !== me.activeSessionId) {
-                me.activeSessionId  = cursor.sessionId;
-                nextPatch.sessionId = cursor.sessionId
-            }
-
-            if (me.firstLoadedSeq === null && cursor.firstSeq !== null) me.firstLoadedSeq = cursor.firstSeq;
-
-            if (me.translator.sessionTitle && provider?.getData('sessionTitle') !== me.translator.sessionTitle) {
-                nextPatch.sessionTitle = me.translator.sessionTitle
-            }
-
-            if ((store?.count ?? 0) > 0 && provider?.getData('viewState') !== 'active') {
-                nextPatch.viewState      = 'active';
-                nextPatch.loadingHistory = false;
-                nextPatch.streamError    = null
-            }
-
-            if (Object.keys(nextPatch).length > 0) provider?.setData(nextPatch)
-        }
+    onStreamFrame(data) {
+        SeatConversationStream.handleFrame(this, data)
     }
 
     /**
@@ -658,28 +701,8 @@ class ConversationController extends Controller {
      * @param {String|null} data.sessionId
      * @protected
      */
-    openLiveStream({gen, seatId, sessionId}) {
-        let me     = this,
-            bridge = me.getBridge();
-
-        if (gen !== me.generation || me.isDestroyed || typeof bridge?.openSeatStream !== 'function') return;
-
-        me.teardownStream();
-
-        let cursor = me.translator?.getCursor() ?? {lastSeq: 0, sessionId: null},
-            opts   = {
-                after  : cursor.lastSeq,
-                onEvent: frame => me.onStreamFrame({expectedSeatId: seatId, frame, gen}),
-                ...(sessionId || cursor.sessionId ? {sessionId: sessionId || cursor.sessionId} : {})
-            };
-
-        try {
-            me.streamHandle = bridge.openSeatStream(seatId, opts)
-        } catch {
-            if (gen === me.generation && !me.isDestroyed) {
-                me.scheduleStreamReconnect({gen, seatId, useBackoff: true})
-            }
-        }
+    openLiveStream(data) {
+        SeatConversationStream.open(this, data)
     }
 
     /**
@@ -695,6 +718,31 @@ class ConversationController extends Controller {
     }
 
     /**
+     * @summary Returns the newest real timestamp already observed in loaded transcript history,
+     * used only when the roster record itself carries no exit or activity timestamp.
+     * @returns {String|null}
+     * @protected
+     */
+    resolveFallbackSince() {
+        let store = this.getMessageStore(),
+            last  = store && store.count > 0 ? store.getAt(store.count - 1) : null;
+
+        return last?.createdAt ?? this.lastSessionEnd ?? null
+    }
+
+    /**
+     * @summary Resumes live streaming for the currently open seat after it transitions from stopped
+     * back to running, keeping every loaded message on screen and appending new entries strictly
+     * below without duplicates.
+     * @param {Object} record Running FleetAgent record for {@link #activeSeatId}
+     * @returns {Promise<void>}
+     * @protected
+     */
+    resumeRunningSeat(record) {
+        return SeatConversationHistory.resumeRunningSeat({controller: this, defaultPageLimit, record})
+    }
+
+    /**
      * @summary Closes the current stream, sets `liveStatus` to `'reconnecting'`, and schedules
      * reopening from the last committed cursor after the computed delay.
      * @param {Object}  data
@@ -703,23 +751,84 @@ class ConversationController extends Controller {
      * @param {Boolean} [data.useBackoff=false]
      * @protected
      */
-    scheduleStreamReconnect({gen, seatId, useBackoff=false}) {
-        let me = this;
+    scheduleStreamReconnect(data) {
+        SeatConversationStream.scheduleReconnect(this, data)
+    }
 
-        if (gen !== me.generation || me.isDestroyed) return;
+    /**
+     * @summary Drives a standalone Start request via {@link AgentOS.util.FleetLifecycleIntentAdapter}
+     * when the pane is mounted without a parent cockpit `lifecycleIntent` listener.
+     * @param {Object} record Stopped FleetAgent record or field bag
+     * @returns {Promise<Object|null>}
+     * @protected
+     */
+    async startSeatDirectly(record) {
+        let me      = this,
+            gen     = me.generation,
+            agentId = record.agentId,
+            bridge  = me.getBridge(),
+            currentRecord, result;
 
-        me.teardownStream();
-        me.getStateProvider()?.setData({liveStatus: 'reconnecting', streamError: null});
+        me.set({
+            localStartError: null,
+            localStarting  : true
+        });
+        me.syncStoppedState(record);
 
-        let delay  = me.computeReconnectDelay(useBackoff),
-            reopen = () => {
-                me.reconnectTimer = null;
-                if (gen === me.generation && !me.isDestroyed) {
-                    me.openLiveStream({gen, seatId, sessionId: me.activeSessionId})
-                }
-            };
+        result = await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent(
+            {action: 'start', agentId},
+            record,
+            {
+                bridge,
+                isCurrent: () => gen === me.generation && !me.isDestroyed && me.activeSeatId === agentId
+            }
+        );
 
-        delay === 0 ? reopen() : (me.reconnectTimer = setTimeout(reopen, delay))
+        if (gen !== me.generation || me.isDestroyed || me.activeSeatId !== agentId) {
+            return result
+        }
+
+        me.set({
+            localStartError: result?.ok ? null : (result?.controlReason?.reason ?? 'Start request failed'),
+            localStarting  : false
+        });
+
+        currentRecord = me.component?.record ?? record;
+
+        if (!me.isStoppedSeat(currentRecord)) {
+            me.onSelectedRecordUpdate()
+        } else {
+            me.syncStoppedState(currentRecord)
+        }
+
+        return result
+    }
+
+    /**
+     * @summary Projects optional hover receipts (`title`) onto the stopped bar summary and Start button.
+     * @param {String|null} summaryTitle Receipt tooltip for the stopped summary line
+     * @param {String|null} startTitle   Optional tooltip explaining why Start is disabled
+     * @protected
+     */
+    syncStoppedBarTitles(summaryTitle, startTitle) {
+        let summaryCmp = this.getReference('stopped-summary'),
+            startBtn   = this.getReference('stopped-start-button');
+
+        summaryCmp?.changeVdomRootKey('title', summaryTitle || null);
+        startBtn?.changeVdomRootKey('title', startTitle || null)
+    }
+
+    /**
+     * @summary Recomputes and writes stopped-bar view state for `record` into the StateProvider.
+     * @param {Object|null} record Selected FleetAgent record or field bag
+     * @protected
+     */
+    syncStoppedState(record) {
+        let provider = this.getStateProvider();
+
+        if (!provider || !record) return;
+
+        provider.setData(this.buildStoppedPatch(record))
     }
 
     /**
@@ -727,22 +836,7 @@ class ConversationController extends Controller {
      * @protected
      */
     teardownStream() {
-        let me = this;
-
-        if (me.reconnectTimer !== null) {
-            clearTimeout(me.reconnectTimer);
-            me.reconnectTimer = null
-        }
-
-        if (me.streamHandle) {
-            let handle = me.streamHandle;
-
-            me.streamHandle = null;
-
-            try {
-                handle.close?.()
-            } catch {/* stream teardown is best-effort */}
-        }
+        SeatConversationStream.teardown(this)
     }
 }
 

@@ -158,6 +158,16 @@ class FleetLanding extends Base {
      */
     messageReads = []
     /**
+     * Recorded transcript, stream, and lifecycle calls served by `serveSeatConversation`.
+     * @member {Object} seatConversationStats
+     */
+    seatConversationStats = {
+        openStreamCalls    : [],
+        readTranscriptCalls: [],
+        startCalls         : [],
+        stopCalls          : []
+    }
+    /**
      * Recorded window-target Fleet wire calls `{method, params}` served by `seatWindow_`.
      * @member {Object[]} seatWindowCalls=[]
      */
@@ -854,23 +864,83 @@ class FleetLanding extends Base {
     }
 
     /**
-     * @summary Wires `listTranscripts`, `readTranscript`, and `openSeatStream` onto
-     * `AgentOS.fleet.registryBridge` from a test-owned session + transcript entry map.
+     * @summary Wires `listTranscripts`, `readTranscript`, and `openSeatStream` (plus optional
+     * stateful `fleetRoster`, `startAgent`, and `stopAgent` lifecycle support when `rosterRows` is
+     * supplied) onto `AgentOS.fleet.registryBridge` from a test-owned session + transcript entry map.
      * @param {Object} data
      * @param {Object<String, Object[]>} [data.sessionsBySeat={}]
      * @param {Object<String, Object[]>} [data.entriesBySession={}]
+     * @param {Object<String, Number>}   [data.failTranscriptOnce={}]
+     * @param {Object[]|null}            [data.rosterRows=null]
+     * @param {Object<String, Object>}   [data.startRefusals={}]
+     * @param {String|null}              [data.stopTimestamp=null]
      */
-    serveSeatConversation({entriesBySession = {}, failTranscriptOnce = {}, sessionsBySeat = {}} = {}) {
+    serveSeatConversation({
+        entriesBySession   = {},
+        failTranscriptOnce = {},
+        rosterRows         = null,
+        sessionsBySeat     = {},
+        startRefusals      = {},
+        stopTimestamp      = null
+    } = {}) {
         const
-            me        = this,
-            existing  = AgentOS.fleet?.registryBridge ?? {},
-            failCount = {...failTranscriptOnce};
+            me           = this,
+            existing     = AgentOS.fleet?.registryBridge ?? {},
+            failCount    = {...failTranscriptOnce},
+            liveRows     = Array.isArray(rosterRows) ? structuredClone(rosterRows) : null,
+            refusalState = Object.fromEntries(Object.entries(startRefusals).map(([id, cfg]) => [
+                id,
+                typeof cfg === 'string' ? {count: 1, reason: cfg} : {count: cfg?.count ?? 1, reason: cfg?.reason ?? 'Start refused by Fleet'}
+            ]));
 
         me.seatStreamSubscribers.clear();
+        me.seatConversationStats = {
+            openStreamCalls    : [],
+            readTranscriptCalls: [],
+            startCalls         : [],
+            stopCalls          : []
+        };
 
         (AgentOS.fleet ??= {}).registryBridge = {
             ...existing,
             profileId      : existing.profileId ?? null,
+            ...(liveRows ? {
+                fleetRoster: async () => ({rows: structuredClone(liveRows)}),
+                startAgent : async param => {
+                    const agentId = typeof param === 'string' ? param : param?.agentId;
+
+                    me.seatConversationStats.startCalls.push(agentId);
+
+                    if (refusalState[agentId]?.count > 0) {
+                        refusalState[agentId].count--;
+                        return {reason: refusalState[agentId].reason, status: 'rejected'}
+                    }
+
+                    const row = liveRows.find(entry => entry.id === agentId);
+
+                    if (row) {
+                        row.lifecycle     = {...(row.lifecycle || {confidence: 'observed', source: 'fleet:runtimeStatus'}), state: 'running'};
+                        row.exitReason    = null;
+                        row.failureReason = null
+                    }
+
+                    return {id: agentId, state: 'running'}
+                },
+                stopAgent  : async param => {
+                    const agentId = typeof param === 'string' ? param : param?.agentId;
+
+                    me.seatConversationStats.stopCalls.push(agentId);
+
+                    const row = liveRows.find(entry => entry.id === agentId);
+
+                    if (row) {
+                        row.lifecycle = {...(row.lifecycle || {confidence: 'observed', source: 'fleet:runtimeStatus'}), state: 'stopped'};
+                        if (stopTimestamp) row.lastActivityAt = stopTimestamp
+                    }
+
+                    return {id: agentId, state: 'stopped'}
+                }
+            } : {}),
             listTranscripts: async ({agentId} = {}) => {
                 if (failCount[agentId] && failCount[agentId] > 0) {
                     failCount[agentId]--;
@@ -883,6 +953,8 @@ class FleetLanding extends Base {
                 }
             },
             readTranscript : async ({agentId, before = null, limit = 100, sessionId} = {}) => {
+                me.seatConversationStats.readTranscriptCalls.push({agentId, before, limit, sessionId});
+
                 const all = structuredClone(entriesBySession[sessionId] ?? []);
                 let slice;
 
@@ -914,6 +986,7 @@ class FleetLanding extends Base {
             openSeatStream : (seatId, {after = 0, onEvent, sessionId = null} = {}) => {
                 const sub = {after, closed: false, onEvent, seatId, sessionId};
 
+                me.seatConversationStats.openStreamCalls.push({after, seatId, sessionId});
                 me.seatStreamSubscribers.set(seatId, sub);
 
                 return {
@@ -922,6 +995,10 @@ class FleetLanding extends Base {
                     }
                 }
             }
+        };
+
+        if (liveRows) {
+            return me.owner.loadRoster()
         }
     }
 

@@ -868,5 +868,449 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             pane.destroy();
             for (const handle of heldHandles) handle.close()
         }
+    });
+
+    test('#1432 AC-1: stopping the selected running seat keeps every loaded message, closes the stream, and shows the stopped status line', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-alpha': [
+                        {agentId: 'alpha', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-alpha', text: 'Check the diff.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                        {agentId: 'alpha', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-alpha', text: 'Diff looks clean.', ts: '2027-01-01T12:00:02.000Z', turn: 1},
+                        {agentId: 'alpha', kind: 'turn_end', seq: 3, sessionId: 'sess-alpha', stopReason: 'end_turn', ts: '2027-01-01T12:00:03.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    alpha: [{end: '2027-01-01T12:00:03.000Z', sessionId: 'sess-alpha', title: 'Alpha review'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages'),
+                record   = {
+                    agentId       : 'alpha',
+                    displayName   : 'Alpha',
+                    harnessType   : 'acp',
+                    lastActivityAt: '2027-01-01T12:01:00.000Z',
+                    state         : 'ok'
+                };
+
+            pane.record = record;
+            await settle();
+
+            mock.emit('alpha', {data: {after: 3, seatId: 'alpha', sessionId: 'sess-alpha'}, event: 'ready'});
+            mock.emit('alpha', {
+                data : {
+                    entries  : [{agentId: 'alpha', kind: 'message', role: 'agent', seq: 4, sessionId: 'sess-alpha', text: 'Live note before stop.', ts: '2027-01-01T12:00:30.000Z', turn: 2}],
+                    fromSeq  : 4,
+                    seatId   : 'alpha',
+                    sessionId: 'sess-alpha',
+                    toSeq    : 4
+                },
+                event: 'entries'
+            });
+
+            expect(store.count).toBe(3);
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(provider.getData('headerBadgeLabel')).toBe('Live');
+            expect(mock.readCalls).toHaveLength(1);
+
+            // Seat stops while its conversation is open
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(mock.closedStreams.some(call => call.seatId === 'alpha')).toBe(true);
+            expect(mock.readCalls).toHaveLength(1);
+            expect(store.count).toBe(3);
+            expect(store.getAt(0).parts[0].text).toBe('Check the diff.');
+            expect(store.getAt(1).parts[0].text).toBe('Diff looks clean.');
+            expect(store.getAt(2).parts[0].text).toBe('Live note before stop.');
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showEmptyState')).toBe(false);
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedSummaryText')).toContain('Alpha');
+            expect(provider.getData('stoppedSince')).toBeTruthy();
+
+            // Late frame after stop is rejected by the bumped generation fence
+            mock.emit('alpha', {
+                data : {baseSeq: 4, kind: 'message', offset: 0, role: 'agent', seatId: 'alpha', sessionId: 'sess-alpha', text: 'LATE AFTER STOP', totalLen: 15, turn: 3},
+                event: 'chunk'
+            });
+            expect(store.count).toBe(3)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('#1432 AC-2: cold-opened already-stopped ACP seat loads history via loadSeat, pages up to entry 1, and never opens a stream', async () => {
+        const entries = [];
+        let seq = 0;
+
+        for (let turn = 1; turn <= 12; turn++) {
+            const baseTs = Date.UTC(2027, 0, 1, 9, turn, 0);
+
+            entries.push(
+                {agentId: 'delta', kind: 'message', role: 'user', seq: ++seq, sessionId: 'sess-delta', text: `Cold prompt ${turn}`, ts: new Date(baseTs).toISOString(), turn},
+                {agentId: 'delta', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-delta', text: `Cold reply ${turn}`, ts: new Date(baseTs + 1000).toISOString(), turn},
+                {agentId: 'delta', kind: 'turn_end', seq: ++seq, sessionId: 'sess-delta', stopReason: 'end_turn', ts: new Date(baseTs + 2000).toISOString(), turn}
+            )
+        }
+
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {'sess-delta': entries},
+                sessionsBySeat  : {delta: [{end: '2027-01-01T09:12:02.000Z', sessionId: 'sess-delta', title: 'Prior Delta session'}]}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                pageLimit       : 24,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {
+                agentId    : 'delta',
+                displayName: 'Delta',
+                harnessType: 'acp',
+                state      : 'off'
+            };
+            await settle();
+
+            expect(mock.openCalls).toHaveLength(0);
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedSince')).toBeTruthy();
+            expect(store.count).toBe(16);
+            expect(store.getAt(0).parts[0].text).toBe('Cold prompt 5');
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Cold reply 12');
+
+            // Page backward all the way to seq === 1 while still stopped
+            const prepended = await controller.onReachStart();
+
+            expect(prepended).toBe(true);
+            expect(store.count).toBe(24);
+            expect(store.getAt(0).parts[0].text).toBe('Cold prompt 1');
+            expect(store.getAt(1).parts[0].text).toBe('Cold reply 1');
+            expect(provider.getData('hasMoreHistory')).toBe(false);
+            expect(mock.openCalls).toHaveLength(0)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('#1432 AC-3: Start handles refusals honestly, starts the seat, hides the stopped line, and appends live words without duplicates', async () => {
+        const
+            startCalls = [];
+        let rejectNext = true;
+
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-delta': [
+                        {agentId: 'delta', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-delta', text: 'First prompt.', ts: '2027-01-01T10:00:00.000Z', turn: 1},
+                        {agentId: 'delta', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-delta', text: 'Old reply before stop.', ts: '2027-01-01T10:00:02.000Z', turn: 1},
+                        {agentId: 'delta', kind: 'turn_end', seq: 3, sessionId: 'sess-delta', stopReason: 'end_turn', ts: '2027-01-01T10:00:03.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    delta: [{end: '2027-01-01T10:00:03.000Z', sessionId: 'sess-delta', title: 'Delta session'}]
+                }
+            });
+
+        const record = {
+            agentId    : 'delta',
+            displayName: 'Delta',
+            harnessType: 'acp',
+            state      : 'off'
+        };
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride  : mock.bridge,
+            reconnectDelayMs: 0
+        });
+
+        mock.bridge.startAgent = async agentId => {
+            startCalls.push(agentId);
+
+            if (rejectNext) {
+                rejectNext = false;
+                return {reason: 'no GitHub PAT stored', status: 'rejected'}
+            }
+
+            pane.record.state = 'ok';
+            return {id: agentId, state: 'running'}
+        };
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = record;
+            await settle();
+
+            expect(store.count).toBe(2);
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 1. First Start is refused -> honest error feedback, still stopped, no stream opened
+            await controller.onStartClick();
+            await settle();
+
+            expect(startCalls).toEqual(['delta']);
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(provider.getData('showStartError')).toBe(true);
+            expect(provider.getData('startError')).toBe('no GitHub PAT stored');
+            expect(provider.getData('starting')).toBe(false);
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 2. Second Start succeeds -> bar disappears, existing messages stay, stream attaches from seq 3
+            await controller.onStartClick();
+            await settle();
+
+            expect(startCalls).toEqual(['delta', 'delta']);
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(provider.getData('showStartError')).toBe(false);
+            expect(store.count).toBe(2);
+            expect(mock.openCalls).toEqual([{after: 3, seatId: 'delta', sessionId: 'sess-delta'}]);
+
+            // 3. Deliver ready + overlapping seq 2..3 + brand-new seq 4 -> ZERO duplicates, new words strictly below
+            mock.emit('delta', {data: {after: 3, seatId: 'delta', sessionId: 'sess-delta'}, event: 'ready'});
+            mock.emit('delta', {
+                data : {
+                    entries: [
+                        {agentId: 'delta', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-delta', text: 'Old reply before stop.', ts: '2027-01-01T10:00:02.000Z', turn: 1},
+                        {agentId: 'delta', kind: 'turn_end', seq: 3, sessionId: 'sess-delta', stopReason: 'end_turn', ts: '2027-01-01T10:00:03.000Z', turn: 1},
+                        {agentId: 'delta', kind: 'message', role: 'agent', seq: 4, sessionId: 'sess-delta', text: 'Fresh words after restart!', ts: '2027-01-01T10:05:00.000Z', turn: 2},
+                        {agentId: 'delta', kind: 'turn_end', seq: 5, sessionId: 'sess-delta', stopReason: 'end_turn', ts: '2027-01-01T10:05:01.000Z', turn: 2}
+                    ],
+                    fromSeq  : 2,
+                    seatId   : 'delta',
+                    sessionId: 'sess-delta',
+                    toSeq    : 5
+                },
+                event: 'entries'
+            });
+
+            expect(provider.getData('headerBadgeLabel')).toBe('Live');
+            expect(store.count).toBe(3);
+            expect(store.items.map(item => item.parts[0].text)).toEqual([
+                'First prompt.',
+                'Old reply before stop.',
+                'Fresh words after restart!'
+            ])
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('#1432 AC-3 hosted lifecycleIntent + session rotation preserves prior messages and keeps reachStart working', async () => {
+        const
+            intents  = [],
+            sessions = [{end: '2027-01-01T10:12:02.000Z', sessionId: 'sess-1', title: 'Old session'}],
+            sess1    = [];
+
+        let seq = 0;
+
+        for (let turn = 1; turn <= 12; turn++) {
+            const baseTs = Date.UTC(2027, 0, 1, 9, turn, 0);
+
+            sess1.push(
+                {agentId: 'delta', kind: 'message', role: 'user', seq: ++seq, sessionId: 'sess-1', text: `Old turn ${turn}`, ts: new Date(baseTs).toISOString(), turn},
+                {agentId: 'delta', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-1', text: `Old reply ${turn}`, ts: new Date(baseTs + 1000).toISOString(), turn},
+                {agentId: 'delta', kind: 'turn_end', seq: ++seq, sessionId: 'sess-1', stopReason: 'end_turn', ts: new Date(baseTs + 2000).toISOString(), turn}
+            )
+        }
+
+        const
+            entries  = {
+                'sess-1': sess1,
+                'sess-2': [
+                    {agentId: 'delta', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-2', text: 'Rotated session booted.', ts: '2027-01-01T10:20:00.000Z', turn: 1}
+                ]
+            },
+            mock     = createMockConversationBridge({
+                entriesBySession: entries,
+                sessionsBySeat  : {delta: sessions}
+            });
+
+        let directStartCalls = 0;
+
+        mock.bridge.startAgent = async () => { directStartCalls++ };
+        mock.bridge.listTranscripts = async ({agentId}) => ({agentId, sessions: structuredClone(sessions)});
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride  : mock.bridge,
+            pageLimit       : 24,
+            reconnectDelayMs: 0
+        });
+
+        pane.on('lifecycleIntent', payload => intents.push(payload));
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {agentId: 'delta', displayName: 'Delta', harnessType: 'acp', state: 'off'};
+            await settle();
+
+            expect(store.count).toBe(16);
+            expect(provider.getData('hasMoreHistory')).toBe(true);
+
+            // Hosted listener receives lifecycleIntent; standalone fallback must NOT double-call startAgent
+            await controller.onStartClick();
+            expect(intents).toHaveLength(1);
+            expect(intents[0]).toMatchObject({action: 'start', agentId: 'delta'});
+            expect(directStartCalls).toBe(0);
+
+            // Roster reports running with a rotated newer session
+            sessions.unshift({end: '2027-01-01T10:20:00.000Z', sessionId: 'sess-2', title: 'New session'});
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(mock.openCalls).toEqual([{after: 1, seatId: 'delta', sessionId: 'sess-2'}]);
+            expect(store.count).toBe(17);
+            expect(store.getAt(0).parts[0].text).toBe('Old turn 5');
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Rotated session booted.');
+
+            // reachStart STILL pages backward through original top session sess-1!
+            const prepended = await controller.onReachStart();
+
+            expect(prepended).toBe(true);
+            expect(store.count).toBe(25);
+            expect(store.getAt(0).parts[0].text).toBe('Old turn 1');
+            expect(store.getAt(1).parts[0].text).toBe('Old reply 1');
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Rotated session booted.')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('#1432 AC-4 & AC-5: distinguishes Ended by itself with reason, benched reason, and no-history stopped card', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-crash': [
+                        {agentId: 'crasher', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-crash', text: 'Running migration…', ts: '2027-01-01T11:00:00.000Z', turn: 1}
+                    ],
+                    'sess-benched': [
+                        {agentId: 'benched', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-benched', text: 'Last bench message.', ts: '2027-01-01T10:00:00.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    benched    : [{end: '2027-01-01T10:00:00.000Z', sessionId: 'sess-benched', title: 'Bench run'}],
+                    crasher    : [{end: '2027-01-01T11:00:00.000Z', sessionId: 'sess-crash', title: 'Migration'}],
+                    'no-hist-1': [],
+                    'no-hist-2': []
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const provider = pane.getStateProvider();
+
+            // 1. Ended by itself with history + exitReason
+            pane.record = {
+                agentId    : 'crasher',
+                displayName: 'Crasher',
+                exitReason : {
+                    exitedAt: '2027-01-01T11:01:00.000Z',
+                    reason  : 'Process exited with code 137',
+                    state   : 'unknown'
+                },
+                harnessType: 'acp',
+                state      : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(provider.getData('headerBadgeLabel')).toBe('Ended by itself');
+            expect(provider.getData('stoppedBadgeLabel')).toBe('Ended by itself');
+            expect(provider.getData('stoppedSummaryText')).toContain('Crasher');
+            expect(provider.getData('stoppedSummaryText')).toContain('Process exited with code 137');
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 2. Benched with history
+            pane.record = {
+                agentId            : 'benched',
+                displayName        : 'Benched',
+                harnessType        : 'acp',
+                participationReason: 'Rotating token',
+                participationSince : '2027-01-01',
+                participationStatus: 'operator_benched',
+                state              : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedSummaryText')).toContain('benched since 2027-01-01');
+            expect(provider.getData('stoppedSummaryText')).toContain('Benched: Rotating token');
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 3. AC-5: Stopped without history keeps today's card
+            pane.record = {
+                agentId    : 'no-hist-1',
+                displayName: 'Silent',
+                harnessType: 'acp',
+                state      : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('stopped');
+            expect(provider.getData('showEmptyState')).toBe(true);
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('statusHeadline')).toBe('Silent is stopped');
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 4. Ended by itself without history names it honestly on the card too
+            pane.record = {
+                agentId    : 'no-hist-2',
+                displayName: 'Ghost',
+                exitReason : {
+                    exitedAt: '2027-01-01T11:02:00.000Z',
+                    reason  : 'Missing API key',
+                    state   : 'unknown'
+                },
+                harnessType: 'acp',
+                state      : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('stopped');
+            expect(provider.getData('showEmptyState')).toBe(true);
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(provider.getData('headerBadgeLabel')).toBe('Ended by itself');
+            expect(provider.getData('statusHeadline')).toBe('Ghost ended by itself');
+            expect(provider.getData('statusDetail')).toContain('Missing API key');
+            expect(mock.openCalls).toHaveLength(0)
+        } finally {
+            pane.destroy()
+        }
     })
 });

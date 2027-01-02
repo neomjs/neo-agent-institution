@@ -107,6 +107,16 @@
             }
         }
 
+        &.is-ended-by-itself {
+            background  : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-wedged);
+            }
+        }
+
         &.is-unsupported-protocol,
         &.is-live-replaced {
             border-style: dashed;
@@ -126,6 +136,98 @@
                 background: var(--fm-state-wedged);
             }
         }
+    }
+
+    .fm-conversation-stopped-bar {
+        background   : var(--fm-panel);
+        border       : 1px solid var(--fm-line);
+        border-left  : var(--fm-chip-mark-w, 3px) solid var(--fm-state-off);
+        border-radius: var(--fm-chip-radius, 4px);
+        box-sizing   : border-box;
+        gap          : var(--fm-space-2);
+        min-width    : 0;
+        padding      : var(--fm-space-2) var(--fm-space-3);
+
+        &.is-ended-by-itself {
+            background       : color-mix(in srgb, var(--fm-state-wedged) 10%, var(--fm-panel));
+            border-color     : color-mix(in srgb, var(--fm-state-wedged) 42%, var(--fm-line));
+            border-left-color: var(--fm-state-wedged);
+        }
+    }
+
+    .fm-conversation-stopped-row {
+        gap      : var(--fm-space-2);
+        min-width: 0;
+    }
+
+    .fm-conversation-stopped-info {
+        flex     : 1 1 200px;
+        gap      : var(--fm-space-1) var(--fm-space-2);
+        min-width: 0;
+    }
+
+    .fm-conversation-stopped-badge {
+        align-items  : center;
+        background   : var(--fm-panel-2);
+        border       : 1px solid var(--fm-line);
+        border-radius: var(--fm-chip-radius, 4px);
+        color        : var(--fm-ink-dim);
+        display      : inline-flex;
+        flex         : none;
+        font         : var(--fm-text-micro);
+        gap          : var(--fm-space-1);
+        padding      : var(--fm-chip-pad-y, 2px) var(--fm-chip-pad-x, 8px);
+        white-space  : nowrap;
+
+        &::before {
+            background   : var(--fm-state-off);
+            border-radius: 50%;
+            content      : '';
+            display      : inline-block;
+            flex         : none;
+            height       : 6px;
+            width        : 6px;
+        }
+
+        &.is-ended-by-itself {
+            background  : color-mix(in srgb, var(--fm-state-wedged) 16%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-wedged) 48%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-wedged);
+            }
+        }
+    }
+
+    .fm-conversation-stopped-summary {
+        color        : var(--fm-ink);
+        flex         : 1 1 auto;
+        font         : var(--fm-text-body);
+        min-width    : 0;
+        overflow-wrap: anywhere;
+    }
+
+    .fm-conversation-stopped-start {
+        flex               : none;
+        margin-inline-start: auto;
+
+        &:focus-visible {
+            outline       : 2px solid var(--fm-signal);
+            outline-offset: 2px;
+        }
+    }
+
+    .fm-conversation-stopped-error {
+        background   : color-mix(in srgb, var(--fm-state-wedged) 12%, var(--fm-panel));
+        border       : 1px solid color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line));
+        border-left  : var(--fm-chip-mark-w, 3px) solid var(--fm-state-wedged);
+        border-radius: var(--fm-chip-radius, 4px);
+        color        : var(--fm-ink);
+        font         : var(--fm-text-micro);
+        margin       : 0;
+        overflow-wrap: anywhere;
+        padding      : var(--fm-space-1) var(--fm-space-2);
     }
 
     .fm-conversation-older-bar {
@@ -176,6 +278,10 @@
 
     .fm-conversation-state.is-state-stopped .fm-conversation-state-card {
         border-left-color: var(--fm-state-off);
+    }
+
+    .fm-conversation-state.is-state-stopped.is-ended-by-itself .fm-conversation-state-card {
+        border-left-color: var(--fm-state-wedged);
     }
 
     .fm-conversation-state.is-state-no-session .fm-conversation-state-card {
@@ -313,6 +419,14 @@
         .fm-conversation-subtitle {
             flex       : 1 0 100%;
             white-space: normal;
+        }
+
+        .fm-conversation-stopped-bar {
+            padding: var(--fm-space-2);
+        }
+
+        .fm-conversation-stopped-info {
+            flex: 1 1 180px;
         }
 
         .fm-conversation-state {

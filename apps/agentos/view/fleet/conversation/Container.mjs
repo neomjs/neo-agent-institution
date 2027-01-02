@@ -47,43 +47,6 @@ class ConversationContainer extends Container {
          */
         controller: ConversationController,
         /**
-         * @member {Object} layout={align:'stretch',ntype:'vbox'}
-         * @reactive
-         */
-        layout: {align: 'stretch', ntype: 'vbox'},
-        /**
-         * Page size requested from `readTranscript` for initial load and `reachStart` history pages.
-         * @member {Number} pageLimit=100
-         */
-        pageLimit: 100,
-        /**
-         * Delay (ms) before reopening the live stream after a backpressure `gap` frame.
-         * @member {Number} reconnectDelayMs=150
-         */
-        reconnectDelayMs: 150,
-        /**
-         * Initial backoff delay (ms) before reopening a dropped live stream.
-         * @member {Number} reconnectFloorMs=2000
-         */
-        reconnectFloorMs: 2000,
-        /**
-         * Upper bound (ms) for exponential live-stream reconnect backoff.
-         * @member {Number} reconnectMaxBackoffMs=30000
-         */
-        reconnectMaxBackoffMs: 30000,
-        /**
-         * Selected resident record (`AgentOS.model.FleetAgent` or compatible field bag), written by
-         * the cockpit selection seam. `null` renders the honest no-selection state.
-         * @member {Object|null} record_=null
-         * @reactive
-         */
-        record_: null,
-        /**
-         * @member {AgentOS.view.fleet.conversation.StateProvider} stateProvider=ConversationStateProvider
-         * @reactive
-         */
-        stateProvider: ConversationStateProvider,
-        /**
          * @member {Object[]} items
          * @reactive
          */
@@ -102,8 +65,13 @@ class ConversationContainer extends Container {
             }, {
                 module   : Component,
                 bind     : {
-                    text: data => data.headerBadgeLabel,
-                    cls : data => ['fm-conversation-badge', `is-${data.viewState}`, `is-live-${data.liveStatus}`]
+                    cls : data => [
+                        'fm-conversation-badge',
+                        `is-${data.viewState}`,
+                        `is-live-${data.liveStatus}`,
+                        ...(data.seatStopped ? [data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'] : [])
+                    ],
+                    text: data => data.headerBadgeLabel
                 },
                 cls      : ['fm-conversation-badge'],
                 reference: 'conversation-badge',
@@ -115,6 +83,80 @@ class ConversationContainer extends Container {
                 bind     : {text: data => data.headerSubtitle},
                 cls      : ['fm-pane-meta', 'fm-conversation-subtitle'],
                 reference: 'conversation-subtitle'
+            }]
+        }, {
+            module   : Container,
+            bind     : {
+                cls   : data => ['fm-conversation-stopped-bar', data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'],
+                hidden: data => !data.showStoppedBar
+            },
+            cls      : ['fm-conversation-stopped-bar'],
+            flex     : 'none',
+            hidden   : true,
+            layout   : {align: 'stretch', ntype: 'vbox'},
+            reference: 'stopped-bar',
+            role     : 'region',
+            vdom     : {'aria-label': 'Stopped agent status'},
+            items    : [{
+                module   : Container,
+                cls      : ['fm-conversation-stopped-row'],
+                flex     : 'none',
+                layout   : {align: 'center', ntype: 'hbox', wrap: 'wrap'},
+                reference: 'stopped-row',
+                items    : [{
+                    module   : Container,
+                    cls      : ['fm-conversation-stopped-info'],
+                    flex     : 1,
+                    layout   : {align: 'center', ntype: 'hbox', wrap: 'wrap'},
+                    reference: 'stopped-info',
+                    role     : 'status',
+                    vdom     : {
+                        'aria-atomic': 'true',
+                        'aria-live'  : 'polite'
+                    },
+                    items    : [{
+                        module   : Component,
+                        bind     : {
+                            cls : data => ['fm-conversation-stopped-badge', data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'],
+                            text: data => data.stoppedBadgeLabel
+                        },
+                        cls      : ['fm-conversation-stopped-badge'],
+                        flex     : 'none',
+                        reference: 'stopped-badge',
+                        tag      : 'span'
+                    }, {
+                        module   : Component,
+                        bind     : {text: data => data.stoppedSummaryText},
+                        cls      : ['fm-conversation-stopped-summary'],
+                        reference: 'stopped-summary',
+                        tag      : 'span'
+                    }]
+                }, {
+                    module   : Button,
+                    bind     : {
+                        ariaLabel: data => data.startButtonAriaLabel,
+                        disabled : data => Boolean(data.startDisabled || data.starting),
+                        text     : data => data.startButtonText
+                    },
+                    cls      : ['fm-conversation-stopped-start'],
+                    flex     : 'none',
+                    handler  : 'onStartClick',
+                    reference: 'stopped-start-button',
+                    text     : 'Start',
+                    ui       : 'primary'
+                }]
+            }, {
+                module   : Component,
+                bind     : {
+                    hidden: data => !data.showStartError,
+                    text  : data => data.startError ?? ''
+                },
+                cls      : ['fm-conversation-stopped-error'],
+                flex     : 'none',
+                hidden   : true,
+                reference: 'stopped-start-error',
+                role     : 'alert',
+                tag      : 'p'
             }]
         }, {
             module   : Component,
@@ -139,7 +181,11 @@ class ConversationContainer extends Container {
         }, {
             module   : Container,
             bind     : {
-                cls   : data => ['fm-conversation-state', `is-state-${data.viewState}`],
+                cls   : data => [
+                    'fm-conversation-state',
+                    `is-state-${data.viewState}`,
+                    ...(data.viewState === 'stopped' && data.stoppedEndedByItself ? ['is-ended-by-itself'] : [])
+                ],
                 hidden: data => data.isActive
             },
             cls      : ['fm-conversation-state'],
@@ -209,7 +255,44 @@ class ConversationContainer extends Container {
             },
             listeners : {reachStart: 'onReachStart'},
             reference : 'message-list'
-        }]
+        }],
+        /**
+         * @member {Object} layout={align:'stretch',ntype:'vbox'}
+         * @reactive
+         */
+        layout: {align: 'stretch', ntype: 'vbox'},
+        /**
+         * Page size requested from `readTranscript` for initial load and `reachStart` history pages.
+         * @member {Number} pageLimit=100
+         */
+        pageLimit: 100,
+        /**
+         * Delay (ms) before reopening the live stream after a backpressure `gap` frame.
+         * @member {Number} reconnectDelayMs=150
+         */
+        reconnectDelayMs: 150,
+        /**
+         * Initial backoff delay (ms) before reopening a dropped live stream.
+         * @member {Number} reconnectFloorMs=2000
+         */
+        reconnectFloorMs: 2000,
+        /**
+         * Upper bound (ms) for exponential live-stream reconnect backoff.
+         * @member {Number} reconnectMaxBackoffMs=30000
+         */
+        reconnectMaxBackoffMs: 30000,
+        /**
+         * Selected resident record (`AgentOS.model.FleetAgent` or compatible field bag), written by
+         * the cockpit selection seam. `null` renders the honest no-selection state.
+         * @member {Object|null} record_=null
+         * @reactive
+         */
+        record_: null,
+        /**
+         * @member {AgentOS.view.fleet.conversation.StateProvider} stateProvider=ConversationStateProvider
+         * @reactive
+         */
+        stateProvider: ConversationStateProvider
     }
 
     /**
