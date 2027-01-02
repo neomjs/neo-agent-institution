@@ -545,5 +545,150 @@ test.describe('Interactive conversation composer, turn stop, drafts, and permiss
         } finally {
             card.destroy()
         }
+    });
+
+    test('composes cleanly with #1438 stopped-seat history: settles open permissions, blocks submit while keeping draft, suppresses polls while stopped, and resumes on Start', async () => {
+        let listPermCalls = 0,
+            openStreamCalls = 0;
+
+        const
+            pendingReq = {
+                asked: {
+                    command            : 'npm run build',
+                    hasHiddenCharacters: false,
+                    hiddenCodePoints   : [],
+                    kind               : 'execute',
+                    paths              : ['/workspace/app.mjs'],
+                    summary            : 'execute: npm run build'
+                },
+                options: [
+                    {kind: 'allow_once',  name: 'Allow once',  optionId: 'allow'},
+                    {kind: 'reject_once', name: 'Reject once', optionId: 'reject'}
+                ],
+                requestId : 'perm-stop-1',
+                seatId    : 'acp-a',
+                sessionId : 's1',
+                since     : '2027-01-02T10:00:00.000Z',
+                toolCallId: 'tc-stop-1'
+            },
+            mock = createInteractiveBridge({
+                entriesBySession: {
+                    s1: [
+                        {agentId: 'acp-a', kind: 'message', role: 'user',  seq: 1, sessionId: 's1', source: 'cockpit', text: 'Run build check.', ts: '2027-01-02T09:59:00.000Z', turn: 1},
+                        {agentId: 'acp-a', kind: 'message', role: 'agent', seq: 2, sessionId: 's1', text: 'Running build check…', ts: '2027-01-02T09:59:10.000Z', turn: 1}
+                    ],
+                    s2: [
+                        {agentId: 'acp-cold', kind: 'message', role: 'user',  seq: 1, sessionId: 's2', text: 'Cold prompt', ts: '2027-01-02T08:00:00.000Z', turn: 1},
+                        {agentId: 'acp-cold', kind: 'message', role: 'agent', seq: 2, sessionId: 's2', text: 'Cold reply',  ts: '2027-01-02T08:00:05.000Z', turn: 1},
+                        {agentId: 'acp-cold', kind: 'turn_end', seq: 3, sessionId: 's2', stopReason: 'end_turn', ts: '2027-01-02T08:00:06.000Z', turn: 1}
+                    ]
+                },
+                pendingBySeat : {'acp-a': [pendingReq]},
+                sessionsBySeat: {
+                    'acp-a'   : [{end: '2027-01-02T09:59:10.000Z', sessionId: 's1', title: 'Build check'}],
+                    'acp-cold': [{end: '2027-01-02T08:00:06.000Z', sessionId: 's2', title: 'Cold history'}]
+                }
+            }),
+            origListPerms  = mock.bridge.listPermissionRequests,
+            origOpenStream = mock.bridge.openSeatStream;
+
+        mock.bridge.listPermissionRequests = async params => {
+            listPermCalls++;
+            return origListPerms(params)
+        };
+        mock.bridge.openSeatStream = (seatId, opts) => {
+            openStreamCalls++;
+            return origOpenStream(seatId, opts)
+        };
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride      : mock.bridge,
+            permissionPollFastMs: 60000,
+            permissionPollIdleMs: 60000
+        });
+
+        try {
+            const
+                composer = pane.getReference('composer'),
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages'),
+                record   = {agentId: 'acp-a', displayName: 'Alpha', harnessType: 'acp', state: 'ok'};
+
+            // 1. Live running seat with history + active permission card + typed draft
+            pane.record = record;
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('pendingPermissionCount')).toBe(1);
+            expect(provider.getData('headerBadgeLabel')).toBe('Asking');
+            expect(provider.getData('turnRunning')).toBe(true);
+            expect(provider.getData('canSubmitComposer')).toBe(true);
+            expect(composer.getStopButton().hidden).toBe(false);
+
+            composer.draft = {files: [], text: 'Follow-up waiting for restart'};
+
+            // 2. Stop seat live -> messages stay, stopped bar shows, open permission settles cancelled,
+            //    composer blocks submit while keeping draft and hiding Stop button
+            pane.record.state = 'off';
+            mock.pendingBySeat['acp-a'] = [];
+            pane.onSelectedRecordUpdate();
+
+            const settledInterrupt = store.items
+                .flatMap(rec => rec.parts || [])
+                .find(part => part?.type === 'interrupt' && part.metadata?.requestId === 'perm-stop-1');
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('isStopped')).toBe(true);
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('pendingPermissionCount')).toBe(0);
+            expect(provider.getData('turnRunning')).toBe(false);
+            expect(provider.getData('cancellingTurn')).toBe(false);
+            expect(provider.getData('showJumpToQuestion')).toBe(false);
+            expect(provider.getData('showComposer')).toBe(true);
+            expect(provider.getData('canSubmitComposer')).toBe(false);
+            expect(provider.getData('composerStatusKind')).toBe('warning');
+            expect(provider.getData('composerStatusText')).toContain('start Alpha above');
+            expect(provider.getData('composerStatusText')).toContain('draft is saved');
+            expect(composer.getStopButton().hidden).toBe(true);
+            expect(composer.submit()).toBe(false);
+            expect(composer.getText()).toBe('Follow-up waiting for restart');
+            expect(settledInterrupt?.resolution).toMatchObject({
+                outcome: 'cancelled',
+                reason : 'seat stopped',
+                status : 'cancelled'
+            });
+
+            // 3. Resume running seat -> stopped bar hides, composer re-enables, saved draft submits cleanly
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            expect(provider.getData('isStopped')).toBe(false);
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(provider.getData('canSubmitComposer')).toBe(true);
+            expect(composer.getText()).toBe('Follow-up waiting for restart');
+            expect(composer.submit()).toBe(true);
+            await settle();
+            expect(mock.promptCalls).toEqual([{agentId: 'acp-a', text: 'Follow-up waiting for restart'}]);
+
+            // 4. Cold-load already-stopped seat WITH history -> readable + blocked composer + zero stream/permission polls
+            const
+                permsBeforeCold   = listPermCalls,
+                streamsBeforeCold = openStreamCalls;
+
+            pane.record = {agentId: 'acp-cold', displayName: 'Cold', harnessType: 'acp', state: 'stopped'};
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('isStopped')).toBe(true);
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(provider.getData('showComposer')).toBe(true);
+            expect(provider.getData('canSubmitComposer')).toBe(false);
+            expect(listPermCalls).toBe(permsBeforeCold);
+            expect(openStreamCalls).toBe(streamsBeforeCold)
+        } finally {
+            pane.destroy()
+        }
     })
 });
