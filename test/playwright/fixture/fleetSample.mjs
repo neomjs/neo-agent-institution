@@ -109,7 +109,7 @@ export const sampleDefinitions = [
     {id: 'neo-gpt-sophie',  githubUsername: 'neo-gpt-sophie',  displayName: 'Sophie', harnessType: 'codex-desktop',  launchOwner: 'fleet',    mcpServers: null, mcpTarget: null, metadata: {
         repo: {repoSlug: 'neomjs/neo', cloneUrl: 'https://github.com/neomjs/neo.git'}
     }},
-    {id: 'neo-kimi-phoebe', githubUsername: 'neo-kimi-phoebe', displayName: 'Phoebe', harnessType: 'kimi-code',      launchOwner: 'external', mcpServers: null, mcpTarget: null}
+    {id: 'neo-kimi-phoebe', githubUsername: 'neo-kimi-phoebe', displayName: 'Phoebe', harnessType: 'acp', acpAgent: 'kimi-code', launchOwner: 'external', mcpServers: null, mcpTarget: null}
 ];
 
 /**
