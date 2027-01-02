@@ -140,10 +140,10 @@ test.describe('harness/credentialVerify — GitHub and Gemini credential verific
 
     test('Gemini: valid key sends x-goog-api-key header (NEVER ?key= query param); 400/401/403 is rejected; 429/5xx stays unverified; forge tokens reject locally with zero network requests', async () => {
         const
-            validKey   = 'AIzaSyLoopbackValidGeminiKeySecret12345',
-            badKey     = 'AIzaSyLoopbackBadGeminiKeySecret99999',
-            quotaKey   = 'AIzaSyLoopbackRateLimitedGeminiKey000',
-            forgeToken = 'ghp_clipboardForgeTokenNeverSentToGemini',
+            validKey   = 'gemini-loopback-valid-key-fixture',
+            badKey     = 'gemini-loopback-bad-key-fixture',
+            quotaKey   = 'gemini-loopback-quota-key-fixture',
+            forgeToken = 'ghp_clipboardForgeTokenNeverSentToGemini', // secret-scan-ok: synthetic forge-token fixture for local-rejection test
             server     = await startLoopbackServer((req, res) => {
                 const key = req.headers['x-goog-api-key'];
 
