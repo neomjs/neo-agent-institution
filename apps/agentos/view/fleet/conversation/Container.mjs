@@ -102,8 +102,13 @@ class ConversationContainer extends Container {
             }, {
                 module   : Component,
                 bind     : {
-                    text: data => data.headerBadgeLabel,
-                    cls : data => ['fm-conversation-badge', `is-${data.viewState}`, `is-live-${data.liveStatus}`]
+                    cls : data => [
+                        'fm-conversation-badge',
+                        `is-${data.viewState}`,
+                        `is-live-${data.liveStatus}`,
+                        ...(data.isStopped ? [data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'] : [])
+                    ],
+                    text: data => data.headerBadgeLabel
                 },
                 cls      : ['fm-conversation-badge'],
                 reference: 'conversation-badge',
@@ -115,6 +120,80 @@ class ConversationContainer extends Container {
                 bind     : {text: data => data.headerSubtitle},
                 cls      : ['fm-pane-meta', 'fm-conversation-subtitle'],
                 reference: 'conversation-subtitle'
+            }]
+        }, {
+            module   : Container,
+            bind     : {
+                cls   : data => ['fm-conversation-stopped-bar', data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'],
+                hidden: data => !data.showStoppedBar
+            },
+            cls      : ['fm-conversation-stopped-bar'],
+            flex     : 'none',
+            hidden   : true,
+            layout   : {align: 'stretch', ntype: 'vbox'},
+            reference: 'stopped-bar',
+            role     : 'region',
+            vdom     : {'aria-label': 'Stopped agent status'},
+            items    : [{
+                module   : Container,
+                cls      : ['fm-conversation-stopped-row'],
+                flex     : 'none',
+                layout   : {align: 'center', ntype: 'hbox', wrap: 'wrap'},
+                reference: 'stopped-row',
+                items    : [{
+                    module   : Container,
+                    cls      : ['fm-conversation-stopped-info'],
+                    flex     : 1,
+                    layout   : {align: 'center', ntype: 'hbox', wrap: 'wrap'},
+                    reference: 'stopped-info',
+                    role     : 'status',
+                    vdom     : {
+                        'aria-atomic': 'true',
+                        'aria-live'  : 'polite'
+                    },
+                    items    : [{
+                        module   : Component,
+                        bind     : {
+                            cls : data => ['fm-conversation-stopped-badge', data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'],
+                            text: data => data.stoppedBadgeLabel
+                        },
+                        cls      : ['fm-conversation-stopped-badge'],
+                        flex     : 'none',
+                        reference: 'stopped-badge',
+                        tag      : 'span'
+                    }, {
+                        module   : Component,
+                        bind     : {text: data => data.stoppedSummaryText},
+                        cls      : ['fm-conversation-stopped-summary'],
+                        reference: 'stopped-summary',
+                        tag      : 'span'
+                    }]
+                }, {
+                    module   : Button,
+                    bind     : {
+                        ariaLabel: data => data.startButtonAriaLabel,
+                        disabled : data => Boolean(data.startDisabled || data.starting),
+                        text     : data => data.startButtonText
+                    },
+                    cls      : ['fm-conversation-stopped-start'],
+                    flex     : 'none',
+                    handler  : 'onStartClick',
+                    reference: 'stopped-start-button',
+                    text     : 'Start',
+                    ui       : 'primary'
+                }]
+            }, {
+                module   : Component,
+                bind     : {
+                    hidden: data => !data.showStartError,
+                    text  : data => data.startError ?? ''
+                },
+                cls      : ['fm-conversation-stopped-error'],
+                flex     : 'none',
+                hidden   : true,
+                reference: 'stopped-start-error',
+                role     : 'alert',
+                tag      : 'p'
             }]
         }, {
             module   : Component,
@@ -139,7 +218,11 @@ class ConversationContainer extends Container {
         }, {
             module   : Container,
             bind     : {
-                cls   : data => ['fm-conversation-state', `is-state-${data.viewState}`],
+                cls   : data => [
+                    'fm-conversation-state',
+                    `is-state-${data.viewState}`,
+                    ...(data.viewState === 'stopped' && data.stoppedEndedByItself ? ['is-ended-by-itself'] : [])
+                ],
                 hidden: data => data.isActive
             },
             cls      : ['fm-conversation-state'],

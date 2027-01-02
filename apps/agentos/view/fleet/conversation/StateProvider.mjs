@@ -41,10 +41,18 @@ class StateProvider extends Provider {
             loadingHistory: false,
             /** @member {Boolean} loadingOlder=false */
             loadingOlder: false,
+            /** @member {Boolean} seatStopped=false */
+            seatStopped: false,
             /** @member {String|null} sessionId=null */
             sessionId: null,
             /** @member {String|null} sessionTitle=null */
             sessionTitle: null,
+            /** @member {Boolean} startDisabled=false */
+            startDisabled: false,
+            /** @member {String|null} startError=null */
+            startError: null,
+            /** @member {Boolean} starting=false */
+            starting: false,
             /** @member {String} statusBadge='' */
             statusBadge: '',
             /** @member {String} statusDetail='' */
@@ -53,18 +61,35 @@ class StateProvider extends Provider {
             statusHeadline: '',
             /** @member {String} statusNextStep='' */
             statusNextStep: '',
+            /** @member {Boolean} stoppedEndedByItself=false */
+            stoppedEndedByItself: false,
+            /** @member {String|null} stoppedReason=null */
+            stoppedReason: null,
+            /** @member {String|null} stoppedReasonTitle=null */
+            stoppedReasonTitle: null,
+            /** @member {String|null} stoppedSince=null */
+            stoppedSince: null,
+            /** @member {String|null} stoppedSinceTitle=null */
+            stoppedSinceTitle: null,
             /** @member {String|null} streamError=null */
             streamError: null,
             /** @member {String} viewState='no-selection' */
             viewState: 'no-selection',
             /* Leaf defaults for formula-owned values */
-            headerBadgeLabel  : 'Select agent',
-            headerSubtitle    : 'Select an agent in the Fleet roster to view its conversation.',
-            headerTitle       : 'Conversation',
-            isActive          : false,
-            showEmptyState    : true,
-            showLoadOlderBtn  : false,
-            showOlderIndicator: false
+            headerBadgeLabel    : 'Select agent',
+            headerSubtitle      : 'Select an agent in the Fleet roster to view its conversation.',
+            headerTitle         : 'Conversation',
+            isActive            : false,
+            isStopped           : false,
+            showEmptyState      : true,
+            showLoadOlderBtn    : false,
+            showOlderIndicator  : false,
+            showStartError      : false,
+            showStoppedBar      : false,
+            startButtonAriaLabel: 'Start agent',
+            startButtonText     : 'Start',
+            stoppedBadgeLabel   : 'Stopped',
+            stoppedSummaryText  : ''
         },
         /**
          * @member {Object} formulas
@@ -77,6 +102,10 @@ class StateProvider extends Provider {
              * @returns {String}
              */
             headerBadgeLabel: data => {
+                if (data.isStopped) {
+                    return data.stoppedEndedByItself ? 'Ended by itself' : 'Stopped'
+                }
+
                 switch (data.viewState) {
                     case 'active':
                         if (data.liveStatus === 'live')         return 'Live';
@@ -87,8 +116,6 @@ class StateProvider extends Provider {
                         return 'History';
                     case 'unsupported-protocol':
                         return 'No protocol';
-                    case 'stopped':
-                        return 'Stopped';
                     case 'no-session':
                         if (data.liveStatus === 'live')         return 'Waiting · Live';
                         if (data.liveStatus === 'reconnecting') return 'Reconnecting';
@@ -132,6 +159,14 @@ class StateProvider extends Provider {
              */
             isActive: data => data.viewState === 'active',
             /**
+             * Single authoritative answer to whether the selected seat is stopped across both
+             * stopped-with-history (`viewState === 'active' && seatStopped`) and stopped-without-history
+             * (`viewState === 'stopped'`).
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            isStopped: data => data.viewState === 'stopped' || Boolean(data.seatStopped),
+            /**
              * True when the honest non-active state panel should be visible.
              * @param {Object} data
              * @returns {Boolean}
@@ -148,7 +183,55 @@ class StateProvider extends Provider {
              * @param {Object} data
              * @returns {Boolean}
              */
-            showOlderIndicator: data => data.viewState === 'active' && Boolean(data.loadingOlder)
+            showOlderIndicator: data => data.viewState === 'active' && Boolean(data.loadingOlder),
+            /**
+             * True when an honest Start refusal or failure message should appear in the stopped bar.
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            showStartError: data => data.viewState === 'active' && Boolean(data.isStopped) && Boolean(data.startError),
+            /**
+             * True when a stopped seat's recorded history is visible and the compact stopped bar stands above it.
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            showStoppedBar: data => data.viewState === 'active' && Boolean(data.isStopped),
+            /**
+             * Accessible name for the stopped bar's Start button.
+             * @param {Object} data
+             * @returns {String}
+             */
+            startButtonAriaLabel: data => {
+                let name = data.displayName || data.agentId || 'agent';
+
+                return data.starting ? `Starting ${name}` : `Start ${name}`
+            },
+            /**
+             * Visible label for the stopped bar's Start button.
+             * @param {Object} data
+             * @returns {String}
+             */
+            startButtonText: data => data.starting ? 'Starting…' : 'Start',
+            /**
+             * Badge wording for the stopped bar (`'Stopped'` or `'Ended by itself'`).
+             * @param {Object} data
+             * @returns {String}
+             */
+            stoppedBadgeLabel: data => data.stoppedEndedByItself ? 'Ended by itself' : 'Stopped',
+            /**
+             * Compact one-line summary naming the seat, since when it has been off, and why if known.
+             * @param {Object} data
+             * @returns {String}
+             */
+            stoppedSummaryText: data => {
+                let name  = data.displayName || data.agentId || 'This seat',
+                    parts = [name];
+
+                if (data.stoppedSince)  parts.push(data.stoppedSince);
+                if (data.stoppedReason) parts.push(data.stoppedReason);
+
+                return parts.join(' · ')
+            }
         },
         /**
          * @member {Object} stores

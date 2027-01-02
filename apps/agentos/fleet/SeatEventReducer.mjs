@@ -1,6 +1,8 @@
 import EventReducer from '../../../node_modules/neo.mjs/src/chat/EventReducer.mjs';
 
-const turnPrefixRe = /^(.+:t\d+):/;
+const
+    openToolCallStatuses = new Set(['pending', 'running', 'streaming', 'waiting']),
+    turnPrefixRe         = /^(.+:t\d+):/;
 
 /**
  * @summary Thin subclass of {@link Neo.chat.EventReducer} adapting AG-UI events produced by
@@ -143,6 +145,81 @@ class SeatEventReducer extends EventReducer {
         }
 
         return -1
+    }
+
+    /**
+     * @summary Finalizes every still-streaming message and open tool/reasoning part (including
+     * `'waiting'` permission tool calls) in {@link #store} as `'stopped'` when the live seat stops
+     * mid-answer before a durable `turn_end` arrives, matching on-disk `turn_end interrupted`
+     * semantics.
+     * @param {Object}      [options={}]
+     * @param {String}      [options.stopReason='interrupted'] Recorded stop reason metadata
+     * @param {String|null} [options.timestamp=null]           Optional ISO instant for open part end times
+     * @returns {Number} Number of message records finalized
+     */
+    interruptOpenMessages({stopReason='interrupted', timestamp=null}={}) {
+        let me        = this,
+            {store}   = me,
+            endedAt   = me.formatTimestamp(timestamp),
+            updated   = 0,
+            completedTurn, i, len, parts, partsChanged, patch, rec;
+
+        if (!store) return 0;
+
+        for (i = 0, len = store.count; i < len; i++) {
+            rec = store.getAt(i);
+
+            if (!rec) continue;
+
+            partsChanged = false;
+            parts        = Array.isArray(rec.parts)
+                ? rec.parts.map(part => {
+                    if (!part) return part;
+
+                    if (part.type === 'toolCall' && openToolCallStatuses.has(part.status)) {
+                        partsChanged = true;
+                        return {
+                            ...part,
+                            ...(endedAt && part.endedAt == null ? {endedAt} : {}),
+                            status: 'stopped'
+                        }
+                    }
+
+                    if (part.type === 'reasoning' && part.endedAt == null && rec.status === 'streaming') {
+                        partsChanged = true;
+                        return {
+                            ...part,
+                            ...(endedAt ? {endedAt} : {})
+                        }
+                    }
+
+                    return part
+                })
+                : null;
+
+            if (rec.status !== 'streaming' && !partsChanged) continue;
+
+            completedTurn = rec.status !== 'streaming' && Boolean(rec.metadata?.stopReason) && !rec.metadata?.interrupted;
+            patch         = partsChanged ? {parts} : {};
+
+            if (!completedTurn) {
+                patch.metadata = {
+                    ...(rec.metadata || {}),
+                    interrupted: true,
+                    stopReason
+                };
+
+                if (rec.status !== 'failed') {
+                    patch.status = 'stopped'
+                }
+            }
+
+            rec.set(patch);
+            updated++
+        }
+
+        if (updated > 0) me.resetRun();
+        return updated
     }
 
     /**
@@ -389,9 +466,22 @@ class SeatEventReducer extends EventReducer {
         if (event?.metadata) me.mergeMetadata(targetDraft, event.metadata);
 
         if (event?.outcome?.type === 'cancelled') {
+            let endedAt = me.formatTimestamp(event.timestamp),
+                i, part, target;
+
             if (targetDraft.status !== 'stopped') {
                 targetDraft.status = 'stopped';
                 targetDraft.dirtyFields.add('status')
+            }
+
+            for (i = 0; i < targetDraft.parts.length; i++) {
+                part = targetDraft.parts[i];
+
+                if (part?.type === 'toolCall' && openToolCallStatuses.has(part.status)) {
+                    target        = me.clonePartAt(targetDraft, i);
+                    target.status = 'stopped';
+                    if (endedAt && target.endedAt == null) target.endedAt = endedAt
+                }
             }
 
             me.mergeMetadata(targetDraft, {
@@ -430,7 +520,14 @@ class SeatEventReducer extends EventReducer {
         super.onTextMessageEnd(event, ctx);
 
         if (event?.messageId) {
-            this.backfillCreatedAt(this.getDraft(event.messageId, ctx), this.formatTimestamp(event?.timestamp))
+            let draft = this.getDraft(event.messageId, ctx);
+
+            this.backfillCreatedAt(draft, this.formatTimestamp(event?.timestamp));
+
+            if (draft && event.metadata?.interrupted === true && draft.status !== 'failed' && draft.status !== 'stopped') {
+                draft.status = 'stopped';
+                draft.dirtyFields.add('status')
+            }
         }
     }
 

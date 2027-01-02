@@ -4,6 +4,7 @@ import {
     expect,
     landFleetRoster,
     pushSeatStreamEvent,
+    readSeatConversationStats,
     serveSeatConversation,
     test
 } from '../../fixtures.mjs';
@@ -900,5 +901,535 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await retryBtn.click();
         await expect(pane.locator('.neo-chat-message-rows')).toBeVisible({timeout: 15000});
         await expect(pane).toContainText('Beta review queue is completely clear.')
+    });
+
+    test('#1432 AC-1 & AC-3: stopping a live seat keeps messages in place with the stopped bar, and Start resumes streaming without duplicates', async ({page}) => {
+        await page.setViewportSize({height: 960, width: 1280});
+
+        const
+            wiredSources = {
+                roster : {confidence: 'observed', source: 'fleet:listAgents', state: 'wired'},
+                runtime: {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'wired'}
+            },
+            rosterRows   = [{
+                displayName        : 'Alpha',
+                engineTag          : 'acp-v1',
+                family             : 'claude',
+                githubUsername     : 'neo-acp-alpha',
+                harnessType        : 'acp',
+                id                 : 'acp-alpha',
+                laneLine           : 'Running verification checks',
+                lastActivityAt     : '2027-01-01T12:00:35.000Z',
+                lifecycle          : {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'running'},
+                participationStatus: 'active',
+                sources            : wiredSources
+            }],
+            alphaEntries = [
+                {agentId: 'acp-alpha', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-alpha', source: 'cockpit', text: 'Inspect the parser edge cases and summarize your findings.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                {agentId: 'acp-alpha', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-alpha', text: 'Parser handles truncated chunks cleanly. Checked all 14 fixtures with zero failures.', ts: '2027-01-01T12:00:10.000Z', turn: 1},
+                {agentId: 'acp-alpha', kind: 'turn_end', seq: 3, sessionId: 'sess-alpha', stopReason: 'end_turn', ts: '2027-01-01T12:00:11.000Z', turn: 1}
+            ];
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+
+        await serveSeatConversation(page, {
+            entriesBySession: {'sess-alpha': alphaEntries},
+            rosterRows,
+            sessionsBySeat  : {'acp-alpha': [{end: '2027-01-01T12:00:11.000Z', sessionId: 'sess-alpha', title: 'Parser audit'}]},
+            startRefusals   : {'acp-alpha': {count: 1, lifecycleFailure: true, reason: 'initialize: the agent closed its output; it ended with code 4'}}
+        });
+
+        await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
+        await page.getByRole('tab', {exact: true, name: 'Conversation'}).click();
+
+        const
+            pane        = page.locator('.fm-conversation-pane'),
+            stoppedBar  = pane.locator('.fm-conversation-stopped-bar'),
+            themeButton = page.locator('.agent-theme-button');
+
+        await expect(pane).toBeVisible({timeout: 15000});
+
+        // Select Alpha and wait for live history + live stream ready
+        await page.locator('.fm-agent-card', {hasText: 'Alpha'}).first().locator('.fm-card-name').click();
+        await pane.locator('.fm-conversation-title').click();
+        await expect(pane).toContainText('Parser handles truncated chunks cleanly.', {timeout: 15000});
+
+        await pushSeatStreamEvent(page, {
+            data  : {after: 3, seatId: 'acp-alpha', sessionId: 'sess-alpha'},
+            event : 'ready',
+            seatId: 'acp-alpha'
+        });
+        await pushSeatStreamEvent(page, {
+            data  : {
+                entries  : [
+                    {agentId: 'acp-alpha', kind: 'message', role: 'agent', seq: 4, sessionId: 'sess-alpha', text: 'Live note emitted just before stopping.', ts: '2027-01-01T12:02:00.000Z', turn: 2},
+                    {agentId: 'acp-alpha', kind: 'turn_end', seq: 5, sessionId: 'sess-alpha', stopReason: 'end_turn', ts: '2027-01-01T12:02:01.000Z', turn: 2}
+                ],
+                fromSeq  : 4,
+                seatId   : 'acp-alpha',
+                sessionId: 'sess-alpha',
+                toSeq    : 5
+            },
+            event : 'entries',
+            seatId: 'acp-alpha'
+        });
+
+        await expect(pane).toContainText('Live note emitted just before stopping.', {timeout: 10000});
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Live');
+        await expect(stoppedBar).toBeHidden();
+
+        // Stream an in-flight answer right before Stop so we prove a cut answer clears "Streaming"
+        await pushSeatStreamEvent(page, {
+            data  : {
+                baseSeq  : 5,
+                kind     : 'message',
+                offset   : 0,
+                role     : 'agent',
+                seatId   : 'acp-alpha',
+                sessionId: 'sess-alpha',
+                text     : 'Halfway through checking the remaining fixtures…',
+                totalLen : 48,
+                turn     : 3
+            },
+            event : 'chunk',
+            seatId: 'acp-alpha'
+        });
+        await expect(pane).toContainText('Halfway through checking the remaining fixtures…', {timeout: 10000});
+        await expect(pane.locator('.neo-chat-status-streaming')).toHaveCount(1);
+
+        const statsBeforeStop = await readSeatConversationStats(page);
+
+        // AC-1: Stop Alpha from its roster card while its conversation is open
+        await page.getByRole('button', {name: 'Stop Alpha'}).click();
+
+        await expect(stoppedBar).toBeVisible({timeout: 15000});
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Stopped');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-badge')).toHaveText('Stopped');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).toContainText('Alpha');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).toContainText('off since');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).not.toContainText('12:00');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).not.toContainText('12:02');
+
+        // Cut in-flight answer must NOT remain "Streaming" under the "Stopped" bar
+        await expect(pane.locator('.neo-chat-status-streaming')).toHaveCount(0);
+        await expect(pane.locator('.neo-chat-status-stopped')).toHaveCount(1);
+
+        // Every message already on screen stays untouched — ZERO clears and ZERO transcript re-reads!
+        await expect(pane).toContainText('Inspect the parser edge cases and summarize your findings.');
+        await expect(pane).toContainText('Parser handles truncated chunks cleanly.');
+        await expect(pane).toContainText('Live note emitted just before stopping.');
+        await expect(pane).toContainText('Halfway through checking the remaining fixtures…');
+        await expect(pane.locator('.fm-conversation-state')).toBeHidden();
+
+        const statsAfterStop = await readSeatConversationStats(page);
+
+        expect(statsAfterStop.stopCalls).toEqual(['acp-alpha']);
+        expect(statsAfterStop.readTranscriptCalls).toHaveLength(statsBeforeStop.readTranscriptCalls.length);
+
+        // ARIA & keyboard check on stopped bar
+        await expect(stoppedBar).toHaveAttribute('role', 'region');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-info')).toHaveAttribute('role', 'status');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-info')).toHaveAttribute('aria-live', 'polite');
+
+        const startBtn = stoppedBar.getByRole('button', {name: 'Start Alpha'});
+
+        await expect(startBtn).toBeVisible();
+        await expect(startBtn).toHaveText('Start');
+
+        // Helper to switch theme and wait until the new theme stylesheet has painted on the pane
+        const setTheme = async target => {
+            const cls = `neo-theme-neo-${target}`;
+
+            if (await page.locator(`.${cls}`).count() === 0) {
+                const beforeBg = await stoppedBar.evaluate(el => getComputedStyle(el).backgroundColor);
+
+                await themeButton.click();
+                await expect(page.locator(`.${cls}`)).toHaveCount(1, {timeout: 10000});
+                await expect.poll(() => stoppedBar.evaluate(el => getComputedStyle(el).backgroundColor), {timeout: 10000}).not.toBe(beforeBg);
+                await page.evaluate(() => Promise.allSettled(document.getAnimations({subtree: true}).map(anim => anim.finished)));
+                await page.waitForTimeout(450)
+            }
+        };
+
+        const captureMaximized = async (filename, {height, width}) => {
+            const
+                dockHeader = page.locator('.neo-dashboard-dock-tabs', {has: page.getByRole('tab', {exact: true, name: 'Conversation'})}),
+                maxBtn     = dockHeader.getByRole('button', {name: /maximize/i}).first(),
+                restoreBtn = dockHeader.getByRole('button', {name: /restore/i}).first();
+
+            await page.setViewportSize({height, width});
+            await page.waitForTimeout(200);
+            await pane.locator('.fm-conversation-title').click();
+            await dockHeader.hover();
+            await page.waitForTimeout(150);
+
+            if (await maxBtn.isVisible()) {
+                await maxBtn.click();
+                await expect(restoreBtn).toBeVisible({timeout: 5000});
+                await page.waitForTimeout(280)
+            }
+
+            await pane.locator('.neo-chat-message-rows').evaluate(el => {
+                el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
+            });
+            await page.waitForTimeout(150);
+
+            const overflow = await pane.evaluate(el => ({client: el.clientWidth, scroll: el.scrollWidth}));
+
+            expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 1);
+            await maybeCapture(pane, filename);
+
+            if (await restoreBtn.isVisible()) {
+                await restoreBtn.click();
+                await expect(maxBtn).toBeVisible({timeout: 5000});
+                await page.waitForTimeout(200)
+            }
+        };
+
+        // Capture AC-1 screenshots (dark + light, desktop + 360px) with full pane framed
+        await setTheme('dark');
+        await captureMaximized('ac1-stopped-with-history-desktop-dark.png', {height: 760, width: 1280});
+        await setTheme('light');
+        await captureMaximized('ac1-stopped-with-history-desktop-light.png', {height: 760, width: 1280});
+        await captureMaximized('ac1-stopped-with-history-360px-light.png', {height: 720, width: 360});
+        await setTheme('dark');
+        await captureMaximized('ac1-stopped-with-history-360px-dark.png', {height: 720, width: 360});
+
+        await page.setViewportSize({height: 960, width: 1280});
+        await page.waitForTimeout(250);
+
+        // AC-3: First Start fails after Stop -> stays "Stopped" (never "Ended by itself") and surfaces Start failure alert
+        await startBtn.focus();
+        await expect(startBtn).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toBeVisible({timeout: 10000});
+        await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toHaveAttribute('role', 'alert');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toContainText('Start failed: initialize: the agent closed its output; it ended with code 4');
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Stopped');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-badge')).toHaveText('Stopped');
+        await expect(stoppedBar).not.toHaveClass(/is-ended-by-itself/);
+        await expect(stoppedBar).toBeVisible();
+
+        // Second Start via keyboard Enter succeeds -> stopped bar vanishes, focus moves to message list (never document.body)
+        await startBtn.focus();
+        await page.keyboard.press('Enter');
+        await expect(stoppedBar).toBeHidden({timeout: 15000});
+        await expect.poll(() => page.evaluate(() => {
+            const active = document.activeElement;
+
+            return {
+                inMessageList: Boolean(active?.closest?.('.fm-conversation-messages .neo-chat-message-rows')),
+                isRowOrList  : Boolean(active?.matches?.('.neo-chat-message-row, .neo-chat-message-rows')),
+                tagName      : active?.tagName ?? null
+            }
+        }), {timeout: 5000}).toMatchObject({inMessageList: true, isRowOrList: true});
+
+        const statsAfterStart = await readSeatConversationStats(page);
+
+        expect(statsAfterStart.startCalls).toEqual(['acp-alpha', 'acp-alpha']);
+        expect(statsAfterStart.openStreamCalls.at(-1)).toEqual({
+            after    : 5,
+            seatId   : 'acp-alpha',
+            sessionId: 'sess-alpha'
+        });
+
+        // Push ready + committed interrupted turn (seq 6..7) + fresh turn (seq 8..9) -> zero duplicates, new words strictly below old ones
+        await pushSeatStreamEvent(page, {
+            data  : {after: 5, seatId: 'acp-alpha', sessionId: 'sess-alpha'},
+            event : 'ready',
+            seatId: 'acp-alpha'
+        });
+        await pushSeatStreamEvent(page, {
+            data  : {
+                entries  : [
+                    {agentId: 'acp-alpha', kind: 'message', role: 'agent', seq: 4, sessionId: 'sess-alpha', text: 'Live note emitted just before stopping.', ts: '2027-01-01T12:02:00.000Z', turn: 2},
+                    {agentId: 'acp-alpha', kind: 'turn_end', seq: 5, sessionId: 'sess-alpha', stopReason: 'end_turn', ts: '2027-01-01T12:02:01.000Z', turn: 2},
+                    {agentId: 'acp-alpha', interrupted: true, kind: 'message', role: 'agent', seq: 6, sessionId: 'sess-alpha', text: 'Halfway through checking the remaining fixtures…', ts: '2027-01-01T12:05:00.000Z', turn: 3},
+                    {agentId: 'acp-alpha', interrupted: true, kind: 'turn_end', seq: 7, sessionId: 'sess-alpha', stopReason: 'interrupted', ts: '2027-01-01T12:05:01.000Z', turn: 3},
+                    {agentId: 'acp-alpha', kind: 'message', role: 'agent', seq: 8, sessionId: 'sess-alpha', text: 'Resumed live after Start without duplicating history.', ts: '2027-01-01T12:08:00.000Z', turn: 4},
+                    {agentId: 'acp-alpha', kind: 'turn_end', seq: 9, sessionId: 'sess-alpha', stopReason: 'end_turn', ts: '2027-01-01T12:08:01.000Z', turn: 4}
+                ],
+                fromSeq  : 4,
+                seatId   : 'acp-alpha',
+                sessionId: 'sess-alpha',
+                toSeq    : 9
+            },
+            event : 'entries',
+            seatId: 'acp-alpha'
+        });
+
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Live', {timeout: 10000});
+        await expect(pane).toContainText('Resumed live after Start without duplicating history.', {timeout: 10000});
+
+        const messageRows = pane.locator('.neo-chat-message-rows');
+
+        await expect(messageRows.locator('.neo-chat-message-row')).toHaveCount(5);
+        await expect(messageRows.getByText('Live note emitted just before stopping.')).toHaveCount(1);
+        await expect(messageRows.getByText('Halfway through checking the remaining fixtures…')).toHaveCount(1);
+        await expect(messageRows.getByText('Resumed live after Start without duplicating history.')).toHaveCount(1);
+        await expect(pane.locator('.neo-chat-status-stopped')).toHaveCount(1);
+
+        // Verify strict ordering: resumed text appears strictly below the pre-stop text
+        const textOrder = await pane.locator('.neo-chat-message-rows').evaluate(el => {
+            const full = el.textContent || '';
+
+            return {
+                oldIdx: full.indexOf('Live note emitted just before stopping.'),
+                newIdx: full.indexOf('Resumed live after Start without duplicating history.')
+            }
+        });
+
+        expect(textOrder.oldIdx).toBeGreaterThan(-1);
+        expect(textOrder.newIdx).toBeGreaterThan(textOrder.oldIdx)
+    });
+
+    test('#1432 AC-2, AC-4, AC-5 & AC-6: cold-stopped history pages to entry 1 without streaming, ended-by-itself shows reason, no-history keeps card', async ({page}) => {
+        await page.setViewportSize({height: 960, width: 1280});
+
+        const
+            wiredSources = {
+                roster : {confidence: 'observed', source: 'fleet:listAgents', state: 'wired'},
+                runtime: {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'wired'}
+            },
+            coldEntries  = [];
+
+        let seq = 0;
+
+        // 40 turns = 120 entries (> default pageLimit 100) so initial load fetches tail and scroll-up pages back to seq 1
+        for (let turn = 1; turn <= 40; turn++) {
+            const baseTs = Date.UTC(2027, 0, 1, 8, Math.floor(turn / 2), (turn % 2) * 30);
+
+            coldEntries.push(
+                {agentId: 'acp-cold', kind: 'message', role: 'user', seq: ++seq, sessionId: 'sess-cold', text: `Cold history prompt #${turn}`, ts: new Date(baseTs).toISOString(), turn},
+                {agentId: 'acp-cold', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-cold', text: `Cold history reply #${turn}`, ts: new Date(baseTs + 5000).toISOString(), turn},
+                {agentId: 'acp-cold', kind: 'turn_end', seq: ++seq, sessionId: 'sess-cold', stopReason: 'end_turn', ts: new Date(baseTs + 8000).toISOString(), turn}
+            )
+        }
+
+        const
+            endedEntries = [
+                {agentId: 'acp-ended', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-ended', source: 'cockpit', text: 'Run the full integration sweep on the local workspace.', ts: '2027-01-01T14:18:00.000Z', turn: 1},
+                {agentId: 'acp-ended', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-ended', text: 'Starting the integration worker pool and loading fixture graphs…', ts: '2027-01-01T14:19:00.000Z', turn: 1},
+                {agentId: 'acp-ended', kind: 'message', role: 'agent', seq: 3, sessionId: 'sess-ended', text: 'Heap usage climbing while indexing 40k synthetic nodes.', ts: '2027-01-01T14:21:45.000Z', turn: 1}
+            ],
+            rosterRows   = [
+                {
+                    displayName        : 'Echo',
+                    engineTag          : 'acp-v1',
+                    family             : 'gemini',
+                    githubUsername     : 'neo-acp-echo',
+                    harnessType        : 'acp',
+                    id                 : 'acp-cold',
+                    laneLine           : 'Off before cockpit started',
+                    lastActivityAt     : '2027-01-01T08:20:08.000Z',
+                    lifecycle          : {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'stopped'},
+                    participationStatus: 'active',
+                    sources            : wiredSources
+                },
+                {
+                    displayName        : 'Nova',
+                    engineTag          : 'acp-v1',
+                    family             : 'claude',
+                    githubUsername     : 'neo-acp-nova',
+                    harnessType        : 'acp',
+                    id                 : 'acp-ended',
+                    laneLine           : 'Exited unexpectedly',
+                    lifecycle          : {
+                        confidence   : 'observed',
+                        failureReason: 'the agent closed its output; it ended with code 3',
+                        source       : 'fleet:runtimeStatus',
+                        state        : 'failed'
+                    },
+                    participationStatus: 'active',
+                    sources            : wiredSources
+                },
+                {
+                    displayName        : 'Delta',
+                    engineTag          : 'acp-v1',
+                    family             : 'gpt',
+                    githubUsername     : 'neo-acp-delta',
+                    harnessType        : 'acp',
+                    id                 : 'acp-empty-stopped',
+                    laneLine           : 'No recorded history',
+                    lifecycle          : {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'stopped'},
+                    participationStatus: 'active',
+                    sources            : wiredSources
+                }
+            ];
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+
+        await serveSeatConversation(page, {
+            entriesBySession: {
+                'sess-cold' : coldEntries,
+                'sess-ended': endedEntries
+            },
+            rosterRows,
+            sessionsBySeat  : {
+                'acp-cold'         : [{end: '2027-01-01T08:20:08.000Z', sessionId: 'sess-cold', title: 'Overnight verification'}],
+                'acp-empty-stopped': [],
+                'acp-ended'        : [{end: '2027-01-01T14:21:45.000Z', sessionId: 'sess-ended', title: 'Integration sweep'}]
+            }
+        });
+
+        await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
+        await page.getByRole('tab', {exact: true, name: 'Conversation'}).click();
+
+        const
+            pane        = page.locator('.fm-conversation-pane'),
+            stoppedBar  = pane.locator('.fm-conversation-stopped-bar'),
+            themeButton = page.locator('.agent-theme-button'),
+            clickSeat   = async name => {
+                const card = page.locator('.fm-agent-card', {hasText: name}).first();
+
+                await card.scrollIntoViewIfNeeded();
+                await card.locator('.fm-card-name').first().click();
+                await pane.locator('.fm-conversation-title').click();
+                await page.waitForTimeout(200)
+            };
+
+        // AC-2: Cold-opened stopped seat loads tail of last session, omits unknown stop time, pages up to entry 1, and NEVER opens a stream
+        await clickSeat('Echo');
+        await expect(pane).toContainText('Cold history reply #40', {timeout: 15000});
+        await expect(stoppedBar).toBeVisible();
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Stopped');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).toHaveText('Echo');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).not.toContainText('since');
+
+        let stats = await readSeatConversationStats(page);
+
+        expect(stats.openStreamCalls).toHaveLength(0);
+
+        // Scroll to the top of the message list so reachStart loads earlier entries back to entry 1
+        const rows = pane.locator('.neo-chat-message-rows');
+
+        for (let step = 0; step < 6; step++) {
+            await rows.evaluate(el => {
+                el.scrollTop = 0;
+                el.dispatchEvent(new Event('scroll'))
+            });
+            await page.waitForTimeout(180);
+
+            const hasFirst = await rows.evaluate(el => (el.textContent || '').includes('Cold history prompt #1'));
+
+            if (hasFirst) break
+        }
+
+        await expect(pane).toContainText('Cold history prompt #1', {timeout: 10000});
+        await expect(pane).toContainText('Cold history reply #1');
+
+        stats = await readSeatConversationStats(page);
+        expect(stats.openStreamCalls).toHaveLength(0);
+
+        // AC-4: Agent that ended by itself shows "Ended by itself" + exact Brain controlReason wording (no fabricated timestamp)
+        await clickSeat('Nova');
+        await expect(pane).toContainText('Heap usage climbing while indexing 40k synthetic nodes.', {timeout: 15000});
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Ended by itself');
+        await expect(stoppedBar).toBeVisible();
+        await expect(stoppedBar).toHaveClass(/is-ended-by-itself/);
+        await expect(stoppedBar.locator('.fm-conversation-stopped-badge')).toHaveText('Ended by itself');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).toContainText('Nova');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).toContainText('the agent closed its output; it ended with code 3');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-summary')).not.toContainText('since');
+
+        stats = await readSeatConversationStats(page);
+        expect(stats.openStreamCalls).toHaveLength(0);
+
+        const setTheme = async target => {
+            const cls = `neo-theme-neo-${target}`;
+
+            if (await page.locator(`.${cls}`).count() === 0) {
+                const beforeBg = await stoppedBar.evaluate(el => getComputedStyle(el).backgroundColor);
+
+                await themeButton.click();
+                await expect(page.locator(`.${cls}`)).toHaveCount(1, {timeout: 10000});
+                await expect.poll(() => stoppedBar.evaluate(el => getComputedStyle(el).backgroundColor), {timeout: 10000}).not.toBe(beforeBg);
+                await page.evaluate(() => Promise.allSettled(document.getAnimations({subtree: true}).map(anim => anim.finished)));
+                await page.waitForTimeout(450)
+            }
+        };
+
+        const captureMaximized = async (filename, {height, width}) => {
+            const
+                dockHeader = page.locator('.neo-dashboard-dock-tabs', {has: page.getByRole('tab', {exact: true, name: 'Conversation'})}),
+                maxBtn     = dockHeader.getByRole('button', {name: /maximize/i}).first(),
+                restoreBtn = dockHeader.getByRole('button', {name: /restore/i}).first();
+
+            await page.setViewportSize({height, width});
+            await page.waitForTimeout(200);
+            await pane.locator('.fm-conversation-title').click();
+            await dockHeader.hover();
+            await page.waitForTimeout(150);
+
+            if (await maxBtn.isVisible()) {
+                await maxBtn.click();
+                await expect(restoreBtn).toBeVisible({timeout: 5000});
+                await page.waitForTimeout(280)
+            }
+
+            await pane.locator('.neo-chat-message-rows').evaluate(el => {
+                el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
+            });
+            await page.waitForTimeout(150);
+
+            const overflow = await pane.evaluate(el => ({client: el.clientWidth, scroll: el.scrollWidth}));
+
+            expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 1);
+            await maybeCapture(pane, filename);
+
+            if (await restoreBtn.isVisible()) {
+                await restoreBtn.click();
+                await expect(maxBtn).toBeVisible({timeout: 5000});
+                await page.waitForTimeout(200)
+            }
+        };
+
+        // AC-6: Capture AC-4 screenshots in dark + light themes at desktop + 360px with zero overflow
+        await setTheme('dark');
+        await captureMaximized('ac4-ended-by-itself-desktop-dark.png', {height: 760, width: 1280});
+        await setTheme('light');
+        await captureMaximized('ac4-ended-by-itself-desktop-light.png', {height: 760, width: 1280});
+        await captureMaximized('ac4-ended-by-itself-360px-light.png', {height: 720, width: 360});
+        await setTheme('dark');
+        await captureMaximized('ac4-ended-by-itself-360px-dark.png', {height: 720, width: 360});
+
+        await page.setViewportSize({height: 960, width: 1280});
+        await page.waitForTimeout(200);
+
+        // Keyboard Space activation on Start button starts Nova cleanly and moves focus to the message list
+        const novaStartBtn = stoppedBar.getByRole('button', {name: 'Start Nova'});
+
+        await novaStartBtn.focus();
+        await expect(novaStartBtn).toBeFocused();
+        await page.keyboard.press('Space');
+        await expect(stoppedBar).toBeHidden({timeout: 15000});
+        await expect.poll(() => page.evaluate(() => {
+            const active = document.activeElement;
+
+            return {
+                inMessageList: Boolean(active?.closest?.('.fm-conversation-messages .neo-chat-message-rows')),
+                isRowOrList  : Boolean(active?.matches?.('.neo-chat-message-row, .neo-chat-message-rows')),
+                tagName      : active?.tagName ?? null
+            }
+        }), {timeout: 5000}).toMatchObject({inMessageList: true, isRowOrList: true});
+
+        stats = await readSeatConversationStats(page);
+        expect(stats.startCalls).toEqual(['acp-ended']);
+        expect(stats.openStreamCalls.some(c => c.seatId === 'acp-ended')).toBe(true);
+
+        // AC-5: Stopped agent without history shows today's empty-state card and opens zero streams
+        await page.setViewportSize({height: 960, width: 1280});
+        await page.waitForTimeout(200);
+        await clickSeat('Delta');
+        await expect(pane.locator('.fm-conversation-state')).toBeVisible({timeout: 10000});
+        await expect(stoppedBar).toBeHidden();
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Stopped');
+        await expect(pane.locator('.fm-conversation-state-headline')).toContainText('Delta is stopped');
+        await expect(pane.locator('.fm-conversation-state-next')).toContainText('start Delta');
+
+        stats = await readSeatConversationStats(page);
+        expect(stats.openStreamCalls.some(c => c.seatId === 'acp-empty-stopped')).toBe(false)
     })
 });

@@ -106,6 +106,7 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
         expect('closable' in panesA.stream).toBe(false);
         expect('autoHidden' in panesA.stream).toBe(false);
         expect(panesA.stream.module.config?.className).toBe('AgentOS.view.fleet.activity.Container');
+        expect(panesA.conversation.listeners).toEqual({lifecycleIntent: 'onAgentLifecycleIntent'});
 
         for (const [id, expectedClass] of [
             ['perspectives', 'AgentOS.view.fleet.perspectives.Container'],

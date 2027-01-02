@@ -342,6 +342,21 @@ export async function pushSeatStreamEvent(page, frame) {
 }
 
 /**
+ * @summary Reads recorded transcript, stream, and lifecycle call counters from the mounted
+ * `serveSeatConversation` fixture.
+ * @param {Object} page The Playwright page.
+ * @returns {Promise<{openStreamCalls: Object[], readTranscriptCalls: Object[], startCalls: String[], stopCalls: String[]}>}
+ */
+export async function readSeatConversationStats(page) {
+    const [stats] = await page.evaluate(() => Neo.worker.App.getConfigs({
+        id  : 'fm-fleet-landing',
+        keys: ['seatConversationStats']
+    }));
+
+    return stats
+}
+
+/**
  * @summary Lands the tests' sample fleet (`test/playwright/fixture/fleetSample.mjs`): eleven roster
  * cards and six activity events, as live answers. A spec that reads cards or events calls this after
  * the cockpit is visible; it resolves once the first card renders. GitHub avatar requests are
