@@ -100,6 +100,12 @@ class SetupStep extends Model {
             type        : 'Object',
             convert     : value => value && typeof value === 'object' ? value : null,
             defaultValue: null
+        }, {
+            // main-process credential verification state (`{status, login}` — never a secret)
+            name        : 'verification',
+            type        : 'Object',
+            convert     : value => value && typeof value === 'object' ? value : null,
+            defaultValue: null
         }]
     }
 }

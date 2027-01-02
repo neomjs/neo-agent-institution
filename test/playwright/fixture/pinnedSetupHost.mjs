@@ -3,6 +3,7 @@ import {tmpdir}                   from 'node:os';
 import path                       from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {CONFIG_SOURCE_PATH, createSetupBroker, loadSetupModules} from '../../../harness/setupBroker.mjs';
+import {VERIFY_MESSAGES, isForgeToken}                           from '../../../harness/credentialVerify.mjs';
 
 /**
  * @module test/playwright/fixture/pinnedSetupHost
@@ -71,11 +72,11 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
  * @param {Object|null}  [options.served=null] A plane that answers whatever the run did; `null` follows the run: nothing answers until the project is up, then the profile's plane
  * @returns {Promise<{broker: Object, homeDir: String, profile: Object, setupRoot: String, stateRoot: String, world: Object}>} `profile` is the target the pinned Brain's layout declares
  */
-export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null} = {}) {
+export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null} = {}) {
     const
         real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
         {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
-        world                   = {commands: [], dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null},
+        world                   = {commands: [], dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
         layout                  = real.cli.hostLayout({stateRoot, homeDir}),
         wakeService             = {loaded: false, plistPath: null, running: false},
         envRecordsDir           = () => {
@@ -247,6 +248,21 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                 validate   : async ({preset}) => ({embedding: {dimension: preset.vectorDimension, ok: true}, provider: {ok: true}})
             })}
         },
+        defaultVerify = async ({stepId, value}) => {
+            if (stepId === 'provider-key') {
+                if (isForgeToken(value)) {
+                    return {login: null, message: VERIFY_MESSAGES.forgeTokenAsKey, status: 'invalid'}
+                }
+
+                return value === 'fixture-key-never-real'
+                    ? {login: null, message: null, status: 'verified'}
+                    : {login: null, message: VERIFY_MESSAGES.geminiInvalid, status: 'invalid'}
+            }
+
+            return value === 'ghp_fixtureValueNeverReal0123456789'
+                ? {login: 'fixture-owner', message: null, status: 'verified'}
+                : {login: null, message: VERIFY_MESSAGES.githubInvalid, status: 'invalid'}
+        },
         broker  = createSetupBroker({
             configSourcePath,
             homeDir,
@@ -254,11 +270,12 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
             loadModules     : async () => modules,
             packaged        : true,
             // each window gets its own secret: a forge token in the key's place is refused
-            promptCredential: async ({intent}) => intent.stepId === 'provider-key' ? 'fixture-key-never-real' : 'ghp_fixtureValueNeverReal0123456789',
+            promptCredential: promptCredential ?? (async ({intent}) => intent.stepId === 'provider-key' ? 'fixture-key-never-real' : 'ghp_fixtureValueNeverReal0123456789'),
             setupRoot,
             stateRoot,
             now,
-            onPersistence
+            onPersistence,
+            verifyCredential: options => (world.verifyCredential ?? defaultVerify)(options)
         });
 
     return {broker, forge, homeDir, profile: layout.target, setupRoot, stateRoot, world}

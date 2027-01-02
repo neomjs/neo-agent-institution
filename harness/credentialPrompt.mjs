@@ -27,11 +27,13 @@ export const MAX_CREDENTIAL_LENGTH = 1024;
 
 /**
  * The channels between the window's preload and main: `submit` carries the value once, `action`
- * carries `cancel` or `paste`, `size` carries the document's natural height once.
- * @type {{action: String, size: String, submit: String}}
+ * carries `cancel` or `paste`, `size` carries the document's natural height, and `error` carries
+ * main-process validation state (`checking` / rejection message) when a caller supplies `validate`.
+ * @type {{action: String, error: String, size: String, submit: String}}
  */
 export const PROMPT_CHANNELS = Object.freeze({
     action: 'credential-prompt-action',
+    error : 'credential-prompt-error',
     size  : 'credential-prompt-size',
     submit: 'credential-prompt-submit'
 });
@@ -199,18 +201,21 @@ export function describeCredentialPrompt({intent = null, method = 'plane-attach'
 }
 
 /**
- * @summary The page the window loads: a heading, the password field with a Paste button, and the
- * Cancel and submit buttons.
+ * @summary The page the window loads: a heading, the password field with a Paste button, an inline
+ * validation alert line (hidden until a submitted credential is rejected), and the Cancel and submit
+ * buttons.
  * @param {Object} options
  * @param {String} options.label What the field asks for, e.g. {@link CREDENTIAL_LABEL}.
  * @param {String} options.submit The submit button's text.
+ * @param {String|null} [options.error=null] Optional initial validation error sentence.
  * @param {String} [options.heading] The heading text.
  * @param {String} [options.hint] The line under the heading; defaults to the plane's own sign-in.
  * @param {String} [options.title] The document title.
  * @returns {String}
  */
-export function renderCredentialPromptDocument({label, submit, heading = `Enter your ${label}`, hint = HINT_TEXT.default, title = `Enter ${label}`}) {
+export function renderCredentialPromptDocument({label, submit, error = null, heading = `Enter your ${label}`, hint = HINT_TEXT.default, title = `Enter ${label}`}) {
     const
+        safeError   = typeof error === 'string' && error.trim() ? escapeHtml(error.trim()) : '',
         safeHeading = escapeHtml(heading),
         safeHint    = escapeHtml(hint),
         safeLabel   = escapeHtml(label),
@@ -220,13 +225,18 @@ export function renderCredentialPromptDocument({label, submit, heading = `Enter 
             '.field{display:flex;gap:8px}',
             'input{background:#0e1118;border:1px solid #3a4458;border-radius:6px;color:#edf2ff;flex:1;font:inherit;height:36px;padding:0 12px}',
             'input:focus{border-color:#4f7cff;box-shadow:0 0 0 3px rgba(79,124,255,.25);outline:none}',
-            'input::placeholder{color:#8ea4c8}'
+            'input.is-invalid{border-color:#e05a68}',
+            'input.is-invalid:focus{border-color:#ff7b88;box-shadow:0 0 0 3px rgba(224,90,104,.25)}',
+            'input::placeholder{color:#8ea4c8}',
+            '.error{color:#ff8a93;font-size:13px;line-height:1.45;margin:10px 0 0}',
+            '.error[hidden]{display:none}'
         ].join('\n'),
         bodyHtml    = `<form>
 <h1>${safeHeading}</h1>
 <p>${safeHint}</p>
 <label for="credential">${safeLabel}</label>
-<div class="field"><input id="credential" type="password" autocomplete="off" spellcheck="false" maxlength="${MAX_CREDENTIAL_LENGTH}" placeholder="Paste with ⌘V, or type" autofocus><button type="button" data-action="paste">Paste</button></div>
+<div class="field"><input id="credential" type="password" autocomplete="off" spellcheck="false" maxlength="${MAX_CREDENTIAL_LENGTH}" placeholder="Paste with ⌘V, or type"${safeError ? ' class="is-invalid"' : ''} autofocus><button type="button" data-action="paste">Paste</button></div>
+<p class="error" role="alert"${safeError ? '' : ' hidden'}>${safeError}</p>
 <footer><button type="button" data-action="cancel">Cancel</button><button type="submit" class="primary" disabled>${safeSubmit}</button></footer>
 </form>`;
 
@@ -234,16 +244,19 @@ export function renderCredentialPromptDocument({label, submit, heading = `Enter 
 }
 
 /**
- * @summary Creates the prompt the plane broker and the Fleet capability share.
+ * @summary Creates the prompt the plane broker, setup broker, and Fleet capability share. When a
+ * caller passes `validate(credential)`, the window stays open while the check runs and on any
+ * `{ok: false, message}` rejection, showing the one-sentence message and letting the operator retry
+ * or cancel without closing the sheet.
  * @param {Object} options
  * @param {Function} options.BrowserWindow Electron `BrowserWindow`.
  * @param {Object} options.Menu Electron `Menu`, for the field's right-click menu.
  * @param {Function} [options.getPlane] Optional resolver returning the bound Agent OS plane URL/label.
  * @param {String} options.preloadPath Absolute path of `credentialPrompt.preload.cjs`.
- * @returns {Function} `({event, intent, method, plane}) => Promise<String|null>`: the credential, or `null` when canceled.
+ * @returns {Function} `({event, intent, method, plane, validate}) => Promise<String|null>`: the credential, or `null` when canceled.
  */
 export function createCredentialPrompt({BrowserWindow, Menu, getPlane = null, preloadPath}) {
-    return function promptCredential({event, intent = null, method, plane = null}) {
+    return function promptCredential({event, intent = null, method, plane = null, validate = null}) {
         const text = describeCredentialPrompt({intent, method, plane: plane ?? getPlane?.() ?? null});
 
         return openSheetWindow({
@@ -252,16 +265,87 @@ export function createCredentialPrompt({BrowserWindow, Menu, getPlane = null, pr
             event,
             html       : renderCredentialPromptDocument(text),
             onSetup({complete, contents, win}) {
-                contents.ipc.on(PROMPT_CHANNELS.submit, (ipcEvent, value) => {
+                let settled       = false,
+                    validating    = false,
+                    pendingResize = null;
+
+                const finish = value => {
+                    if (settled) return;
+
+                    settled = true;
+
+                    if (pendingResize) {
+                        contents.ipc.removeListener?.(PROMPT_CHANNELS.size, pendingResize);
+                        pendingResize = null
+                    }
+
+                    complete(value)
+                };
+
+                win.once('closed', () => { settled = true });
+                contents.once('render-process-gone', () => { settled = true });
+
+                const resizeOnce = () => {
+                    if (pendingResize) {
+                        contents.ipc.removeListener?.(PROMPT_CHANNELS.size, pendingResize)
+                    }
+
+                    pendingResize = (ipcEvent, value) => {
+                        pendingResize = null;
+
+                        const height = acceptContentHeight(value, PROMPT_SIZE);
+
+                        height && !win.isDestroyed() && win.setContentSize(PROMPT_SIZE.width, height);
+                        !win.isDestroyed() && contents.send(PROMPT_CHANNELS.size, height)
+                    };
+
+                    contents.ipc.once(PROMPT_CHANNELS.size, pendingResize)
+                };
+
+                contents.ipc.on(PROMPT_CHANNELS.submit, async (ipcEvent, value) => {
+                    if (settled || validating) return;
+
                     const credential = acceptSubmittedCredential(value);
 
-                    credential && complete(credential)
+                    if (!credential) return;
+
+                    if (typeof validate !== 'function') {
+                        finish(credential);
+                        return
+                    }
+
+                    validating = true;
+                    !win.isDestroyed() && contents.send(PROMPT_CHANNELS.error, {checking: true, message: ''});
+
+                    let verdict;
+
+                    try {
+                        verdict = await validate(credential)
+                    } catch {
+                        verdict = {message: 'Could not check that credential. Try again.', ok: false}
+                    }
+
+                    validating = false;
+
+                    if (settled || win.isDestroyed()) return;
+
+                    if (verdict?.ok) {
+                        finish(credential);
+                        return
+                    }
+
+                    const message = typeof verdict?.message === 'string' && verdict.message.trim()
+                        ? verdict.message.trim()
+                        : 'That credential was not accepted. Check it and try again.';
+
+                    resizeOnce();
+                    contents.send(PROMPT_CHANNELS.error, {checking: false, message})
                 });
 
                 contents.ipc.on(PROMPT_CHANNELS.action, (ipcEvent, action) => {
-                    if (action === 'cancel') complete(null);
+                    if (action === 'cancel') finish(null);
                     // the browser's own Paste command, the one ⌘V reaches through the Edit menu
-                    else if (action === 'paste') contents.paste()
+                    else if (action === 'paste' && !validating) contents.paste()
                 });
 
                 contents.on('context-menu', () => {

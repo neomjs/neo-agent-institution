@@ -42,8 +42,9 @@ function fakeElectron({parent = null, loadFails = false} = {}) {
             this.webContents  = Object.assign(new EventEmitter(), {
                 ipc       : new EventEmitter(),
                 pasteCalls: 0,
+                sent      : [],
                 paste() { this.pasteCalls++ },
-                send() {}
+                send(...args) { this.sent.push(args) }
             });
             windows.push(this)
         }
@@ -78,11 +79,11 @@ function fakeElectron({parent = null, loadFails = false} = {}) {
  * @param {Object} [options={}] Forwarded to {@link fakeElectron}, plus `method`.
  * @returns {{settled: Promise, win: Object}}
  */
-function openPrompt({getPlane, intent, method = 'plane-attach', ...options} = {}) {
+function openPrompt({getPlane, intent, method = 'plane-attach', validate = null, ...options} = {}) {
     const
         {FakeWindow, windows} = fakeElectron(options),
         prompt                = createCredentialPrompt({BrowserWindow: FakeWindow, getPlane, Menu: {}, preloadPath: '/shell/credentialPrompt.preload.cjs'}),
-        settled               = prompt({event: {sender: {}}, intent, method});
+        settled               = prompt({event: {sender: {}}, intent, method, validate});
 
     return {settled, win: windows[0]}
 }
@@ -332,6 +333,83 @@ test.describe('harness/credentialPrompt — the shell\'s one credential window',
         await expect(settled).resolves.toBeNull();
         expect(win.destroyed).toBe(true)
     });
+
+    test('validate keeps the window open on rejection, shows one sentence, resizes once for the alert, and settles once a later submit passes', async () => {
+        const
+            seen = [],
+            {settled, win} = openPrompt({
+                intent  : {provider: null, stepId: 'plane-credential'},
+                method  : 'setup-credential',
+                validate: async value => {
+                    seen.push(value);
+
+                    return value === PAT
+                        ? {ok: true}
+                        : {message: 'GitHub didn\'t accept that token. Check it and try again.', ok: false}
+                }
+            });
+
+        // Initial height report
+        win.webContents.ipc.emit(PROMPT_CHANNELS.size, {}, 260);
+        expect(win.contentSizes).toEqual([[PROMPT_SIZE.width, 260]]);
+
+        // Bad token: rejected inside the open window
+        win.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, 'ghp_madeUpTokenNeverAccepted');
+        expect(await pendingOr(settled)).toBe('pending');
+        expect(win.destroyed, 'window stays open on rejected token').toBe(false);
+        expect(win.webContents.sent.filter(([ch]) => ch === PROMPT_CHANNELS.error)).toEqual([
+            [PROMPT_CHANNELS.error, {checking: true, message: ''}],
+            [PROMPT_CHANNELS.error, {checking: false, message: 'GitHub didn\'t accept that token. Check it and try again.'}]
+        ]);
+
+        // Preload reports grown height after error line appears -> main fits once
+        win.webContents.ipc.emit(PROMPT_CHANNELS.size, {}, 304);
+        win.webContents.ipc.emit(PROMPT_CHANNELS.size, {}, 390);
+        expect(win.contentSizes).toEqual([[PROMPT_SIZE.width, 260], [PROMPT_SIZE.width, 304]]);
+
+        // Valid token on second try -> closes and settles
+        win.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, PAT);
+        await expect(settled).resolves.toBe(PAT);
+        expect(win.destroyed).toBe(true);
+        expect(seen).toEqual(['ghp_madeUpTokenNeverAccepted', PAT])
+    });
+
+    test('canceling while validate is in-flight settles null immediately and ignores a late ok verdict', async () => {
+        let resolveValidation;
+
+        const {settled, win} = openPrompt({
+            method  : 'setup-credential',
+            validate: () => new Promise(resolve => { resolveValidation = resolve })
+        });
+
+        win.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, PAT);
+        expect(await pendingOr(settled)).toBe('pending');
+
+        win.webContents.ipc.emit(PROMPT_CHANNELS.action, {}, 'cancel');
+        await expect(settled).resolves.toBeNull();
+        expect(win.destroyed).toBe(true);
+
+        resolveValidation({ok: true});
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(win.webContents.sent.filter(([ch]) => ch === PROMPT_CHANNELS.error)).toEqual([
+            [PROMPT_CHANNELS.error, {checking: true, message: ''}]
+        ])
+    });
+
+    test('renderCredentialPromptDocument renders a hidden alert by default and an escaped visible alert when error is provided', () => {
+        const
+            clean  = renderCredentialPromptDocument({label: 'GitHub token', submit: 'Save token'}),
+            failed = renderCredentialPromptDocument({
+                error : 'GitHub didn\'t accept <that> token.',
+                label : 'GitHub token',
+                submit: 'Save token'
+            });
+
+        expect(clean).toContain('<p class="error" role="alert" hidden></p>');
+        expect(failed).toContain('<p class="error" role="alert">GitHub didn\'t accept &lt;that&gt; token.</p>');
+        expect(failed).toContain('class="is-invalid"');
+        expect(failed).not.toMatch(/<script/i)
+    });
 });
 
 /**
@@ -340,9 +418,16 @@ test.describe('harness/credentialPrompt — the shell\'s one credential window',
  * @returns {Object}
  */
 function element(props = {}) {
-    const listeners = {};
+    const
+        classes   = new Set(),
+        listeners = {};
 
     return {
+        classList: {
+            add(name) { classes.add(name) },
+            contains(name) { return classes.has(name) },
+            remove(name) { classes.delete(name) }
+        },
         dataset: {},
         parent : null,
         ...props,
@@ -369,24 +454,39 @@ function element(props = {}) {
  */
 async function loadPreload() {
     const
-        sent   = [],
-        input  = element({id: 'credential', value: ''}),
-        submit = element({disabled: true}),
-        paste  = element({dataset: {action: 'paste'}}),
-        cancel = element({dataset: {action: 'cancel'}}),
-        form   = element({querySelector: selector => selector === '[type="submit"]' ? submit : null}),
-        win    = element();
+        body         = {scrollHeight: 287},
+        ipcListeners = {},
+        sent         = [],
+        input        = element({disabled: false, id: 'credential', value: ''}),
+        submit       = element({disabled: true, textContent: 'Save token'}),
+        paste        = element({dataset: {action: 'paste'}, disabled: false}),
+        cancel       = element({dataset: {action: 'cancel'}}),
+        errorEl      = element({hidden: true, textContent: ''}),
+        form         = element({
+            querySelector: selector => {
+                if (selector === '[type="submit"]') return submit;
+                if (selector === '[data-action="paste"]') return paste;
+                if (selector === '.error') return errorEl;
+                return null
+            }
+        }),
+        win          = element();
 
     vm.runInNewContext(await readFile(preloadPath, 'utf8'), {
         document: {
-            body          : {scrollHeight: 287},
+            body,
             getElementById: id => id === 'credential' ? input : null,
             querySelector : selector => selector === 'form' ? form : null
         },
         require(name) {
             if (name !== 'electron') throw new Error(`unexpected preload dependency: ${name}`);
 
-            return {ipcRenderer: {send: (...args) => sent.push(args)}}
+            return {
+                ipcRenderer: {
+                    on  : (channel, fn) => { (ipcListeners[channel] ??= []).push(fn) },
+                    send: (...args) => sent.push(args)
+                }
+            }
         },
         window: win
     });
@@ -394,9 +494,13 @@ async function loadPreload() {
     win.dispatch('DOMContentLoaded');
 
     // the load-time size report, set aside so each arm below sees only what its own input sent
-    const sized = sent.splice(0);
+    const
+        sized   = sent.splice(0),
+        receive = (channel, payload) => {
+            for (const fn of ipcListeners[channel] ?? []) fn({}, payload)
+        };
 
-    return {cancel, form, input, paste, sent, sized, submit, win}
+    return {body, cancel, errorEl, form, input, paste, receive, sent, sized, submit, win}
 }
 
 test.describe('harness/credentialPrompt.preload — the window\'s own wiring', () => {
@@ -405,7 +509,8 @@ test.describe('harness/credentialPrompt.preload — the window\'s own wiring', (
 
         expect(source).toContain(`'${PROMPT_CHANNELS.submit}'`);
         expect(source).toContain(`'${PROMPT_CHANNELS.action}'`);
-        expect(source).toContain(`'${PROMPT_CHANNELS.size}'`)
+        expect(source).toContain(`'${PROMPT_CHANNELS.size}'`);
+        expect(source).toContain(`'${PROMPT_CHANNELS.error}'`)
     });
 
     test('the preload reports the body\'s natural height once, on load', async () => {
@@ -458,5 +563,38 @@ test.describe('harness/credentialPrompt.preload — the window\'s own wiring', (
         win.dispatch('keydown', {key: 'Escape'});
 
         expect(sent).toEqual([[PROMPT_CHANNELS.action, 'cancel']])
+    });
+
+    test('validation channel toggles checking state, displays a rejected message with focus and height refit, and clears invalid border on next input', async () => {
+        const {body, cancel, errorEl, form, input, paste, receive, sent, submit} = await loadPreload();
+
+        receive(PROMPT_CHANNELS.error, {checking: true, message: ''});
+        expect(input.disabled).toBe(true);
+        expect(paste.disabled).toBe(true);
+        expect(submit.disabled).toBe(true);
+        expect(submit.textContent).toBe('Checking…');
+        expect(errorEl.hidden).toBe(true);
+
+        // Paste is ignored while checking; Cancel still goes through
+        form.dispatch('click', {target: paste});
+        form.dispatch('click', {target: cancel});
+        expect(sent).toEqual([[PROMPT_CHANNELS.action, 'cancel']]);
+        sent.length = 0;
+
+        body.scrollHeight = 324;
+        receive(PROMPT_CHANNELS.error, {checking: false, message: 'GitHub didn\'t accept that token. Check it and try again.'});
+        expect(input.disabled).toBe(false);
+        expect(paste.disabled).toBe(false);
+        expect(submit.textContent).toBe('Save token');
+        expect(errorEl.hidden).toBe(false);
+        expect(errorEl.textContent).toBe('GitHub didn\'t accept that token. Check it and try again.');
+        expect(input.classList.contains('is-invalid')).toBe(true);
+        expect(input.focused).toBe(true);
+        expect(sent).toEqual([[PROMPT_CHANNELS.size, 324]]);
+
+        input.value = PAT;
+        input.dispatch('input');
+        expect(input.classList.contains('is-invalid')).toBe(false);
+        expect(submit.disabled).toBe(false)
     });
 });

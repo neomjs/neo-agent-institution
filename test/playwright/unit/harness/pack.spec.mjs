@@ -419,6 +419,7 @@ test.describe('harness pack stage', () => {
             'consentPrompt.mjs',
             'contentPolicy.mjs',
             'credentialPrompt.mjs',
+            'credentialVerify.mjs',
             'dockerProbe.mjs',
             'externalPeers.mjs',
             'firstPersistence.mjs',

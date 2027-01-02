@@ -166,15 +166,14 @@ class SetupAsks extends Base {
 
     /**
      * @summary Derives the Where block's projection from the store: recommendation vs chosen preset,
-     * provider key requirement, and desktop-wake consent/toggle state.
+     * provider key requirement and verification state, and desktop-wake consent/toggle state.
      * @param {Neo.data.Store|null} store
      * @param {Object[]} [presets=[]]
      * @param {String|null} [reopened=null]
      * @returns {Object}
      */
     static describeWhere(store, presets = [], reopened = null) {
-        const
-            step           = id => store?.get(id) ?? null,
+        let step           = id => store?.get(id) ?? null,
             preset         = step('preset'),
             key            = step('provider-key'),
             wake           = step('desktop-wake'),
@@ -184,18 +183,37 @@ class SetupAsks extends Base {
             recommended    = placement?.recommended?.[0] ?? null,
             unverified     = placement?.unverified?.[0] ?? null,
             keyNeeded      = Boolean(key) && key.status !== 'ok' && !key.waitsFor,
+            keyStatus      = key?.verification?.status ?? null,
+            keyInvalid     = key?.status === 'ok' && keyStatus === 'invalid',
+            keyChangeable  = reopened === 'where' && key?.status === 'ok' && Boolean(key.answer),
             wakeSupported  = Boolean(wake) && wake.capability?.supported !== false,
-            wakeNeeded     = Boolean(chosen) && !keyNeeded && Boolean(wake) && wake.status !== 'ok' && !wake.waitsFor,
+            wakeNeeded     = Boolean(chosen) && !keyNeeded && !keyInvalid && Boolean(wake) && wake.status !== 'ok' && !wake.waitsFor,
             wakeFlipAnswer = reopened === 'where' && !wakeNeeded && wakeSupported && wake?.status === 'ok'
                 ? (wake.answer === 'declined' ? 'enabled' : wake.answer === 'enabled' ? 'declined' : null)
                 : null,
-            keySuffix      = keyNeeded ? ' · needs a provider key' : key?.status === 'ok' && key.answer ? ' · provider key kept' : '',
+            keySuffix      = keyNeeded
+                ? ' · needs a provider key'
+                : keyInvalid
+                    ? ' · provider key rejected — replace it'
+                    : key?.status === 'ok' && key.answer
+                        ? keyStatus === 'verified'
+                            ? ' · provider key checked'
+                            : keyStatus === 'unverified'
+                                ? ' · provider key saved (not checked yet)'
+                                : ' · provider key saved'
+                        : '',
             wakeSuffix     = wakeNeeded ? ' · needs a desktop wake choice' : wake?.answer === 'enabled' ? ' · desktop wakes enabled' : wake?.answer === 'declined' ? ' · without desktop wakes' : '';
 
         return {
             chosen,
+            keyButtonHidden  : !(keyNeeded || keyInvalid || keyChangeable),
+            keyLineHidden    : !(keyNeeded || keyInvalid),
             keyNeeded,
-            keyText          : keyNeeded ? `This preset needs a provider key — ${key.reason ?? 'unanswered'}` : '',
+            keyText          : keyNeeded
+                ? `This preset needs a provider key — ${key.reason ?? 'unanswered'}`
+                : keyInvalid
+                    ? 'The saved provider key was rejected — enter a valid key.'
+                    : '',
             line             : chosen ? `This machine, ${label(chosen)}${keySuffix}${wakeSuffix}` : SetupAsks.recommendationText(placement, presets),
             placement,
             recommended,
@@ -210,14 +228,31 @@ class SetupAsks extends Base {
     }
 
     /**
-     * @summary Derives the Token block's display line from the `plane-credential` step.
+     * @summary Derives the Token block's display line from the `plane-credential` step, showing the
+     * verified GitHub login or check state without exposing file paths or timestamps in the card.
      * @param {Object|null} credential
      * @returns {String}
      */
     static tokenLine(credential) {
-        return credential?.status === 'ok'
-            ? `consented · ${credential.answer ?? 'a kept file'}${credential.consentedAt ? ` · ${credential.consentedAt}` : ''}`
-            : 'One token. It lets your agents read and write your repositories, and it signs you in here.'
+        if (credential?.status !== 'ok') {
+            return 'One token. It lets your agents read and write your repositories, and it signs you in here.'
+        }
+
+        let verification = credential.verification;
+
+        if (verification?.status === 'verified' && verification.login) {
+            return `Signed in as @${verification.login}`
+        }
+
+        if (verification?.status === 'unverified') {
+            return 'Token saved — couldn\'t reach GitHub to check it yet'
+        }
+
+        if (verification?.status === 'invalid') {
+            return 'GitHub didn\'t accept the saved token — enter a valid one'
+        }
+
+        return 'Token saved'
     }
 
     /**
@@ -293,7 +328,9 @@ class SetupAsks extends Base {
     /**
      * @summary The three question blocks' states, from the rows alone: **token** is the plane
      * credential, **where** the preset with its provider key and desktop-wake consent when required,
-     * **start** the first row that is not ok and waits for nothing. The blocks read in order — the
+     * **start** the first row that is not ok and waits for nothing. A credential whose main-process
+     * verification settled `invalid` keeps its own block open (`token` or `where`) and holds `start`
+     * until replaced, while `unverified` (offline) stays answered. The blocks read in order — the
      * first one not answered is open, the ones before it answered, the ones after it next — and
      * `reopened` names an answered block the operator opened again with Change: it becomes the one
      * open block, and the blocks after it read next until it settles, so one progression is active at a time.
@@ -310,9 +347,10 @@ class SetupAsks extends Base {
             preset     = step('preset'),
             key        = step('provider-key'),
             wake       = step('desktop-wake'),
-            keyDone    = !key || key.status === 'ok' || Boolean(key.waitsFor),
+            tokenDone  = credential?.status === 'ok' && credential.verification?.status !== 'invalid',
+            keyDone    = !key || (key.status === 'ok' && key.verification?.status !== 'invalid') || Boolean(key.waitsFor),
             wakeDone   = !wake || wake.status === 'ok' || Boolean(wake.waitsFor),
-            answered   = {token: credential?.status === 'ok', where: preset?.status === 'ok' && keyDone && wakeDone},
+            answered   = {token: tokenDone, where: preset?.status === 'ok' && keyDone && wakeDone},
             order      = ['token', 'where', 'start'],
             normal     = order.indexOf(order.find(id => id === 'start' || !answered[id])),
             reopenedAt = order.indexOf(reopened),
