@@ -5,6 +5,7 @@ import {
     GITHUB_USER_URL,
     VERIFY_MESSAGES,
     isForgeToken,
+    isGitLabToken,
     verifyGeminiKey,
     verifyGitHubToken,
     verifySetupCredential
@@ -133,6 +134,50 @@ test.describe('harness/credentialVerify — GitHub and Gemini credential verific
                 expect(request.url).toBe('/user');
                 expect(request.url).not.toContain('ghp_')
             }
+        } finally {
+            await server.close()
+        }
+    });
+
+    test('GitHub: GitLab tokens (glpat-… / gldt-…) and Gemini API keys (AIza…) reject locally with zero network requests and never echo the value', async () => {
+        const
+            gitlabPat     = 'glpat-loopbackGitLabTokenNeverSent000',
+            gitlabDeploy  = 'gldt-loopbackGitLabDeployNeverSent000',
+            geminiKey     = 'AIzaLoopbackGeminiKeyNeverSent000',
+            server        = await startLoopbackServer((req, res) => {
+                res.writeHead(200, {'content-type': 'application/json'});
+                res.end(JSON.stringify({login: 'should-never-be-called'}))
+            });
+
+        try {
+            const url = `${server.baseUrl}/user`;
+
+            expect(isGitLabToken(gitlabPat)).toBe(true);
+            expect(isGitLabToken(gitlabDeploy)).toBe(true);
+            expect(isGitLabToken('ghp_notGitLab')).toBe(false);
+            expect(isGitLabToken(geminiKey)).toBe(false);
+
+            for (const candidate of [gitlabPat, `  ${gitlabDeploy}\n`]) {
+                const verdict = await verifyGitHubToken({token: candidate, url});
+
+                expect(verdict).toEqual({login: null, message: VERIFY_MESSAGES.gitlabTokenAsGitHub, status: 'invalid'});
+                expect(JSON.stringify(verdict)).not.toContain(candidate.trim())
+            }
+
+            const viaSetup = await verifySetupCredential({
+                endpoints: {github: url},
+                stepId   : 'plane-credential',
+                value    : gitlabPat
+            });
+
+            expect(viaSetup).toEqual({login: null, message: VERIFY_MESSAGES.gitlabTokenAsGitHub, status: 'invalid'});
+
+            const apiKeyVerdict = await verifyGitHubToken({token: geminiKey, url});
+
+            expect(apiKeyVerdict).toEqual({login: null, message: VERIFY_MESSAGES.apiKeyAsGitHubToken, status: 'invalid'});
+            expect(JSON.stringify(apiKeyVerdict)).not.toContain(geminiKey);
+
+            expect(server.requests, 'wrong-provider tokens are rejected locally without contacting api.github.com').toHaveLength(0)
         } finally {
             await server.close()
         }

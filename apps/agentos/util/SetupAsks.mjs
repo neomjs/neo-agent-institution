@@ -184,30 +184,30 @@ class SetupAsks extends Base {
             unverified     = placement?.unverified?.[0] ?? null,
             keyNeeded      = Boolean(key) && key.status !== 'ok' && !key.waitsFor,
             keyStatus      = key?.verification?.status ?? null,
-            keyInvalid     = key?.status === 'ok' && Boolean(key.answer) && keyStatus === 'invalid',
+            keyInvalid     = key?.status === 'ok' && keyStatus === 'invalid',
             keyChangeable  = reopened === 'where' && key?.status === 'ok' && Boolean(key.answer),
             wakeSupported  = Boolean(wake) && wake.capability?.supported !== false,
-            wakeNeeded     = Boolean(chosen) && !keyNeeded && Boolean(wake) && wake.status !== 'ok' && !wake.waitsFor,
+            wakeNeeded     = Boolean(chosen) && !keyNeeded && !keyInvalid && Boolean(wake) && wake.status !== 'ok' && !wake.waitsFor,
             wakeFlipAnswer = reopened === 'where' && !wakeNeeded && wakeSupported && wake?.status === 'ok'
                 ? (wake.answer === 'declined' ? 'enabled' : wake.answer === 'enabled' ? 'declined' : null)
                 : null,
             keySuffix      = keyNeeded
                 ? ' · needs a provider key'
-                : key?.status === 'ok' && key.answer
-                    ? keyStatus === 'verified'
-                        ? ' · provider key checked'
-                        : keyStatus === 'unverified'
-                            ? ' · provider key saved (not checked yet)'
-                            : keyStatus === 'invalid'
-                                ? ' · provider key rejected — replace it'
+                : keyInvalid
+                    ? ' · provider key rejected — replace it'
+                    : key?.status === 'ok' && key.answer
+                        ? keyStatus === 'verified'
+                            ? ' · provider key checked'
+                            : keyStatus === 'unverified'
+                                ? ' · provider key saved (not checked yet)'
                                 : ' · provider key saved'
-                    : '',
+                        : '',
             wakeSuffix     = wakeNeeded ? ' · needs a desktop wake choice' : wake?.answer === 'enabled' ? ' · desktop wakes enabled' : wake?.answer === 'declined' ? ' · without desktop wakes' : '';
 
         return {
             chosen,
             keyButtonHidden  : !(keyNeeded || keyInvalid || keyChangeable),
-            keyLineHidden    : !(keyNeeded || (reopened === 'where' && keyInvalid)),
+            keyLineHidden    : !(keyNeeded || keyInvalid),
             keyNeeded,
             keyText          : keyNeeded
                 ? `This preset needs a provider key — ${key.reason ?? 'unanswered'}`
@@ -328,7 +328,9 @@ class SetupAsks extends Base {
     /**
      * @summary The three question blocks' states, from the rows alone: **token** is the plane
      * credential, **where** the preset with its provider key and desktop-wake consent when required,
-     * **start** the first row that is not ok and waits for nothing. The blocks read in order — the
+     * **start** the first row that is not ok and waits for nothing. A credential whose main-process
+     * verification settled `invalid` keeps its own block open (`token` or `where`) and holds `start`
+     * until replaced, while `unverified` (offline) stays answered. The blocks read in order — the
      * first one not answered is open, the ones before it answered, the ones after it next — and
      * `reopened` names an answered block the operator opened again with Change: it becomes the one
      * open block, and the blocks after it read next until it settles, so one progression is active at a time.
@@ -345,9 +347,10 @@ class SetupAsks extends Base {
             preset     = step('preset'),
             key        = step('provider-key'),
             wake       = step('desktop-wake'),
-            keyDone    = !key || key.status === 'ok' || Boolean(key.waitsFor),
+            tokenDone  = credential?.status === 'ok' && credential.verification?.status !== 'invalid',
+            keyDone    = !key || (key.status === 'ok' && key.verification?.status !== 'invalid') || Boolean(key.waitsFor),
             wakeDone   = !wake || wake.status === 'ok' || Boolean(wake.waitsFor),
-            answered   = {token: credential?.status === 'ok', where: preset?.status === 'ok' && keyDone && wakeDone},
+            answered   = {token: tokenDone, where: preset?.status === 'ok' && keyDone && wakeDone},
             order      = ['token', 'where', 'start'],
             normal     = order.indexOf(order.find(id => id === 'start' || !answered[id])),
             reopenedAt = order.indexOf(reopened),

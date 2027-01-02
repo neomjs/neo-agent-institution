@@ -408,7 +408,7 @@ apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
 
 apps/agentos/util/SetupAsks.mjs
-    40247e4cb919d59ef04ec81c6b2b52d303c608f9
+    bf0d1f8864dd322a9468e3270f0c4e89a742508b
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f

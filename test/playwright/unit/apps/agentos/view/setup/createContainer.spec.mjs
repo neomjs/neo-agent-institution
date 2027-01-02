@@ -1058,6 +1058,8 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
             expect(where.line).not.toContain('/Users/op/');
             expect(where.line).not.toContain('2026-10-02');
             expect(where.keyButtonHidden).toBe(expectedHidden);
+            expect(where.keyLineHidden).toBe(verification?.status !== 'invalid');
+            expect(where.keyText).toBe(verification?.status === 'invalid' ? 'The saved provider key was rejected — enter a valid key.' : '');
 
             const reopened = SetupAsks.describeWhere(store, PRESETS, 'where');
 
@@ -1065,5 +1067,105 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         }
 
         store.destroy()
+    });
+
+    test('RA-1: a refused plane-credential opens Token again and holds Start until replaced', async () => {
+        const evaluation = consented();
+
+        put(evaluation, row('plane-credential', 'question', 'ok', 'consented', {
+            answer      : '/Users/op/.neo-ai/setup/credentials/plane-credential',
+            consentedAt : '2026-10-02T10:22:00.000Z',
+            verification: {login: null, status: 'invalid'}
+        }));
+
+        const calls = stubShell({
+            setupEvaluate: {ok: true, evaluation},
+            setupProbe   : {ok: true, probe: PROBE},
+            setupPresets : {ok: true, presets: PRESETS}
+        });
+
+        const {host, door} = createDoor();
+
+        await settle();
+
+        expect(SetupAsks.describeAsks(door.store)).toEqual({token: 'open', where: 'next', start: 'next', startRow: null});
+        expect(door.getReference('ask-token').cls).toContain('is-open');
+        expect(door.getReference('ask-where').cls).toContain('is-next');
+        expect(door.getReference('ask-start').cls).toContain('is-next');
+        expect(door.getReference('credential-line').text).toBe('GitHub didn\'t accept the saved token — enter a valid one');
+        expect(door.getReference('token-change').hidden).toBe(true);
+        expect(door.getReference('start-button').hidden).toBe(true);
+        expect(door.startRow).toBeNull();
+
+        await door.onStartClick();
+        expect(calls.filter(([name]) => name === 'setupEffect')).toEqual([]);
+
+        host.destroy()
+    });
+
+    test('RA-1: a refused provider-key opens Where again with key controls visible and holds Start; unverified (offline) keeps Start open', async () => {
+        const buildHostedEval = (tokenVerification, keyVerification, wakeStatus = 'ok') => {
+            const ev = consented();
+
+            put(ev, row('plane-credential', 'question', 'ok', 'consented', {
+                answer      : '/Users/op/.neo-ai/setup/credentials/plane-credential',
+                consentedAt : '2026-10-02T10:22:00.000Z',
+                verification: tokenVerification
+            }));
+            put(ev, row('preset', 'question', 'ok', 'consented', {answer: 'hosted', consentedAt: '2026-10-02T10:22:00.000Z'}));
+            put(ev, row('provider-key', 'question', 'ok', 'consented', {
+                answer      : '/Users/op/.neo-ai/setup/credentials/provider-key',
+                consentedAt : '2026-10-02T10:22:00.000Z',
+                verification: keyVerification
+            }));
+            put(ev, row('desktop-wake', 'question', wakeStatus, wakeStatus === 'ok' ? 'consented' : 'unanswered', {
+                answer    : wakeStatus === 'ok' ? 'enabled' : null,
+                capability: {supported: true}
+            }));
+
+            return ev
+        };
+
+        const calls = stubShell({
+            setupEvaluate: {ok: true, evaluation: buildHostedEval({login: 'octocat', status: 'verified'}, {login: null, status: 'invalid'})},
+            setupProbe   : {ok: true, probe: PROBE},
+            setupPresets : {ok: true, presets: PRESETS}
+        });
+
+        const {host, door} = createDoor();
+
+        await settle();
+
+        expect(SetupAsks.describeAsks(door.store)).toEqual({token: 'answered', where: 'open', start: 'next', startRow: null});
+        expect(door.getReference('ask-token').cls).toContain('is-answered');
+        expect(door.getReference('ask-where').cls).toContain('is-open');
+        expect(door.getReference('ask-start').cls).toContain('is-next');
+        expect(door.getReference('where-change').hidden).toBe(true);
+        expect(door.getReference('placement-line').text).toContain(' · provider key rejected — replace it');
+        expect(door.getReference('provider-key-button').hidden).toBe(false);
+        expect(door.getReference('provider-key-line')).toMatchObject({
+            hidden: false,
+            text  : 'The saved provider key was rejected — enter a valid key.'
+        });
+        expect(door.getReference('start-button').hidden).toBe(true);
+        expect(door.startRow).toBeNull();
+
+        await door.onStartClick();
+        expect(calls.filter(([name]) => name === 'setupEffect')).toEqual([]);
+
+        // Unanswered desktop-wake stays tucked behind the invalid key until the key is replaced
+        door.evaluation = buildHostedEval({login: 'octocat', status: 'verified'}, {login: null, status: 'invalid'}, 'pending');
+        expect(door.getReference('provider-key-button').hidden).toBe(false);
+        expect(door.getReference('wake-enable-button').hidden).toBe(true);
+        expect(door.getReference('wake-decline-button').hidden).toBe(true);
+
+        // AC-4 offline control: unverified token and provider key still count as answered so Start stays open
+        door.evaluation = buildHostedEval({login: null, status: 'unverified'}, {login: null, status: 'unverified'});
+        expect(SetupAsks.describeAsks(door.store)).toMatchObject({token: 'answered', where: 'answered', start: 'open'});
+        expect(SetupAsks.describeAsks(door.store).startRow.id).toBe('write-secrets');
+        expect(door.getReference('ask-start').cls).toContain('is-open');
+        expect(door.getReference('start-button').hidden).toBe(false);
+
+        host.destroy()
     })
 });

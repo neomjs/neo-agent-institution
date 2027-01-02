@@ -1,17 +1,15 @@
 /**
  * @module harness/credentialVerify
- * @summary Main-process verification and non-secret sidecar metadata for the first-run setup card's
- * two secrets: the GitHub token (`plane-credential`) and the Gemini API key (`provider-key`). Every
- * check sends credentials in HTTP headers only (never URL query strings), bounds network wait with
- * a short abort timeout, and returns a sanitized status object with fixed human-readable error
- * sentences — never logging or echoing any secret value.
+ * @summary Main-process verification for the first-run setup card's two secrets: the GitHub token
+ * (`plane-credential`) and the Gemini API key (`provider-key`). Every check rejects obvious
+ * wrong-provider prefixes locally before any network traffic, sends credentials in HTTP headers
+ * only (never URL query strings), bounds network wait with a short abort timeout, and returns a
+ * sanitized status object with fixed human-readable error sentences — never logging or echoing any
+ * secret value.
  */
 
-import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
-import path                                       from 'node:path';
-
 /**
- * Valid verification statuses persisted in sidecar metadata and surfaced to the setup card.
+ * Valid verification statuses cached in main process and surfaced to the setup card.
  * @type {Readonly<Set<String>>}
  */
 export const VALID_VERIFICATION_STATUSES = Object.freeze(new Set(['verified', 'invalid', 'unverified']));
@@ -43,14 +41,30 @@ export const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1be
 export const FORGE_TOKEN = /^(gh[pousr]_|github_pat_|glpat-)/;
 
 /**
+ * How a GitLab token begins: rejected locally before any GitHub `/user` network request so a
+ * GitLab personal, project, group, deploy, runner, or agent token is never sent to `api.github.com`.
+ * @type {RegExp}
+ */
+export const GITLAB_TOKEN = /^gl(?:pat|dt|rt|oas|agent|cbt)-/;
+
+/**
+ * How a Google / Gemini API key begins: rejected locally before any GitHub `/user` network request
+ * so a model-provider API key is never sent to `api.github.com`.
+ * @type {RegExp}
+ */
+export const GEMINI_KEY_PREFIX = /^AIza/;
+
+/**
  * Fixed one-sentence rejection copy shown inside the credential window. Never interpolated with
  * credential values or raw upstream error bodies.
- * @type {Readonly<{forgeTokenAsKey: String, geminiInvalid: String, githubInvalid: String}>}
+ * @type {Readonly<{apiKeyAsGitHubToken: String, forgeTokenAsKey: String, geminiInvalid: String, githubInvalid: String, gitlabTokenAsGitHub: String}>}
  */
 export const VERIFY_MESSAGES = Object.freeze({
-    forgeTokenAsKey: 'That is a GitHub or GitLab token, not the API key.',
-    geminiInvalid  : 'Gemini didn\'t accept that API key. Check it and try again.',
-    githubInvalid  : 'GitHub didn\'t accept that token. Check it and try again.'
+    apiKeyAsGitHubToken: 'That is a Gemini API key, not a GitHub token.',
+    forgeTokenAsKey    : 'That is a GitHub or GitLab token, not the API key.',
+    geminiInvalid      : 'Gemini didn\'t accept that API key. Check it and try again.',
+    githubInvalid      : 'GitHub didn\'t accept that token. Check it and try again.',
+    gitlabTokenAsGitHub: 'That is a GitLab token, not a GitHub token.'
 });
 
 const GITHUB_LOGIN_PATTERN = /^[a-zA-Z0-9._-]+(?:\[bot\])?$/;
@@ -62,6 +76,15 @@ const GITHUB_LOGIN_PATTERN = /^[a-zA-Z0-9._-]+(?:\[bot\])?$/;
  */
 export function isForgeToken(value) {
     return typeof value === 'string' && FORGE_TOKEN.test(value.trim())
+}
+
+/**
+ * @summary Tests whether a candidate string begins with a known GitLab token prefix.
+ * @param {*} value Candidate credential value.
+ * @returns {Boolean}
+ */
+export function isGitLabToken(value) {
+    return typeof value === 'string' && GITLAB_TOKEN.test(value.trim())
 }
 
 /**
@@ -119,8 +142,9 @@ async function boundedGet({fetchImpl, headers, timeoutMs, url}) {
 
 /**
  * @summary Verifies a GitHub token against `GET /user` using `Authorization: Bearer`.
- * HTTP 200 with a valid login → `verified`; HTTP 401 or non-rate-limited HTTP 403 → `invalid`;
- * rate-limited 403, 429, 5xx, network failures, and timeouts → `unverified`.
+ * GitLab tokens (`glpat-…`) and Gemini API keys (`AIza…`) are rejected locally with zero network
+ * requests. HTTP 200 with a valid login → `verified`; HTTP 401 or non-rate-limited HTTP 403 →
+ * `invalid`; rate-limited 403, 429, 5xx, network failures, and timeouts → `unverified`.
  * @param {Object}   options
  * @param {String}   options.token                          Candidate GitHub token.
  * @param {Function} [options.fetchImpl=globalThis.fetch]   Injectable fetch implementation.
@@ -133,6 +157,14 @@ export async function verifyGitHubToken({token, fetchImpl = globalThis.fetch, ur
 
     if (!trimmed) {
         return {login: null, message: VERIFY_MESSAGES.githubInvalid, status: 'invalid'}
+    }
+
+    if (isGitLabToken(trimmed)) {
+        return {login: null, message: VERIFY_MESSAGES.gitlabTokenAsGitHub, status: 'invalid'}
+    }
+
+    if (GEMINI_KEY_PREFIX.test(trimmed)) {
+        return {login: null, message: VERIFY_MESSAGES.apiKeyAsGitHubToken, status: 'invalid'}
     }
 
     const response = await boundedGet({
@@ -273,50 +305,6 @@ export async function verifySetupCredential({stepId, value, provider = null, fet
 }
 
 /**
- * @summary Path of the non-secret verification metadata sidecar for one credential step.
- * @param {String} setupRoot
- * @param {String} stepId
- * @returns {String}
- */
-export function credentialMetaPath(setupRoot, stepId) {
-    return path.join(setupRoot, 'credentials', `${stepId}.meta.json`)
-}
-
-/**
- * @summary Computes a salted SHA-256 hex digest of a trimmed credential value so sidecar metadata
- * invalidates whenever the credential file changes on disk, without storing any secret bytes.
- * @param {String} secret
- * @param {String} salt
- * @returns {String}
- */
-export function digestCredential(secret, salt) {
-    return createHash('sha256').update(`${salt}:${secret}`).digest('hex')
-}
-
-/**
- * @summary Checks whether persisted verification metadata still corresponds to the exact secret
- * file currently on disk (path, provider binding, and salted digest).
- * @param {Object} options
- * @param {String}      options.answerPath
- * @param {Object|null} options.meta
- * @param {String|null} options.provider
- * @param {String}      options.secret
- * @param {String}      options.stepId
- * @returns {Boolean}
- */
-export function matchesCredentialMeta({answerPath, meta, provider, secret, stepId}) {
-    if (!meta || typeof meta !== 'object' || meta.answerPath !== answerPath) return false;
-    if (typeof meta.salt !== 'string' || !meta.salt || typeof meta.digest !== 'string' || !/^[a-f0-9]{64}$/.test(meta.digest)) return false;
-    if (stepId === 'provider-key' && provider && meta.provider && meta.provider !== provider) return false;
-
-    const
-        expected = Buffer.from(digestCredential(secret, meta.salt), 'hex'),
-        actual   = Buffer.from(meta.digest, 'hex');
-
-    return expected.length === actual.length && timingSafeEqual(expected, actual)
-}
-
-/**
  * @summary Projects verification state to the safe, non-secret renderer payload (`{status, login}`).
  * @param {Object} verification
  * @returns {{login: String|null, status: String}}
@@ -326,57 +314,4 @@ export function publicVerification(verification) {
         login : verification.status === 'verified' && typeof verification.login === 'string' && verification.login ? verification.login : null,
         status: verification.status
     }
-}
-
-/**
- * @summary Reads one credential step's non-secret verification metadata file, returning `null` if
- * absent or unreadable.
- * @param {Object} options
- * @param {Object} options.fsModule
- * @param {String} options.setupRoot
- * @param {String} options.stepId
- * @returns {Promise<Object|null>}
- */
-export async function readCredentialMeta({fsModule, setupRoot, stepId}) {
-    try {
-        const parsed = JSON.parse(await fsModule.readFile(credentialMetaPath(setupRoot, stepId), 'utf8'));
-
-        return parsed && typeof parsed === 'object' && VALID_VERIFICATION_STATUSES.has(parsed.status) ? parsed : null
-    } catch {
-        return null
-    }
-}
-
-/**
- * @summary Writes one credential step's non-secret verification metadata file (`0600`) beside the
- * owner-only credential file. Never writes secret values.
- * @param {Object} options
- * @param {String}      options.answerPath
- * @param {Object}      options.fsModule
- * @param {Function}    options.now
- * @param {String|null} options.provider
- * @param {String}      options.secret
- * @param {String}      options.setupRoot
- * @param {String}      options.stepId
- * @param {Object}      options.verification
- * @returns {Promise<void>}
- */
-export async function writeCredentialMeta({answerPath, fsModule, now, provider, secret, setupRoot, stepId, verification}) {
-    const
-        dir      = path.join(setupRoot, 'credentials'),
-        metaPath = credentialMetaPath(setupRoot, stepId),
-        salt     = randomBytes(16).toString('hex'),
-        payload  = {
-            answerPath,
-            checkedAt: verification.status === 'unverified' ? null : new Date(now()).toISOString(),
-            digest   : digestCredential(secret, salt),
-            login    : verification.status === 'verified' ? (verification.login ?? null) : null,
-            provider : stepId === 'provider-key' ? (provider ?? null) : null,
-            salt,
-            status   : verification.status
-        };
-
-    await fsModule.mkdir(dir, {recursive: true, mode: 0o700});
-    await fsModule.writeFile(metaPath, JSON.stringify(payload), {mode: 0o600});
-    await fsModule.chmod(metaPath, 0o600)
 }

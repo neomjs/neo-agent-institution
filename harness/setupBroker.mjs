@@ -6,11 +6,8 @@ import {randomUUID}   from 'node:crypto';
 import {
     VALID_VERIFICATION_STATUSES,
     VERIFY_MESSAGES,
-    matchesCredentialMeta,
     publicVerification,
-    readCredentialMeta,
-    verifySetupCredential,
-    writeCredentialMeta
+    verifySetupCredential
 } from './credentialVerify.mjs';
 
 /**
@@ -92,6 +89,13 @@ export const CONFIG_SOURCE_PATH = 'ai/configBase.mjs';
  * @type {Readonly<String[]>}
  */
 const CREDENTIAL_STEP_IDS = Object.freeze(['plane-credential', 'provider-key']);
+
+/**
+ * Minimum interval in milliseconds before an unchanged `unverified` or `invalid` credential is
+ * re-checked during `evaluate()`. `verified` verdicts hold until the file or provider changes.
+ * @type {Number}
+ */
+export const VERIFY_RETRY_COOLDOWN_MS = 60_000;
 
 const setupModules = new Map();
 
@@ -366,6 +370,9 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
     // effect's handler ran, its acknowledgement did not), and only the record on disk says which.
     let boundRecordPath = null;
 
+    // In-memory verdict cache (`stepId -> {path, mtimeMs, provider, verification, checkedAt}`).
+    const verificationCache = new Map();
+
     // the run owner's record operations are SERIALIZED: one chain, every read-modify-write of the
     // record (resolve, consent, retire, evaluate) runs after the previous one settled, so two answers
     // landing together never capture the same record and lose a consent. A rejected operation
@@ -550,9 +557,10 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
 
     /**
      * @summary Attaches non-secret credential verification state (`{status, login}`) onto consented
-     * credential steps. Already-verified metadata matching the file on disk is reused without network
-     * traffic; `unverified` or changed files are automatically re-checked in main process and their
-     * sidecar metadata is updated without ever exposing secret values across IPC.
+     * credential steps using an in-memory cache (`stepId -> {path, mtimeMs, provider, verification,
+     * checkedAt}`). A `verified` verdict holds while the secret file's path, `mtimeMs`, and provider
+     * stay unchanged; `unverified` and `invalid` verdicts hold for {@link VERIFY_RETRY_COOLDOWN_MS}
+     * before re-checking once. No sidecar file is ever written on disk.
      * @param {Object} options
      * @param {Object}      options.evaluation
      * @param {Object|null} [options.freshVerification=null] Map of `stepId -> verification` just verified in this call.
@@ -574,38 +582,34 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                     return {...step, verification: publicVerification(freshVerification[step.id])}
                 }
 
-                let rawSecret;
+                const stat = await fsModule.stat(step.answer).catch(() => null);
 
-                try {
-                    rawSecret = await fsModule.readFile(step.answer, 'utf8')
-                } catch {
+                if (!stat) {
+                    verificationCache.delete(step.id);
                     return step
                 }
 
-                const secret = rawSecret.trim();
-
-                if (!secret) return step;
-
                 const
                     stepProvider = step.id === 'provider-key' ? provider : null,
-                    meta         = await readCredentialMeta({fsModule, setupRoot, stepId: step.id});
+                    cached       = verificationCache.get(step.id),
+                    elapsed      = cached ? now() - cached.checkedAt : Infinity;
 
-                if (meta?.status === 'verified' && matchesCredentialMeta({answerPath: step.answer, meta, provider: stepProvider, secret, stepId: step.id})) {
-                    return {...step, verification: publicVerification(meta)}
+                if (cached && cached.path === step.answer && cached.mtimeMs === stat.mtimeMs && cached.provider === stepProvider &&
+                    (cached.verification.status === 'verified' || (elapsed >= 0 && elapsed < VERIFY_RETRY_COOLDOWN_MS))) {
+                    return {...step, verification: publicVerification(cached.verification)}
+                }
+
+                const rawSecret = await fsModule.readFile(step.answer, 'utf8').catch(() => null),
+                      secret    = rawSecret?.trim() ?? '';
+
+                if (!secret) {
+                    verificationCache.delete(step.id);
+                    return step
                 }
 
                 const fresh = await runVerification({provider: stepProvider, stepId: step.id, value: secret});
 
-                await writeCredentialMeta({
-                    answerPath  : step.answer,
-                    fsModule,
-                    now,
-                    provider    : stepProvider,
-                    secret,
-                    setupRoot,
-                    stepId      : step.id,
-                    verification: fresh
-                }).catch(() => {});
+                verificationCache.set(step.id, {checkedAt: now(), mtimeMs: stat.mtimeMs, path: step.answer, provider: stepProvider, verification: fresh});
 
                 return {...step, verification: publicVerification(fresh)}
             }));
@@ -969,16 +973,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         return refuse(reference.reason, {stepId})
                     }
 
-                    await writeCredentialMeta({
-                        answerPath  : reference.path,
-                        fsModule,
-                        now,
-                        provider    : stepId === 'provider-key' ? expected.provider : null,
-                        secret      : value.trim(),
-                        setupRoot,
-                        stepId,
-                        verification
-                    });
+                    const stat = await fsModule.stat(reference.path).catch(() => null);
+
+                    stat
+                        ? verificationCache.set(stepId, {checkedAt: now(), mtimeMs: stat.mtimeMs, path: reference.path, provider: stepId === 'provider-key' ? expected.provider : null, verification})
+                        : verificationCache.delete(stepId);
 
                     const consented = (await hostEffects.recordConsent({stepId, answer: reference.path, record, recordPath, host})).record;
 

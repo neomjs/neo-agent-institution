@@ -1,7 +1,7 @@
 import {expect, test}            from '@playwright/test';
 import {EventEmitter}            from 'node:events';
 import http                      from 'node:http';
-import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
 import fsPromises                from 'node:fs/promises';
 import {tmpdir}                  from 'node:os';
 import path                      from 'node:path';
@@ -12,6 +12,7 @@ import {
     CONFIG_SOURCE_PATH,
     SETUP_CHANNELS,
     SETUP_MODULE_PATHS,
+    VERIFY_RETRY_COOLDOWN_MS,
     createSetupBroker,
     loadSetupModules,
     registerSetupChannels,
@@ -2006,10 +2007,11 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
         }
     }
 
-    test('AC-1/AC-2/AC-3/AC-5: invalid GitHub token and Gemini key stay open in the credential window and write nothing; valid ones close, save 0600, and return verified metadata with zero secret leakage', async () => {
+    test('AC-1/AC-2/AC-3/AC-5: invalid GitHub token, GitLab token, and Gemini key stay open in the credential window and write nothing; valid ones close, save 0600 with zero sidecar files, and return verified metadata with zero secret leakage', async () => {
         const
             validGitHub = 'ghp_realLoopbackValidGitHubToken000111',
             badGitHub   = 'ghp_realLoopbackMadeUpGitHubToken999',
+            gitlabToken = 'glpat-realLoopbackGitLabTokenNeverSent',
             validGemini = 'AIzaSyRealLoopbackValidGeminiKey000111',
             badGemini   = 'AIzaSyRealLoopbackBadGeminiKey999999',
             standIn     = await startStandIn((req, res) => {
@@ -2052,20 +2054,23 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
             const first = await run.broker.evaluate(trusted, {});
             const recordPath = first.evaluation.recordPath;
 
-            // 1. GitHub token: bad token stays open in the credential window, writes NO file and NO consent
+            // 1. GitHub token: GitLab token rejects locally with zero network requests; bad GitHub token stays open, writes NO file and NO consent
             const ghPending = run.broker.credential(trusted, {stepId: 'plane-credential'});
             const ghWin     = await waitForWindow(kit.windows, 0);
 
-            ghWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, badGitHub);
+            ghWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, gitlabToken);
             await waitForErrorCount(ghWin, 2);
 
+            expect(ghWin.destroyed, 'GitLab token keeps GitHub window open').toBe(false);
+            expect(ghWin.webContents.sent.at(-1)).toEqual([PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.gitlabTokenAsGitHub}]);
+            expect(standIn.requests, 'GitLab token is rejected locally with zero HTTP requests').toHaveLength(0);
+
+            ghWin.webContents.ipc.emit(PROMPT_CHANNELS.submit, {}, badGitHub);
+            await waitForErrorCount(ghWin, 4);
+
             expect(ghWin.destroyed, 'bad GitHub token keeps window open').toBe(false);
-            expect(ghWin.webContents.sent.filter(([ch]) => ch === PROMPT_CHANNELS.error)).toEqual([
-                [PROMPT_CHANNELS.error, {checking: true, message: ''}],
-                [PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.githubInvalid}]
-            ]);
+            expect(ghWin.webContents.sent.at(-1)).toEqual([PROMPT_CHANNELS.error, {checking: false, message: VERIFY_MESSAGES.githubInvalid}]);
             expect(existsSync(path.join(run.setupRoot, 'credentials', 'plane-credential')), 'no token file written').toBe(false);
-            expect(existsSync(path.join(run.setupRoot, 'credentials', 'plane-credential.meta.json')), 'no meta written').toBe(false);
             expect(JSON.parse(readFileSync(recordPath, 'utf8')).consents).toEqual([]);
 
             // Valid token submitted in the SAME open window -> settles verified with @login
@@ -2110,39 +2115,35 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
             expect(rowOf(gemKept, 'provider-key').verification).toEqual({login: null, status: 'verified'});
             expect(rowOf(gemKept, 'plane-credential').verification).toEqual({login: 'ada-owner', status: 'verified'});
 
-            // AC-5: zero secret leakage across IPC payloads, sidecar metadata, setup record, and HTTP URLs
+            // RA-2: zero .meta.json sidecar files are ever created beside secrets
+            expect(readdirSync(path.join(run.setupRoot, 'credentials')).sort()).toEqual(['plane-credential', 'provider-key']);
+
+            // AC-5: zero secret leakage across IPC payloads, setup record, and HTTP URLs
             const
-                ghMetaText  = readFileSync(path.join(run.setupRoot, 'credentials', 'plane-credential.meta.json'), 'utf8'),
-                gemMetaText = readFileSync(path.join(run.setupRoot, 'credentials', 'provider-key.meta.json'), 'utf8'),
                 recordText  = readFileSync(recordPath, 'utf8'),
                 allSurfaces = [
                     JSON.stringify(ghKept),
                     JSON.stringify(gemKept),
-                    ghMetaText,
-                    gemMetaText,
                     recordText,
                     JSON.stringify(ghWin.webContents.sent),
                     JSON.stringify(gemWin.webContents.sent),
                     ...standIn.requests.map(req => req.url)
                 ].join('\n');
 
-            for (const secret of [validGitHub, badGitHub, validGemini, badGemini]) {
+            for (const secret of [validGitHub, badGitHub, gitlabToken, validGemini, badGemini]) {
                 expect(allSurfaces, `secret must never leak: ${secret}`).not.toContain(secret)
             }
 
-            expect(statSync(path.join(run.setupRoot, 'credentials', 'plane-credential.meta.json')).mode & 0o777).toBe(0o600);
-            expect(statSync(path.join(run.setupRoot, 'credentials', 'provider-key.meta.json')).mode & 0o777).toBe(0o600);
             expect(standIn.requests.filter(req => req.url.includes('v1beta/models')).every(req => !req.url.includes('key='))).toBe(true)
         } finally {
             await standIn.close()
         }
     });
 
-    test('AC-4: offline keeps both credentials as unverified and automatically re-checks them from disk on the next evaluate without leaking secrets', async () => {
+    test('AC-4 / RA-2: in-memory verdict cache holds verified until file changes, enforces 60s retry cooldown on unverified, checks once on fresh broker start, and writes zero .meta.json files', async () => {
         const
             validGitHub = 'ghp_offlineThenOnlineGitHubToken0001',
             validGemini = 'AIzaSyOfflineThenOnlineGeminiKey0001',
-            // Closed port for offline phase
             closedSrv   = http.createServer();
 
         await new Promise(resolve => closedSrv.listen(0, '127.0.0.1', resolve));
@@ -2151,15 +2152,18 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
 
         await new Promise(resolve => closedSrv.close(resolve));
 
-        let endpoints = {
-            gemini: `http://127.0.0.1:${closedPort}/v1beta/models?pageSize=1`,
-            github: `http://127.0.0.1:${closedPort}/user`
-        };
+        let clock     = 1_700_000_000_000,
+            endpoints = {
+                gemini: `http://127.0.0.1:${closedPort}/v1beta/models?pageSize=1`,
+                github: `http://127.0.0.1:${closedPort}/user`
+            };
 
         const
+            now     = () => clock,
             prompts = [validGitHub, validGemini],
             run     = await pinnedSetupHost({
                 machine         : MACHINES.laptop,
+                now,
                 promptCredential: async () => prompts.shift(),
                 verifyCredential: options => verifySetupCredential({...options, endpoints})
             });
@@ -2201,6 +2205,16 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
                 github: `${online.baseUrl}/user`
             };
 
+            // Under the 60s cooldown, repeated evaluations reuse cached `unverified` with zero network calls
+            clock += VERIFY_RETRY_COOLDOWN_MS - 1;
+            const cooled = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(cooled, 'plane-credential').verification).toEqual({login: null, status: 'unverified'});
+            expect(rowOf(cooled, 'provider-key').verification).toEqual({login: null, status: 'unverified'});
+            expect(online.requests, 'no network request before 60s retry cooldown').toHaveLength(0);
+
+            // At 60s elapsed, both credentials re-check once and flip to verified
+            clock += 1;
             const rechecked = await run.broker.evaluate(trusted, {});
 
             expect(rechecked.ok).toBe(true);
@@ -2210,18 +2224,46 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
             expect(JSON.stringify(rechecked)).not.toContain(validGitHub);
             expect(JSON.stringify(rechecked)).not.toContain(validGemini);
 
-            // Subsequent evaluate reuses verified metadata without hitting either endpoint again
+            // Verified verdicts hold across arbitrary elapsed time with zero extra HTTP requests while files stay unchanged
+            clock += 10 * VERIFY_RETRY_COOLDOWN_MS;
             const cached = await run.broker.evaluate(trusted, {});
 
             expect(rowOf(cached, 'plane-credential').verification).toEqual({login: 'offline-recovered', status: 'verified'});
             expect(rowOf(cached, 'provider-key').verification).toEqual({login: null, status: 'verified'});
-            expect(online.requests, 'verified credentials are not re-probed when unchanged').toHaveLength(2)
+            expect(online.requests, 'verified credentials stay cached while mtimeMs is unchanged').toHaveLength(2);
+
+            // Changing the file's mtimeMs invalidates that step's cached verdict and re-checks it once
+            const nextMtime = new Date(statSync(ghOffline.path).mtimeMs + 2_000);
+
+            utimesSync(ghOffline.path, nextMtime, nextMtime);
+            await run.broker.evaluate(trusted, {});
+            expect(online.requests.map(req => req.url)).toEqual(['/user', '/v1beta/models?pageSize=1', '/user']);
+
+            // A fresh broker instance (second start of the app) checks each credential once, then caches
+            const restarted = await pinnedSetupHost({
+                homeDir         : run.homeDir,
+                machine         : MACHINES.laptop,
+                now,
+                setupRoot       : run.setupRoot,
+                stateRoot       : run.stateRoot,
+                verifyCredential: options => verifySetupCredential({...options, endpoints})
+            });
+
+            const afterRestart = await restarted.broker.evaluate(trusted, {});
+
+            expect(rowOf(afterRestart, 'plane-credential').verification).toEqual({login: 'offline-recovered', status: 'verified'});
+            expect(rowOf(afterRestart, 'provider-key').verification).toEqual({login: null, status: 'verified'});
+            expect(online.requests, 'fresh broker checks once per credential').toHaveLength(5);
+
+            await restarted.broker.evaluate(trusted, {});
+            expect(online.requests, 'second evaluate on fresh broker hits in-memory cache').toHaveLength(5);
+            expect(readdirSync(path.join(run.setupRoot, 'credentials')).sort(), 'zero .meta.json files on disk').toEqual(['plane-credential', 'provider-key'])
         } finally {
             await online.close()
         }
     });
 
-    test('AC-4 negative reconnect: an offline-saved bad token flips to invalid on next evaluate once GitHub is reachable', async () => {
+    test('AC-4 / RA-2 negative reconnect: an offline-saved bad token flips to invalid after 60s cooldown and stays throttled between retries', async () => {
         const
             badGitHub = 'ghp_savedOfflineBadToken000000',
             server    = await startStandIn((req, res) => {
@@ -2230,10 +2272,12 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
             });
 
         try {
-            let offline = true;
+            let clock   = 1_700_000_000_000,
+                offline = true;
 
             const run = await pinnedSetupHost({
                 machine         : MACHINES.laptop,
+                now             : () => clock,
                 promptCredential: async () => badGitHub,
                 verifyCredential: options => offline
                     ? Promise.resolve({login: null, message: null, status: 'unverified'})
@@ -2249,10 +2293,34 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
 
             offline = false;
 
+            // Immediate evaluation before 60s does not hit GitHub
+            const beforeCooldown = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(beforeCooldown, 'plane-credential').verification).toEqual({login: null, status: 'unverified'});
+            expect(server.requests).toHaveLength(0);
+
+            // Once 60s pass, the bad token is checked once and flips to invalid
+            clock += VERIFY_RETRY_COOLDOWN_MS;
             const rechecked = await run.broker.evaluate(trusted, {});
 
             expect(rowOf(rechecked, 'plane-credential').verification).toEqual({login: null, status: 'invalid'});
-            expect(JSON.stringify(rechecked)).not.toContain(badGitHub)
+            expect(server.requests).toHaveLength(1);
+            expect(JSON.stringify(rechecked)).not.toContain(badGitHub);
+
+            // Immediate re-evaluation while invalid stays throttled under the 60s cooldown
+            clock += VERIFY_RETRY_COOLDOWN_MS - 1;
+            const throttled = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(throttled, 'plane-credential').verification).toEqual({login: null, status: 'invalid'});
+            expect(server.requests, 'invalid verdict is not re-probed before 60s').toHaveLength(1);
+
+            // After another 60s, it re-checks once
+            clock += 1;
+            const retried = await run.broker.evaluate(trusted, {});
+
+            expect(rowOf(retried, 'plane-credential').verification).toEqual({login: null, status: 'invalid'});
+            expect(server.requests).toHaveLength(2);
+            expect(readdirSync(path.join(run.setupRoot, 'credentials'))).toEqual(['plane-credential'])
         } finally {
             await server.close()
         }
