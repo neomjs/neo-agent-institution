@@ -37,6 +37,7 @@ import {pathToFileURL}                                                          
 import {carriesSecret}                                                                                                              from './mainLog.mjs';
 import {PLANE_CREDENTIAL_FD}                                                                                                        from './planeCredentialPipe.mjs';
 import {acquireHostRuntimeGeneration, loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, materializeRuntimeGeneration} from './runtimeGeneration.mjs';
+import {isLocalPlane}                                                                                                               from './wakeReceiver.mjs';
 
 export const ORCHESTRATOR_ENTRY          = 'ai/daemons/orchestrator/daemon.mjs';
 export const FLEET_SERVER_ENTRY          = 'ai/services/fleet/devFleetServer.mjs';
@@ -56,8 +57,9 @@ export const FLEET_BEARER_FD_ENV         = 'NEO_FLEET_BEARER_FD';
 const ORCHESTRATOR_READY_MARKER = '[Orchestrator] Started.';
 
 const
-    fleetRuntimeContracts = new Map(),
-    ownModeContracts      = new Map();
+    fleetRuntimeContracts  = new Map(),
+    hostEdgeProfileModules = new Map(),
+    ownModeContracts       = new Map();
 
 /**
  * @summary Resolves the separately installed Agent OS checkout for checkout-mode supervision.
@@ -211,6 +213,90 @@ export function loadOwnModeContracts({runtimeRoot} = {}) {
     ownModeContracts.set(absoluteRuntimeRoot, loading);
 
     return loading
+}
+
+/**
+ * @summary Resolves the host-edge LM Studio model-lane decision record env fragment for a spawned
+ * Fleet child from the selected Brain runtime's `src/composition/orchestrator/hostEdgeProfile.mjs`
+ * and `ai/daemons/orchestrator/authorityLease.mjs` without restating directory, lease, or record
+ * filenames in Institution. Returns `{}` when an explicit `NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH`
+ * is already in `env`, when `planeBase` points to a non-local plane, when no fresh `host-edge`
+ * authority lease is held on this machine, or when an older Brain runtime omits the required exports.
+ * @param {Object} [options={}]
+ * @param {Object} [options.env=process.env] Environment consulted for an explicit override.
+ * @param {Object} [options.fsModule=fs] Filesystem seam forwarded to `inspectAuthorityLease`.
+ * @param {String} [options.homeDir] Optional home directory forwarded to `resolveHostEdgeStateDir`.
+ * @param {Number} [options.now] Optional epoch ms clock forwarded to `inspectAuthorityLease`.
+ * @param {String|null} [options.planeBase=null] Configured plane URL; non-local URLs return `{}`.
+ * @param {String} [options.platform] Optional platform forwarded to `resolveHostEdgeStateDir`.
+ * @param {String} options.runtimeRoot Absolute Brain checkout or packaged organism root.
+ * @returns {Promise<Object<String, String>>} `{NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH}` or `{}`.
+ */
+export async function resolveHostEdgeLmsLaneRecordEnv({
+    env = process.env,
+    fsModule = fs,
+    homeDir,
+    now,
+    planeBase = null,
+    platform,
+    runtimeRoot
+} = {}) {
+    if (typeof runtimeRoot !== 'string' || !path.isAbsolute(runtimeRoot)) {
+        throw new TypeError('Host-edge profile resolution requires an explicit absolute runtimeRoot; no cwd fallback.')
+    }
+
+    if (env && Object.hasOwn(env, 'NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH')) {
+        return {}
+    }
+
+    const configuredPlaneBase = typeof planeBase === 'string' ? planeBase.trim() : '';
+
+    if (configuredPlaneBase && !isLocalPlane(configuredPlaneBase)) {
+        return {}
+    }
+
+    const absoluteRuntimeRoot = path.resolve(runtimeRoot);
+
+    let loading = hostEdgeProfileModules.get(absoluteRuntimeRoot);
+
+    if (!loading) {
+        loading = Promise.all([
+            import(pathToFileURL(path.join(absoluteRuntimeRoot, 'src/composition/orchestrator/hostEdgeProfile.mjs')).href).catch(() => null),
+            import(pathToFileURL(path.join(absoluteRuntimeRoot, 'ai/daemons/orchestrator/authorityLease.mjs')).href).catch(() => null)
+        ]).then(([profile, lease]) => ({lease, profile}));
+        hostEdgeProfileModules.set(absoluteRuntimeRoot, loading)
+    }
+
+    const {lease, profile} = await loading;
+
+    if (typeof profile?.resolveHostEdgeStateDir !== 'function' ||
+        typeof profile?.buildHostEdgeEnv !== 'function' ||
+        typeof lease?.inspectAuthorityLease !== 'function') {
+        return {}
+    }
+
+    const
+        dirOptions = {
+            ...(homeDir  !== undefined ? {homeDir}  : {}),
+            ...(platform !== undefined ? {platform} : {})
+        },
+        stateDir   = profile.resolveHostEdgeStateDir(dirOptions),
+        hostEdge   = lease.inspectAuthorityLease({
+            dir    : stateDir,
+            fs     : fsModule,
+            profile: 'host-edge',
+            ...(now !== undefined ? {now} : {})
+        });
+
+    if (hostEdge?.fresh !== true) {
+        return {}
+    }
+
+    const recordPath = profile.buildHostEdgeEnv({stateDir})?.NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH;
+
+    return typeof recordPath === 'string' && recordPath.trim()
+        ? {NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH: recordPath}
+        : {}
 }
 
 /**

@@ -1,7 +1,8 @@
 import BaseContainer                from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import DeploymentServices           from '../../store/DeploymentServices.mjs';
+import LocalModelsContainer         from './LocalModelsContainer.mjs';
 import PlaneList                    from './List.mjs';
-import SeatRootContainer             from './SeatRootContainer.mjs';
+import SeatRootContainer            from './SeatRootContainer.mjs';
 import AgentFreshness               from '../../util/AgentFreshness.mjs';
 import ViewerTime                   from '../../util/ViewerTime.mjs';
 import {FLEET_WIRE_RESPONSE_STATES} from '../../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
@@ -52,10 +53,12 @@ const lane = (id, eyebrow) => ({
 });
 
 /**
- * The System keeper-view — the connected instance's engine room. The plane cards and maintenance
- * lanes read the `fleetDeploymentState` picture the cockpit's read owner lands on the Viewport
- * provider. A separate installation section shows the shell-owned seat-root transition; its scope
- * is this installed shell, never the connected plane.
+ * The System keeper-view — the connected instance's engine room. Plane services stay observe-only:
+ * the plane cards and maintenance lanes read the `fleetDeploymentState` picture the cockpit's read
+ * owner lands on the Viewport provider. Beside them sit two bounded host controls: the local
+ * embedding and chat model switches ({@link AgentOS.view.system.LocalModelsContainer}), which are
+ * the operator-authorized local-memory control, and the installation-scoped seat-root transition
+ * ({@link AgentOS.view.system.SeatRootContainer}).
  *
  * @summary Binds the provider-held picture and the read's own connection observation; projects the
  * picture's service rows into a view-owned {@link AgentOS.store.DeploymentServices store} the
@@ -63,7 +66,8 @@ const lane = (id, eyebrow) => ({
  * maintenance blocks. Honest states are first-class: never answered says so, a stale picture keeps
  * its cards and dates them, an unavailable or unsupported wire is ONE reason for the whole view (no
  * card guesses), and the logs region names its missing verb rather than showing a stream that is
- * not the plane's. The installation section has its own shell-owned controller and state.
+ * not the plane's. Local embedding/chat model switches and the installation section manage their
+ * own bounded host state.
  *
  * @class AgentOS.view.system.Container
  * @extends Neo.container.Base
@@ -164,7 +168,7 @@ class Container extends BaseContainer {
                 ntype    : 'component',
                 cls      : ['fm-system-chip'],
                 reference: 'observe',
-                text     : 'observe-only'
+                text     : 'services: observe-only'
             }, {
                 ntype    : 'component',
                 cls      : ['fm-system-fresh', 'is-cold'],
@@ -182,6 +186,26 @@ class Container extends BaseContainer {
             flex     : 'none',
             reference: 'seat-root-move'
         }, {
+            module   : LocalModelsContainer,
+            flex     : 'none',
+            reference: 'local-models'
+        }, {
+            ntype    : 'container',
+            cls      : ['fm-system-services-head'],
+            flex     : 'none',
+            layout   : {ntype: 'hbox', align: 'center'},
+            reference: 'services-head',
+            items    : [{
+                ntype: 'component',
+                cls  : ['fm-system-services-title'],
+                tag  : 'h3',
+                text : 'Services'
+            }, {
+                ntype: 'component',
+                cls  : ['fm-system-services-scope'],
+                text : 'this plane · observe-only'
+            }]
+        }, {
             // the honest empty line for a picture with no rows — never a blank claiming to be the plane
             ntype    : 'component',
             cls      : ['fm-system-empty'],
@@ -190,7 +214,7 @@ class Container extends BaseContainer {
             text     : 'No plane cards yet — the picture arrives with the first read from the fleet server.'
         }, {
             module   : PlaneList,
-            flex     : 1,
+            flex     : '1 0 auto',
             reference: 'planes'
         }, {
             ntype: 'container',
@@ -248,6 +272,7 @@ class Container extends BaseContainer {
 
         me.serviceStore = Neo.create(DeploymentServices);
         me.getReference('planes').store = me.serviceStore;
+        me.getReference('local-models')?.set({boundProfileId: me.boundProfileId});
 
         me.applyPicture();
         me.applyConnection();
@@ -264,15 +289,35 @@ class Container extends BaseContainer {
         super.destroy(...args)
     }
 
-    /** @param {String|null} value @param {String|null} oldValue */
+    /**
+     * @summary Updates scope, plane picture, and host-scoped local models when the bound profile changes.
+     * @param {String|null} value    Next bound profile id.
+     * @param {String|null} oldValue Previous bound profile id.
+     * @protected
+     */
     afterSetBoundProfileId(value, oldValue) {
-        // the scope line AND the picture: a held picture is judged against the bound profile
-        this.isConstructed && (this.applyScope(), this.applyPicture())
+        let me = this;
+
+        if (me.isConstructed) {
+            me.applyScope();
+            me.applyPicture();
+            me.getReference('local-models')?.set({boundProfileId: value})
+        }
     }
 
-    /** @param {Object|null} value @param {Object|null} oldValue */
+    /**
+     * @summary Re-renders the deployment picture and refreshes local model state on health updates.
+     * @param {Object|null} value    Next deployment state picture.
+     * @param {Object|null} oldValue Previous deployment state picture.
+     * @protected
+     */
     afterSetDeploymentState(value, oldValue) {
-        this.isConstructed && this.applyPicture()
+        let me = this;
+
+        if (me.isConstructed) {
+            me.applyPicture();
+            value?.state && me.getReference('local-models')?.refresh()
+        }
     }
 
     /** @param {Neo.data.Store|null} value @param {Neo.data.Store|null} oldValue */
@@ -284,9 +329,24 @@ class Container extends BaseContainer {
 
     /** @param {Object|null} value @param {Object|null} oldValue */
     afterSetSystemConnection(value, oldValue) {
+        let me = this;
+
         // the observation line AND the picture: a failed read qualifies a retained picture, and
         // every observation is a tick on which its age advances from the reader's anchor
-        this.isConstructed && (this.applyConnection(), this.applyPicture())
+        if (me.isConstructed) {
+            me.applyConnection();
+            me.applyPicture();
+
+            let state       = value?.state ?? null,
+                prevState   = oldValue?.state ?? null,
+                localModels = me.getReference('local-models');
+
+            if (state && state !== 'connecting') {
+                localModels?.markUnanswered()
+            } else if (!state && prevState && prevState !== 'connecting') {
+                localModels?.refresh()
+            }
+        }
     }
 
     /** @param {Number|null} value @param {Number|null} oldValue */
@@ -355,9 +415,10 @@ class Container extends BaseContainer {
             me.getReference('reason-text').text = copy.text
         }
 
-        reasonBlock.hidden = !unavailable;
-        me.getReference('planes').hidden = unavailable;
-        me.getReference('empty').hidden  = unavailable || services.length > 0;
+        reasonBlock.hidden                      = !unavailable;
+        me.getReference('services-head').hidden = unavailable;
+        me.getReference('planes').hidden        = unavailable;
+        me.getReference('empty').hidden         = unavailable || services.length > 0;
 
         if (me.serviceStore) {
             me.serviceStore.clear();

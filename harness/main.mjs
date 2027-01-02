@@ -70,6 +70,7 @@ import {
     registerOwnedChild,
     resolveAttachLocalPlaneBase,
     resolveBrainMode,
+    resolveHostEdgeLmsLaneRecordEnv,
     resolveHostTenantFamilyRosterPath,
     resolveLauncherRuntime,
     resolveUiFleetTransport,
@@ -1575,6 +1576,13 @@ async function bootProductBrain() {
             throw new Error(`fleet port ${fleetPort} cannot be reused: ${live.fleetRefusalReason || 'listener did not prove canonical Fleet identity'} — free the port or set NEO_FLEET_PORT`)
         }
 
+        const hostEdgeLaneEnv = await resolveHostEdgeLmsLaneRecordEnv({
+            env        : process.env,
+            homeDir    : app.getPath('home'),
+            planeBase  : plan.planeBase,
+            runtimeRoot: agentosRuntimeRoot
+        }).catch(() => ({}));
+
         await bootFleetWithPlaneRecovery({
             children       : brainState.children,
             mode,
@@ -1607,7 +1615,7 @@ async function bootProductBrain() {
                         credentialPipe   : launchedPlane !== null,
                         fleetBearer      : fleetBearerToken,
                         verificationProof: launcherRuntime.verificationProof,
-                        env              : {...packagedEnv, ...wakeReceiverCustody?.env(), NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
+                        env              : {...packagedEnv, ...wakeReceiverCustody?.env(), NEO_FLEET_PORT: String(fleetPort), ...hostEdgeLaneEnv, ...(localPlane?.planeEnv ?? {})},
                         onLog            : line => {fleetLastLine = line; brainLog(line)},
                         repoRoot         : agentosRuntimeRoot
                     })),
@@ -1839,13 +1847,22 @@ async function bootUiFleetTransport() {
     // composition (brain.mjs#resolveUiFleetTransport); this wrapper only binds the real
     // collaborators: env coordinates, the shell bearer, the child spawner, and the owner registry.
     const
-        fleetPort    = Number(process.env.NEO_FLEET_PORT) || 8083,
-        spawnUiFleet = port => startBrainChild({
+        fleetPort       = Number(process.env.NEO_FLEET_PORT) || 8083,
+        uiPaths         = await resolveBrainPaths({env: process.env, repoRoot: agentosRuntimeRoot}).catch(() => null),
+        hostEdgeLaneEnv = uiPaths
+            ? await resolveHostEdgeLmsLaneRecordEnv({
+                env        : process.env,
+                homeDir    : app.getPath('home'),
+                planeBase  : uiPaths.fleetPlaneBase,
+                runtimeRoot: agentosRuntimeRoot
+            }).catch(() => ({}))
+            : {},
+        spawnUiFleet    = port => startBrainChild({
             entry            : FLEET_SERVER_ENTRY,
             args             : launcherRuntime.launchArgs,
             fleetBearer      : fleetBearerToken,
             verificationProof: launcherRuntime.verificationProof,
-            env              : {...(app.isPackaged ? {ELECTRON_RUN_AS_NODE: '1'} : {}), NEO_FLEET_PORT: String(port)},
+            env              : {...(app.isPackaged ? {ELECTRON_RUN_AS_NODE: '1'} : {}), ...hostEdgeLaneEnv, NEO_FLEET_PORT: String(port)},
             onLog            : brainLog,
             repoRoot         : agentosRuntimeRoot
         });
@@ -1951,6 +1968,7 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
             ...(packagedMode
                 ? {...buildPackagedBrainEnv({agentsRoot: path.join(isolationRoot, 'fleet', 'agents'), backupRoot: path.join(isolationRoot, 'backups'), dataRoot: isolationRoot}), ...runtimeEnv, NEO_CHROMA_PORT: String(chromaPort), NEO_FLEET_PORT: String(fleetPort), NEO_NL_PORT: String(bridgePort)}
                 : buildBrainProfile({bridgePort, chromaPort, fleetPort, isolationRoot})),
+            NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH: '',
             ...planeEnv,
             ...extraEnv
         },

@@ -282,7 +282,7 @@ export function installFleetBridge({
           ),
           agentOS = target.AgentOS = target.AgentOS || {};
 
-    for (const method of ['approvePublishRevision', 'editPublishRequest', 'publish', 'readPublishSwitches', 'setPublishSwitch', 'setSeatSleep']) {
+    for (const method of ['approvePublishRevision', 'editPublishRequest', 'getModelLaneState', 'publish', 'readPublishSwitches', 'setModelLaneState', 'setPublishSwitch', 'setSeatSleep']) {
         if (!(method in registryBridge)) {
             Object.defineProperty(registryBridge, method, {
                 configurable: true,

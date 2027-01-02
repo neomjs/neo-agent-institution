@@ -222,7 +222,7 @@
     <div>
       <div class="eyebrow">Design sketch v4 · neomjs/neo-agent-institution#308 · design only · real data: deployment-state snapshot 2026-09-28 14:29:50 UTC, orchestrator log 13:00–14:30 UTC, REM run ledger read 14:33 UTC, heal and recovery ledgers and the Docker API 14:50–14:56 UTC</div>
       <h1>System — the plane diagnosing and healing itself</h1>
-      <p class="lede">Agent OS runs on self-diagnostics and self-healing. The diagnostics daemon notices and classifies (ADR 0025); the recovery actuator takes one bounded action at a time (ADR 0026). This view shows that loop at work, the maintenance that keeps the plane healthy, and what it runs on. Nobody is asked to act: where healing stops, the view names the gap in the daemons that has to close. Observe-only by declaration.</p>
+      <p class="lede">Agent OS runs on self-diagnostics and self-healing. The diagnostics daemon notices and classifies (ADR 0025); the recovery actuator takes one bounded action at a time (ADR 0026). This view shows that loop at work, the maintenance that keeps the plane healthy, and what it runs on. Where healing stops, the view names the gap in the daemons that has to close. Services are observe-only by declaration; local embedding and chat model switches are the operator-authorized local-memory control.</p>
       <p class="delta"><b>v4 (2026-09-28, operator direction).</b> The installed view clipped its content and led with detector vocabulary ("restart churn", "class · threshold 90% · 2 samples"): fields a writer emits, not answers a keeper needs. v4 leads with the healing loop, moves every raw field one step down into each container's detail, and brings the scheduler back inside System as maintenance <i>now · waiting · next</i>, reversing v3's split. Progress is shown only where the plane measures it.</p>
     </div>
     <button class="theme" type="button" id="themeToggle" aria-label="Toggle the skin">Skin: auto</button>
@@ -256,7 +256,7 @@
         <li><b>Self-healing</b> leads, because it is the plane's own account of its health. Each condition reads as the loop: <i>diagnosed → acted → now</i>. A condition that healed says so and gets out of the way. A condition at the edge of autonomy says why the loop stops there, as when ADR 0026 §2.8 refuses a raise past the knob's cap by design, and names the daemon work that moves the edge, with its ticket. No item tells a human to act.</li>
         <li><b>Maintenance</b> comes second, because the heavy lane decides what the plane can do next. <i>Now</i> shows the lease holder with its phase and measured progress, <i>waiting</i> shows what the lease is holding back, and <i>next</i> shows the candidates the schedule picks from, and the rule it picks by.</li>
         <li><b>Containers</b> come last, as an inventory: name, state word and one plain line each. The detector fields (pressure disposition, class, thresholds, churn baseline, diagnosis records) are still here, inside each container's detail. They inform the diagnosis; they are not the overview.</li>
-        <li><b>No verbs, and no asks.</b> The view carries no restart, raise or fix, and no "decide" line. Healing belongs to the daemons. A gap in it is maintainer work, routed through its ticket, not an operator runtime task.</li>
+        <li><b>Services stay observe-only; local models carry two operator switches.</b> Service cards and healing carry no restart, raise or fix, and no "decide" line — healing belongs to the daemons, and a gap in it is maintainer work routed through its ticket. The local models block is the operator-authorized local-memory control on this host: turning the local embedding and chat models off or on to free or reclaim machine memory, confirmed explicitly before any change.</li>
       </ol>
     </section>
 
@@ -305,7 +305,7 @@
       <div class="sv-head">
         <h2 class="sv-title">System</h2>
         <span class="sv-scope">diagnosing <b>local-agent-os</b> · via fleet-server</span>
-        <span class="chip observe">observe-only</span>
+        <span class="chip observe">services: observe-only</span>
         <span class="chip illus">illustration · composed from reads 13:00–14:56 UTC</span>
         <span class="sv-fresh">snapshot 14:29:50 · <span class="nw">30 s</span> old · the orchestrator writes every <span class="nw">30 s</span></span>
       </div>
@@ -507,7 +507,7 @@
       <div class="sv-head">
         <h2 class="sv-title">System</h2>
         <span class="sv-scope">diagnosing <b>local-agent-os</b> · via fleet-server</span>
-        <span class="chip observe">observe-only</span>
+        <span class="chip observe">services: observe-only</span>
         <span class="sv-fresh stale">snapshot 14:29:50 · 6 min old, past the horizon · showing the last known picture</span>
       </div>
       <div class="band dim">
@@ -524,7 +524,7 @@
       <div class="sv-head">
         <h2 class="sv-title">System</h2>
         <span class="sv-scope">diagnosing <b>local-agent-os</b> · via fleet-server</span>
-        <span class="chip observe">observe-only</span>
+        <span class="chip observe">services: observe-only</span>
         <span class="sv-fresh none">no snapshot</span>
       </div>
       <div class="reason">
@@ -558,7 +558,7 @@
       <h2>Decisions recorded</h2>
       <ol>
         <li><b>Order:</b> self-healing → maintenance → containers (operator, 2026-09-28: Agent OS is self-diagnostics and self-healing).</li>
-        <li><b>No asks</b> (section 3, item 4): where healing stops, the view names the daemon work and its issue.</li>
+        <li><b>Services stay observe-only</b> (section 3, item 4): where healing stops, the view names the daemon work and its issue; only the local embedding and chat model switches act on operator authority to reclaim or restore host memory.</li>
         <li><b>A container's word is its run state</b> (serving, restarting, stopped). The diagnosis lives in the self-healing band, so a wrong diagnosis cannot paint a serving store red.</li>
         <li><b>Raw vocabulary one level down.</b> Detector fields stay in each container's detail, framed by a plain sentence. The overview never shows a field the operator would have to decode.</li>
         <li><b>The scheduler lives inside System</b> as maintenance <i>now · waiting · next</i>. This reverses v3's split: the heavy lane is the plane's own state, not a separate pane.</li>

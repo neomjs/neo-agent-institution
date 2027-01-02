@@ -13,8 +13,6 @@
     margin               : 0;
     padding              : 0;
     list-style           : none;
-    overflow             : auto;
-    min-height           : 0;
     container-type       : inline-size;
 
     .fm-plane-card {

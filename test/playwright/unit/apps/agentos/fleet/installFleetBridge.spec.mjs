@@ -1232,4 +1232,57 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
         for (const handle of handles) handle.close();
         expect(unsubscribed).toEqual(['shell-seat-1', 'shell-seat-2', 'shell-seat-3', 'shell-seat-4', 'shell-seat-5', 'shell-seat-6'])
     });
+
+    test('exposes getModelLaneState and setModelLaneState across direct-browser and shell transports while preserving FLEET_WIRE_METHODS key parity', async () => {
+        const
+            directSent = [],
+            shellSent  = [],
+            directBridge = installFleetBridge({
+                bearerToken: testBearer,
+                fetchImpl  : async (_url, init) => {
+                    const body = JSON.parse(init.body);
+                    directSent.push(body);
+
+                    if (body.method === 'setModelLaneState') {
+                        return {
+                            json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                                result: {ok: false, status: 'not-confirmed'}
+                            })
+                        }
+                    }
+
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            result: {applicable: false, reason: 'not-applicable'}
+                        })
+                    }
+                },
+                target: {},
+                url   : fleetUrl
+            }),
+            shellBridge = installFleetBridge({
+                credentialIngress: 'shell',
+                send             : async request => {
+                    shellSent.push(request);
+                    return createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                        result: {echo: request.method, params: request.params}
+                    })
+                },
+                target: {}
+            });
+
+        expect(Object.keys(directBridge).sort()).toEqual([...FLEET_WIRE_METHODS].sort());
+        expect(Object.keys(shellBridge).sort()).toEqual([...FLEET_WIRE_METHODS].sort());
+
+        await expect(directBridge.getModelLaneState()).resolves.toEqual({applicable: false, reason: 'not-applicable'});
+        await expect(directBridge.setModelLaneState({lane: 'chat', enabled: false})).resolves.toEqual({ok: false, status: 'not-confirmed'});
+        await expect(shellBridge.getModelLaneState()).resolves.toEqual({echo: 'getModelLaneState', params: undefined});
+        await expect(shellBridge.setModelLaneState({lane: 'embedding', enabled: true})).resolves.toEqual({
+            echo  : 'setModelLaneState',
+            params: {lane: 'embedding', enabled: true}
+        });
+
+        expect(directSent.map(entry => entry.method)).toEqual(['getModelLaneState', 'setModelLaneState']);
+        expect(shellSent.map(entry => entry.method)).toEqual(['getModelLaneState', 'setModelLaneState'])
+    });
 });
