@@ -145,19 +145,37 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
             expect(view.getReference('lane-chat-switch').disabled).toBe(false);
             expect(view.getReference('lane-chat-switch').text).toBe('Turn off');
 
-            // Without a second read, merely advancing the clock does not mark the lane stalled
+            // A failed read or markUnanswered() midway through the 15-min window keeps the elapsed count
+            view.now = t0 + 10 * 60_000;
+            failRead = true;
+            await view.refresh();
+            expect(view.getReference('lane-chat-switch').hidden).toBe(true);
+            view.markUnanswered();
+            expect(view.getReference('lane-chat-switch').hidden).toBe(true);
+            failRead = false;
+
+            // Without a second successful read, merely advancing the clock does not mark the lane stalled
             view.now = t0 + ModelLanes.stalledPromptMs;
             view.applyState();
-            expect(view.getReference('lane-chat-row').cls).toContain('is-warn');
             expect(view.getReference('lane-chat-row').cls).not.toContain('is-bad');
 
-            // Second read >= 5 min later with unchanged lastUsedTime -> trouble tone
+            // Read >= 15 min after the first observation with unchanged lastUsedTime -> trouble tone keeping last answer
             await view.refresh();
-            expect(view.getReference('lane-chat-status').text).toBe('Loaded, no answer for 5 min · 1 queued · 15.7 GiB');
+            expect(view.getReference('lane-chat-status').text).toContain('Loaded, no answer for 15 min · last answer');
+            expect(view.getReference('lane-chat-status').text).toContain('1 queued · 15.7 GiB');
             expect(view.getReference('lane-chat-row').cls).toContain('is-bad');
             expect(view.getReference('lane-chat-row').cls).not.toContain('is-loaded');
 
-            // Advancing lastUsedTime while busy resets the 5-min clock back to busy in hint tone
+            // Switching to generating (active but not processingPrompt) returns to amber busy even past 15 min
+            snap.lanes.chat.status = 'generating';
+            view.now = t0 + ModelLanes.stalledPromptMs + 5_000;
+            await view.refresh();
+            expect(view.getReference('lane-chat-status').text).toContain('Loaded, busy · last answer');
+            expect(view.getReference('lane-chat-row').cls).toContain('is-warn');
+            expect(view.getReference('lane-chat-row').cls).not.toContain('is-bad');
+            snap.lanes.chat.status = 'processingPrompt';
+
+            // Advancing lastUsedTime while busy resets the 15-min clock back to busy in hint tone
             view.now = t0 + ModelLanes.stalledPromptMs + 10_000;
             snap.lanes.chat.lastUsedTime = view.now - 1_000;
             await view.refresh();

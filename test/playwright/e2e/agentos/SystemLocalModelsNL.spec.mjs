@@ -242,19 +242,19 @@ test.describe('System keeper-view — local embedding & chat model switches', ()
             await expect(chatRow).toContainText('Loaded, busy · last answer');
             await expect(chatButton).toBeEnabled();
 
-            // Same lastUsedTime still busy 5 min later -> trouble styling (is-bad) with Turn off still live
-            await app.setProperties(panelId, {now: t0 + 300_000});
+            // Same lastUsedTime still processingPrompt 15 min later -> trouble styling (is-bad) keeping last answer and live Turn off
+            await app.setProperties(panelId, {now: t0 + 900_000});
             await refreshLocalModels(app);
             await expect(chatRow).toHaveClass(/\bis-bad\b/);
             await expect(chatRow).not.toHaveClass(/\bis-loaded\b/);
-            await expect(chatRow).toContainText('Loaded, no answer for 5 min');
+            await expect(chatRow).toContainText('Loaded, no answer for 15 min · last answer');
             await expect(chatButton).toBeEnabled();
 
             // Advancing lastUsedTime while busy resets the clock back to busy in hint tone
-            await app.setProperties(panelId, {now: t0 + 310_000});
+            await app.setProperties(panelId, {now: t0 + 910_000});
             fleet.controller.state.lanes.chat = {
                 ...fleet.controller.state.lanes.chat,
-                lastUsedTime: t0 + 309_000
+                lastUsedTime: t0 + 909_000
             };
             await refreshLocalModels(app);
             await expect(chatRow).toHaveClass(/\bis-warn\b/);

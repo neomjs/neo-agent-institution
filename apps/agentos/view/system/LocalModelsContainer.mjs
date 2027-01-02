@@ -181,9 +181,9 @@ class LocalModelsContainer extends Container {
         super.destroy(...args)
     }
 
-    /** @summary Clears stale loaded state and live switches immediately when Fleet contact is lost. */
+    /** @summary Clears stale loaded state and live switches on Fleet contact loss while keeping elapsed prompt-stall counts. */
     markUnanswered() {
-        this.resetSession('unanswered');
+        this.resetSession('unanswered', {preserveBusy: true});
         this.isConstructed && this.applyState()
     }
 
@@ -284,15 +284,24 @@ class LocalModelsContainer extends Container {
 
     /**
      * @summary Cancels the timer, invalidates in-flight reads/writes, and clears transient state.
-     * @param {String|null} readStatus Next `lastReadStatus` token (`null` or `'unanswered'`).
+     * @param {String|null} readStatus                Next `lastReadStatus` token (`null` or `'unanswered'`).
+     * @param {Object}      [options={}]              Reset options.
+     * @param {Boolean}     [options.preserveBusy=false] Keep elapsed `processingPrompt` observations across transient read loss.
      * @protected
      */
-    resetSession(readStatus) {
+    resetSession(readStatus, {preserveBusy=false}={}) {
         let me = this;
         if (me.timerId !== null) { clearTimeout(me.timerId); me.timerId = null }
         me.opGen++;
         me.sessionGen++;
-        me.set({busyObservedByLane: {}, lastReadStatus: readStatus, modelLaneState: null, noticesByLane: {}, pendingByLane: {}, unsupportedServer: false})
+        me.set({
+            ...(preserveBusy ? {} : {busyObservedByLane: {}}),
+            lastReadStatus   : readStatus,
+            modelLaneState   : null,
+            noticesByLane    : {},
+            pendingByLane    : {},
+            unsupportedServer: false
+        })
     }
 
     /** @summary Schedules or clears the single timer covering active write deadlines and settle polls. */

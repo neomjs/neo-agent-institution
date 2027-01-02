@@ -189,53 +189,89 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
         });
         expect(freshBusy.statusText).not.toContain('last answer');
 
-        // Unchanged lastUsedTime remaining busy just under 5 min stays busy; at >= 5 min becomes trouble
+        // Unchanged lastUsedTime remaining processingPrompt just under 15 min stays busy; at >= 15 min becomes trouble keeping last answer
         const
-            underFiveMin     = fixedNow + ModelLanes.stalledPromptMs - 1,
-            atFiveMin        = fixedNow + ModelLanes.stalledPromptMs,
-            observedUnder    = ModelLanes.observeBusy(observedFirst, restedBusySnap, underFiveMin),
+            underFifteenMin  = fixedNow + ModelLanes.stalledPromptMs - 1,
+            atFifteenMin     = fixedNow + ModelLanes.stalledPromptMs,
+            observedUnder    = ModelLanes.observeBusy(observedFirst, restedBusySnap, underFifteenMin),
             stillBusy        = ModelLanes.describeLane({
                 busyObserved: observedUnder.chat,
                 lane        : 'chat',
-                options     : {...opts, now: underFiveMin},
+                options     : {...opts, now: underFifteenMin},
                 snapshot    : restedBusySnap
             }),
-            observedStalled  = ModelLanes.observeBusy(observedUnder, restedBusySnap, atFiveMin),
+            // A failed read (snapshot === null) preserves the elapsed processingPrompt observation instead of resetting the clock
+            preservedOnFail  = ModelLanes.observeBusy(observedUnder, null, underFifteenMin + 500),
+            observedStalled  = ModelLanes.observeBusy(preservedOnFail, restedBusySnap, atFifteenMin),
             stalledDesc      = ModelLanes.describeLane({
                 busyObserved: observedStalled.chat,
                 lane        : 'chat',
-                options     : {...opts, now: atFiveMin},
+                options     : {...opts, now: atFifteenMin},
                 snapshot    : restedBusySnap
             }),
-            observedNullHung = ModelLanes.observeBusy(observedFresh, freshBusySnap, atFiveMin),
+            observedNullHung = ModelLanes.observeBusy(observedFresh, freshBusySnap, atFifteenMin),
             nullHungDesc     = ModelLanes.describeLane({
                 busyObserved: observedNullHung.chat,
                 lane        : 'chat',
-                options     : {...opts, now: atFiveMin},
+                options     : {...opts, now: atFifteenMin},
                 snapshot    : freshBusySnap
+            }),
+            // Generating (not processingPrompt) stays amber busy even after >= 15 min
+            generatingSnap   = ModelLanes.normalizeState({
+                applicable  : true,
+                lmsReachable: true,
+                lanes       : {
+                    embedding: {enabled: true, loaded: true, status: 'idle'},
+                    chat     : {
+                        enabled     : true,
+                        loaded      : true,
+                        memoryBytes : Math.round(15.7 * 1024 ** 3),
+                        status      : 'generating',
+                        queued      : 1,
+                        lastUsedTime: restedLastUsed
+                    }
+                }
+            }),
+            observedGenStart = ModelLanes.observeBusy({}, generatingSnap, fixedNow),
+            observedGenLate  = ModelLanes.observeBusy(observedGenStart, generatingSnap, atFifteenMin + 60_000),
+            generatingDesc   = ModelLanes.describeLane({
+                busyObserved: observedGenLate.chat,
+                lane        : 'chat',
+                options     : {...opts, now: atFifteenMin + 60_000},
+                snapshot    : generatingSnap
             });
 
+        expect(ModelLanes.stalledPromptMs).toBe(900_000);
+        expect(preservedOnFail).toEqual(observedUnder);
         expect(stillBusy).toMatchObject({statusKind: 'busy', tone: 'is-warn'});
         expect(stalledDesc).toMatchObject({
             actionLabel  : 'Turn off',
             actionVisible: true,
             disabled     : false,
             statusKind   : 'hung',
-            statusText   : 'Loaded, no answer for 5 min · 1 queued · 15.7 GiB',
+            statusText   : 'Loaded, no answer for 15 min · last answer 15:50 · 1 queued · 15.7 GiB',
             statusTitle  : '2027-01-02T15:50:00.000Z',
             targetEnabled: false,
             tone         : 'is-bad'
         });
         expect(nullHungDesc).toMatchObject({
             statusKind: 'hung',
-            statusText: 'Loaded, no answer for 5 min · 1 queued · 15.7 GiB',
+            statusText: 'Loaded, no answer for 15 min · 1 queued · 15.7 GiB',
             tone      : 'is-bad'
         });
+        expect(nullHungDesc.statusText).not.toContain('last answer');
+        expect(observedGenStart.chat).toBeUndefined();
+        expect(observedGenLate.chat).toBeUndefined();
+        expect(generatingDesc).toMatchObject({
+            statusKind: 'busy',
+            statusText: 'Loaded, busy · last answer 15:50 · 1 queued · 15.7 GiB',
+            tone      : 'is-warn'
+        });
 
-        // Advancing lastUsedTime while still busy resets the 5-min clock back to busy in hint tone
+        // Advancing lastUsedTime while still processingPrompt resets the 15-min clock back to busy in hint tone
         const
-            afterAdvance     = atFiveMin + 10_000,
-            advancedLastUsed = atFiveMin + 9_000,
+            afterAdvance     = atFifteenMin + 10_000,
+            advancedLastUsed = atFifteenMin + 9_000,
             advancedBusySnap = ModelLanes.normalizeState({
                 applicable  : true,
                 lmsReachable: true,
@@ -262,7 +298,7 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
         expect(observedReset.chat).toEqual({lastUsedTime: advancedLastUsed, observedAt: afterAdvance, seenAt: afterAdvance});
         expect(resetDesc).toMatchObject({
             statusKind: 'busy',
-            statusText: 'Loaded, busy · last answer 16:05 · 1 queued · 15.7 GiB',
+            statusText: 'Loaded, busy · last answer 16:15 · 1 queued · 15.7 GiB',
             tone      : 'is-warn'
         });
 

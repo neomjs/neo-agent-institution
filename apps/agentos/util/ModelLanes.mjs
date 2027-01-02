@@ -4,11 +4,12 @@ import SetupAsks                                     from './SetupAsks.mjs';
 import ViewerTime                                    from './ViewerTime.mjs';
 
 const
-    localTransportErrors = Object.freeze(new Set(Object.values(localErrors))),
-    laneKeys             = Object.freeze(['embedding', 'chat']),
-    isLaneActive         = d => typeof d?.status === 'string' && d.status.trim() !== '' && d.status.trim() !== 'idle',
-    laneQueued           = d => Number.isInteger(d?.queued) && d.queued > 0 ? d.queued : 0,
-    laneLastUsed         = d => typeof d?.lastUsedTime === 'number' && Number.isFinite(d.lastUsedTime) && d.lastUsedTime > 0 ? d.lastUsedTime : null,
+    localTransportErrors   = Object.freeze(new Set(Object.values(localErrors))),
+    laneKeys               = Object.freeze(['embedding', 'chat']),
+    isLaneActive           = d => typeof d?.status === 'string' && d.status.trim() !== '' && d.status.trim() !== 'idle',
+    isLaneProcessingPrompt = d => typeof d?.status === 'string' && d.status.trim() === 'processingPrompt',
+    laneQueued             = d => Number.isInteger(d?.queued) && d.queued > 0 ? d.queued : 0,
+    laneLastUsed           = d => typeof d?.lastUsedTime === 'number' && Number.isFinite(d.lastUsedTime) && d.lastUsedTime > 0 ? d.lastUsedTime : null,
     notApplicableCopy    = 'Local model switches do not apply to this connection. They appear when the plane and its local models run on this machine.',
     operatorOnlyCopy     = 'Only an operator account can switch local models. Connect with an operator session to change them.',
     laneDefinitions      = Object.freeze({
@@ -57,7 +58,7 @@ class ModelLanes extends Base {
     static notApplicableCopy = notApplicableCopy
     static pollMs            = 1500
     static settleMs          = 30000
-    static stalledPromptMs   = 300000
+    static stalledPromptMs   = 900000
     static writeMs           = 60000
 
     static config = {
@@ -108,6 +109,7 @@ class ModelLanes extends Base {
             if (active || queued > 0) {
                 let observedEnd = Number.isFinite(busyObserved?.seenAt) ? busyObserved.seenAt : nowMs,
                     stalled     = Boolean(
+                        isLaneProcessingPrompt(d) &&
                         busyObserved &&
                         busyObserved.lastUsedTime === lastUsedTime &&
                         Number.isFinite(busyObserved.observedAt) &&
@@ -115,7 +117,7 @@ class ModelLanes extends Base {
                     );
 
                 if (stalled) {
-                    let parts = ['Loaded, no answer for 5 min', ...(queued ? [`${queued} queued`] : []), ...(mem ? [mem] : [])];
+                    let parts = ['Loaded, no answer for 15 min', ...(lastUsed ? [`last answer ${lastUsed.text}`] : []), ...(queued ? [`${queued} queued`] : []), ...(mem ? [mem] : [])];
                     return row('hung', 'is-bad', parts.join(' · '), {...offBtn, statusTitle: lastUsed?.title ?? baseTitle})
                 }
 
@@ -209,19 +211,21 @@ class ModelLanes extends Base {
     }
 
     /**
-     * @summary Tracks per-lane continuous busy observation across reads, clearing on idle and resetting when `lastUsedTime` advances.
+     * @summary Tracks per-lane continuous `processingPrompt` observation across reads, preserving the count across
+     * failed reads (`snapshot === null`), clearing when a lane leaves `processingPrompt`, and resetting when `lastUsedTime` advances.
      * @param {Object}      [observedByLane={}] Previous `{[lane]: {lastUsedTime, observedAt, seenAt}}` map.
-     * @param {Object|null} [snapshot=null]     Normalized host state.
+     * @param {Object|null} [snapshot=null]     Normalized host state (`null` preserves existing observations).
      * @param {Number|Date} [now=Date.now()]    Current timestamp (epoch ms or `Date`).
-     * @returns {Object} Next per-lane busy observation map.
+     * @returns {Object} Next per-lane `processingPrompt` observation map.
      */
     static observeBusy(observedByLane={}, snapshot=null, now=Date.now()) {
+        if (snapshot === null) return {...observedByLane};
         if (snapshot?.applicable !== true) return {};
         let nowMs = now instanceof Date ? now.getTime() : now,
             next  = {};
         laneKeys.forEach(lane => {
             let d = snapshot.lanes?.[lane];
-            if (!d || d.enabled !== true || d.loaded !== true || (!isLaneActive(d) && laneQueued(d) === 0)) return;
+            if (!d || d.enabled !== true || d.loaded !== true || !isLaneProcessingPrompt(d)) return;
             let lastUsedTime = laneLastUsed(d),
                 prev         = observedByLane?.[lane];
             next[lane] = prev && prev.lastUsedTime === lastUsedTime && Number.isFinite(prev.observedAt)
