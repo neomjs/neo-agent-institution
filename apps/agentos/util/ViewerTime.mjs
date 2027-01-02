@@ -1,4 +1,4 @@
-import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import Format from '../../../node_modules/neo.mjs/src/util/Format.mjs';
 
 /**
  * @summary The cockpit's ONE human-facing instant formatter: viewer-local, `Intl`-driven, with the
@@ -43,9 +43,9 @@ function isSameViewerDay(dayFormat, date, now) {
 /**
  * Static viewer-local time formatting utilities for AgentOS surfaces.
  * @class AgentOS.util.ViewerTime
- * @extends Neo.core.Base
+ * @extends Neo.util.Format
  */
-class ViewerTime extends Base {
+class ViewerTime extends Format {
     static config = {
         /**
          * @member {String} className='AgentOS.util.ViewerTime'
@@ -117,17 +117,17 @@ class ViewerTime extends Base {
         let timeFormat, dayFormat, dateFormat;
 
         try {
-            timeFormat = new Intl.DateTimeFormat(locale, {hour: '2-digit', minute: '2-digit', ...zoneOptions});
-            dayFormat  = new Intl.DateTimeFormat(locale, {year: 'numeric', month: '2-digit', day: '2-digit', ...zoneOptions});
-            dateFormat = new Intl.DateTimeFormat(locale, {month: 'short', day: 'numeric', ...zoneOptions})
+            timeFormat = this.getFormatter({family: 'DateTimeFormat', locale, options: {hour: '2-digit', minute: '2-digit', ...zoneOptions}});
+            dayFormat  = this.getFormatter({family: 'DateTimeFormat', locale, options: {year: 'numeric', month: '2-digit', day: '2-digit', ...zoneOptions}});
+            dateFormat = this.getFormatter({family: 'DateTimeFormat', locale, options: {month: 'short', day: 'numeric', ...zoneOptions}})
         } catch {
             // Only the ZONE is discarded. An earlier revision rebuilt with `undefined` locale too, which
             // silently threw away a perfectly valid locale because a sibling option was bad: `de-DE` +
             // a broken zone fell back to the ambient locale and flipped 24-hour `10:15` to `10:15 AM`.
             // Degrade the option that failed, never its neighbours.
-            timeFormat = new Intl.DateTimeFormat(locale, {hour: '2-digit', minute: '2-digit'});
-            dayFormat  = new Intl.DateTimeFormat(locale, {year: 'numeric', month: '2-digit', day: '2-digit'});
-            dateFormat = new Intl.DateTimeFormat(locale, {month: 'short', day: 'numeric'})
+            timeFormat = this.getFormatter({family: 'DateTimeFormat', locale, options: {hour: '2-digit', minute: '2-digit'}});
+            dayFormat  = this.getFormatter({family: 'DateTimeFormat', locale, options: {year: 'numeric', month: '2-digit', day: '2-digit'}});
+            dateFormat = this.getFormatter({family: 'DateTimeFormat', locale, options: {month: 'short', day: 'numeric'}})
         }
 
         const time = timeFormat.format(date);
