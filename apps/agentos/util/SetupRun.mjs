@@ -12,6 +12,19 @@ import SetupAsks from './SetupAsks.mjs';
  */
 class SetupRun extends Base {
     /**
+     * Why main did not connect this app to the finished institution, in a person's words, by main's reason.
+     * @member {Object} connectReasons
+     * @static
+     */
+    static connectReasons = Object.freeze({
+        'another-account'       : 'The token you gave the setup belongs to another account than the one this app runs as.',
+        'another-institution'   : 'This app already belongs to another one.',
+        'encryption-unavailable': 'This Mac can\'t keep the token encrypted, so nothing was stored.',
+        rejected                : 'It did not accept the token you gave the setup.',
+        'token-missing'         : 'The file with your token is gone.',
+        unreachable             : 'It did not answer.'
+    })
+    /**
      * The button for what only a person decides, and the sentence a costly one says before its second press.
      * @member {Object} decisions
      * @static
@@ -75,13 +88,15 @@ class SetupRun extends Base {
      * @summary What the Start block and the chrome's setup line show: where the run stands, and the one action that fits.
      * @param {Object}      data
      * @param {Object}      data.confirming `{action, id}` of a costly action that was pressed once
+     * @param {Boolean}     data.connected  False while this app holds no record of an institution
+     * @param {Object|null} data.connection `{active, reason, relaunching}` of the press that connects this app
      * @param {Object}      data.evaluation
      * @param {Number}      [data.now]      Milliseconds, as `run.since` is
      * @param {Object|null} data.run        `{active, end, fingerprint, reason, rowId, since, stepIds, stopping, waiting}`
      * @param {String[]}    data.unsettled  The steps a re-check in this card left unsettled
-     * @returns {{action: String, button: String, chrome: String, done: Number, help: String, line: String, mark: String|null, row: Object, title: String, total: Number}}
+     * @returns {{action: String, button: String, chrome: String, done: Number, finished: Boolean, help: String, line: String, mark: String|null, row: Object, title: String, total: Number}}
      */
-    static describe({confirming, evaluation, now=Date.now(), run, unsettled}) {
+    static describe({confirming, connected, connection, evaluation, now=Date.now(), run, unsettled}) {
         let steps       = SetupRun.getSteps(evaluation.steps),
             total       = steps.length,
             done        = steps.filter(({status}) => status === 'ok').length,
@@ -96,21 +111,57 @@ class SetupRun extends Base {
                 line  : done ? `${total - done} of ${total} steps are left. Next: ${SetupRun.getWords(row)}.` : `It is what your agents share: their memory, their mail and their tasks. One press sets it up on this machine, in these ${total} steps.`,
                 mark  : null,
                 title : done ? 'Continue the setup' : 'Start your institution',
-                ...SetupRun.describeStand({confirming, kind, left: total - done, now, number, row, run, total, unsettled})
+                ...SetupRun.describeStand({confirming, connected, connection, kind, left: total - done, now, number, row, run, total, unsettled})
             };
 
         return {
             ...state,
             chrome: kind === 'running' ? `Setup · ${number}` : state.mark ? `Setup · ${state.title}` : done ? `Setup · ${done} of ${total} steps done` : '',
             done,
+            finished: kind === 'finished',
             row,
             total
         }
     }
 
     /**
+     * @summary The end of the setup. It leads to the first agent, and where this app isn't connected yet, the same press
+     * connects it first. That press uses the token the setup keeps, so the sentence beside it says so.
+     * @param {Object} facts `{connected, connection}` from {@link #describe}
+     * @returns {{action: String, button: String, help: String, line: String, title: String}}
+     * @protected
+     */
+    static describeEnd({connected, connection}) {
+        let title = 'Your institution is running';
+
+        if (connected) {
+            return {action: 'add agent', button: 'Add your first agent', help: '', line: 'Now bring your first agent, such as your own Claude Code or Codex.', title}
+        }
+
+        if (connection?.reason) {
+            return {
+                action: 'connect by hand',
+                button: 'Connect',
+                help  : 'There you enter its address and your token yourself.',
+                line  : `This app is not connected to it yet. ${SetupRun.connectReasons[connection.reason] ?? SetupRun.getCause(connection.reason)}`,
+                title
+            }
+        }
+
+        return {
+            action: 'connect',
+            button: 'Connect and add your first agent',
+            help  : '',
+            line  : connection?.relaunching ? 'Connected. The app starts again and opens the page for your first agent.' :
+                connection?.active ? 'Connecting this app to it…' :
+                'One press connects this app to the institution you just started. It uses the GitHub token you gave the setup and keeps it encrypted on this Mac. Then you add your first agent, such as your own Claude Code or Codex.',
+            title
+        }
+    }
+
+    /**
      * @summary The words wherever a run does more than wait for its next press.
-     * @param {Object} facts `{confirming, kind, left, now, number, row, run, total, unsettled}` from {@link #describe}
+     * @param {Object} facts `{confirming, connected, connection, kind, left, now, number, row, run, total, unsettled}` from {@link #describe}
      * @returns {Object}
      * @protected
      */
@@ -135,7 +186,7 @@ class SetupRun extends Base {
         }
 
         if (kind === 'finished') {
-            return {action: 'add agent', button: 'Add your first agent', help: '', line: 'Now bring your first agent, such as your own Claude Code or Codex.', title: 'Your institution is running'}
+            return SetupRun.describeEnd(facts)
         }
 
         if (run?.end === 'changed') {

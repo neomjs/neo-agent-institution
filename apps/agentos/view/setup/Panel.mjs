@@ -78,7 +78,9 @@ class Panel extends BasePanel {
             // the door's events are the card's events to its owner (events do not bubble)
             listeners: {
                 addAgent        : 'up.onAddAgent',
+                connected       : 'up.onConnected',
                 firstPersistence: 'up.onFirstPersistence',
+                openConnect     : 'up.onConnectDoorClick',
                 openMemories    : 'up.onOpenMemories',
                 runChange       : 'up.onRunChange'
             },
@@ -100,7 +102,7 @@ class Panel extends BasePanel {
     }
 
     /**
-     * @summary Relays a PAT the Connect door put to use without a relaunch to the card's owner, which
+     * @summary Relays a PAT that either door put to use without a relaunch to the card's owner, which
      * re-drives the cockpit and hides the card.
      * @param {Object} data
      */

@@ -68,10 +68,20 @@ class CreateContainer extends Container {
          */
         className: 'AgentOS.view.setup.CreateContainer',
         /**
+         * @member {Object} bind
+         */
+        bind: {shellPlaneConfigured: data => data.shellPlaneConfigured},
+        /**
          * @member {String[]} cls=['fm-setup-door','fm-setup-create']
          * @reactive
          */
         cls: ['fm-setup-door', 'fm-setup-create'],
+        /**
+         * Where the press stands that connects this app to the finished institution: `{active, reason, relaunching}`.
+         * @member {Object|null} connection_=null
+         * @reactive
+         */
+        connection_: null,
         /**
          * @member {Neo.controller.Component} controller=CreateController
          * @reactive
@@ -242,7 +252,13 @@ class CreateContainer extends Container {
          * @member {Boolean|null} shellAvailable_=null
          * @reactive
          */
-        shellAvailable_: null
+        shellAvailable_: null,
+        /**
+         * Whether the shell holds the record of an institution, `null` in a browser (bound, see {@link AgentOS.view.Viewport}).
+         * @member {Boolean|null} shellPlaneConfigured_=null
+         * @reactive
+         */
+        shellPlaneConfigured_: null
     }
 
     /** @member {String|null} docker=null */
@@ -266,6 +282,16 @@ class CreateContainer extends Container {
     store = null
 
     /**
+     * @summary Projects the press that connects this app.
+     * @param {Object|null} value
+     * @param {Object|null} oldValue
+     * @protected
+     */
+    afterSetConnection(value, oldValue) {
+        this.startState && this.applyAsks()
+    }
+
+    /**
      * @summary Projects a fresh evaluation into the step store, blocks, lede, and provider.
      * @param {Object|null} value    New evaluation payload
      * @param {Object|null} oldValue Previous evaluation payload
@@ -282,9 +308,13 @@ class CreateContainer extends Container {
         list.confirmingAction = null;
         me.reopened           = null;
 
-        // what an ended run said was about the evaluation it ended with
+        // what an ended run said was about the evaluation it ended with, and so was a refusal to connect
         if (!me.run?.active) {
             me._run = null
+        }
+
+        if (me.connection?.reason) {
+            me._connection = null
         }
 
         if (value?.runId !== oldValue?.runId) {
@@ -363,6 +393,16 @@ class CreateContainer extends Container {
 
         me.applyVisibility();
         me.dockerGate && me.shellAvailable !== false && me.controller?.waitForDocker()
+    }
+
+    /**
+     * @summary A finished setup connects this app first while it holds no record of an institution.
+     * @param {Boolean|null} value
+     * @param {Boolean|null} oldValue
+     * @protected
+     */
+    afterSetShellPlaneConfigured(value, oldValue) {
+        this.startState && this.applyAsks()
     }
 
     /**
@@ -490,6 +530,8 @@ class CreateContainer extends Container {
             running = Boolean(me.run?.active),
             state   = open ? SetupRun.describe({
                 confirming : {action: list.confirmingAction, id: list.confirmingId},
+                connected  : me.shellPlaneConfigured !== false,
+                connection : me.connection,
                 evaluation : me.evaluation,
                 run        : me.run,
                 unsettled  : list.freshRunIds ?? []
@@ -497,17 +539,17 @@ class CreateContainer extends Container {
 
         me.startState = state;
 
-        me.getReference('ask-start').toggleCls('is-finished', state?.action === 'add agent');
+        me.getReference('ask-start').toggleCls('is-finished', Boolean(state?.finished));
 
         me.getReference('start-title').text = state?.title ?? 'Start your institution';
         me.getReference('start-line').text  = state?.line  ?? 'Once the questions above are answered, one press starts it.';
         me.getReference('start-help').text  = state?.help  ?? '';
-        me.getReference('start-button').set({hidden: !state || running, text: state?.button ?? 'Start'});
+        me.getReference('start-button').set({disabled: Boolean(me.connection && !me.connection.reason), hidden: !state || running, text: state?.button ?? 'Start'});
         me.getReference('stop-button').set({hidden: !running, text: me.run?.stopping ? 'Stopping…' : 'Stop after this step'});
         me.getReference('run-progress').set({hidden: !running, max: state?.total ?? 1, value: state?.done ?? 0});
         me.getReference('run-list').set({current: state?.mark ? {id: state.row.id, mark: state.mark} : null, hidden: !state});
 
-        me.fire('runChange', {finished: state?.action === 'add agent', running})
+        me.fire('runChange', {finished: Boolean(state?.finished), running})
     }
 
     /**

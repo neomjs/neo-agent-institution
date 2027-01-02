@@ -30,11 +30,12 @@ class ViewportController extends Controller {
          * @reactive
          */
         routes: {
-            '/accounts'   : 'onAccountsRoute',
-            '/fleet'      : 'onFleetRoute',
-            '/home'       : 'onHomeRoute',
-            '/observatory': 'onObservatoryRoute',
-            '/system'     : 'onSystemRoute'
+            '/accounts'       : 'onAccountsRoute',
+            '/fleet'          : 'onFleetRoute',
+            '/fleet/add-agent': 'onAddAgentRoute',
+            '/home'           : 'onHomeRoute',
+            '/observatory'    : 'onObservatoryRoute',
+            '/system'         : 'onSystemRoute'
         }
     }
 
@@ -123,6 +124,15 @@ class ViewportController extends Controller {
      */
     onAccountsRoute() {
         this.activateRoute('/accounts')
+    }
+
+    /**
+     * @summary Opens the cockpit's Add Agent pane. The shell starts on this route after it connected itself at the
+     * setup's end.
+     */
+    onAddAgentRoute() {
+        this.activateRoute('/fleet');
+        this.getReference('fleet-cockpit')?.getController().onAddAgentRequest()
     }
 
     /**
@@ -369,6 +379,7 @@ class ViewportController extends Controller {
     onSetupConnected() {
         let card = this.getReference('plane-setup');
 
+        this.component.stateProvider.setData({shellPlaneConfigured: true});
         this.getReference('fleet-cockpit')?.reconnectFleet();
         card && (card.hidden = true)
     }

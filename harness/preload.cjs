@@ -201,6 +201,7 @@ contextBridge.exposeInMainWorld('neoShell', {
     // JSON, main runs the host effects through the Brain's host-effect module, and a credential is
     // asked for in main's window — the reply names the kept file's path only, never a value.
     setupAnswer         : request => ipcRenderer.invoke('shell-setup-answer', request),
+    setupConnect        : () => ipcRenderer.invoke('shell-setup-connect'),
     setupCredential     : request => ipcRenderer.invoke('shell-setup-credential', request),
     setupEffect         : request => ipcRenderer.invoke('shell-setup-effect', request),
     setupEvaluate       : request => ipcRenderer.invoke('shell-setup-evaluate', request),

@@ -480,7 +480,8 @@ export async function probePlaneBearerClass({planeBase, bearer, fetchFn = fetch,
  * @param {Function} options.isTrustedSender `(event) => Boolean`, the §2.3.4 check.
  * @param {Boolean} options.packaged Only a packaged boot reads the record, so only it may attach.
  * @param {Function} options.promptCredential `({event, method}) => Promise<String|null>` in main custody.
- * @param {Function} options.relaunch Restarts the shell after the reply is sent.
+ * @param {Function} options.relaunch `(route) => {}`: restarts the shell after the reply is sent. `route` is where its
+ *     cockpit opens then, or `null` for the first page.
  * @param {Function} [options.retryBoot] `({renewed}) => {ok, reason}`: main runs a boot that settled down
  *     again, in process (`retryBrainBoot`); `renewed` once a new PAT is stored, which also answers the
  *     credential's own refusals. Without it, nothing runs again.
@@ -491,7 +492,8 @@ export async function probePlaneBearerClass({planeBase, bearer, fetchFn = fetch,
  * @param {Object} options.safeStorage Electron `safeStorage`.
  * @param {Function} [options.fetchFn=fetch]
  * @param {Object} [options.fsModule=fs]
- * @returns {{status: Function, attach: Function, retry: Function, verify: Function}}
+ * @returns {{attach: Function, connect: Function, retry: Function, status: Function, verify: Function}} Every one is an
+ *     IPC handler, except `connect`.
  */
 export function createPlaneBroker({
     causeOf,
@@ -509,6 +511,87 @@ export function createPlaneBroker({
     rotateBearer     = async () => null
 }) {
     const refuse = reason => ({ok: false, reason, relaunching: false});
+
+    /**
+     * @summary What has to hold before a PAT is asked for or used: an installed shell, an address a PAT may travel
+     * to, and a machine that can keep it encrypted.
+     * @param {String} requested
+     * @returns {{planeBase: String|null, refusal: Object|null}}
+     */
+    function admitPlane(requested) {
+        let planeBase = null,
+            reason    = null;
+
+        if (!packaged) {
+            reason = 'not-packaged'
+        } else {
+            try {
+                planeBase = normalizePlaneBase(requested);
+                reason    = safeStorage.isEncryptionAvailable() ? null : 'encryption-unavailable'
+            } catch {
+                reason = 'invalid-plane-base'
+            }
+        }
+
+        return {planeBase, refusal: reason && refuse(reason)}
+    }
+
+    /**
+     * @summary Checks a PAT with the plane, then puts it to use without a relaunch where it can. A
+     * running fleet child that took its bearer from the pipe for this plane adopts the new one over it,
+     * and the record is stored only once it did, so a refusal leaves the current binding and record
+     * untouched. A running child whose pipe closed keeps its bearer, so its PAT update is refused as
+     * `fleet-closed`. A boot that settled down has no binding to keep: the record is stored and the boot runs
+     * again in this process. Only a shell that can do neither (host mode, another plane, a plane from
+     * the environment) relaunches. A PAT the plane names as another account than the one this shell launched with for
+     * that plane is refused, naming both: at the Connect form it is most likely a wrong paste.
+     * @param {Object} options
+     * @param {String} options.bearer
+     * @param {String} options.planeBase A normalized plane base.
+     * @param {String|null} [options.route=null] Where the cockpit opens after a relaunch.
+     * @returns {Promise<{ok: Boolean, reason: String|null, relaunching: Boolean, identity?: String, expectedIdentity?: String}>}
+     *     `identity` and `expectedIdentity` name the two accounts of an `another-account` refusal.
+     */
+    async function bindPlane({bearer, planeBase, route = null}) {
+        const {identity, verdict} = await probePlaneCredential({planeBase, bearer, fetchFn});
+
+        if (verdict !== 'accepted') {
+            return refuse(verdict)
+        }
+
+        const bound = getLaunchedPlane();
+
+        if (bound?.planeBase === planeBase && identity !== bound.identity) {
+            return {...refuse('another-account'), expectedIdentity: bound.identity, identity}
+        }
+
+        const
+            authSource = await probePlaneBearerClass({planeBase, bearer, fetchFn}),
+            store      = () => writePlaneConfig({authSource, bearer, dir, fsModule, identity, planeBase, safeStorage}),
+            answer     = await rotateBearer({frame: planeCredentialFrame({authSource, bearer}), planeBase});
+
+        if (answer?.state === 'adopted') {
+            store();
+            return {ok: true, reason: null, relaunching: false}
+        }
+
+        if (answer) {
+            return {
+                ...refuse(answer.state === 'closed' ? 'fleet-closed' : 'fleet-refused'),
+                ...(answer.resolvedIdentity && {expectedIdentity: answer.expectedIdentity, identity: answer.resolvedIdentity})
+            }
+        }
+
+        store();
+
+        if (retryBoot({renewed: true}).ok) {
+            return {ok: true, reason: null, relaunching: false}
+        }
+
+        relaunch(route);
+
+        return {ok: true, reason: null, relaunching: true}
+    }
 
     return {
         /**
@@ -535,84 +618,47 @@ export function createPlaneBroker({
         },
 
         /**
-         * @summary Checks a PAT with the plane, then puts it to use without a relaunch where it can. A
-         * running fleet child that took its bearer from the pipe for this plane adopts the new one over it,
-         * and the record is stored only once it did, so a refusal leaves the current binding and record
-         * untouched. A running child whose pipe closed keeps its bearer, so its PAT update is refused as
-         * `fleet-closed`. A boot that settled down has no binding to keep: the record is stored and the boot runs
-         * again in this process. Only a shell that can do neither (host mode, another plane, a plane from
-         * the environment) relaunches. A PAT the plane names as another account than the one this shell launched with for
-         * that plane is refused, naming both: at this form it is most likely a wrong paste.
+         * @summary Asks for a PAT in main's own window and puts it to use ({@link bindPlane}).
          * @param {Electron.IpcMainInvokeEvent} event
          * @param {{planeBase: String}} request
-         * @returns {Promise<{ok: Boolean, reason: String|null, relaunching: Boolean, identity?: String, expectedIdentity?: String}>}
-         *     `identity` and `expectedIdentity` name the two accounts of an `another-account` refusal.
+         * @returns {Promise<Object>} The reply of {@link bindPlane}
          */
         async attach(event, request) {
             if (!isTrustedSender(event)) {
                 throw new Error('shell-plane-attach: untrusted sender')
             }
 
-            if (!packaged) {
-                return refuse('not-packaged')
-            }
+            const {planeBase, refusal} = admitPlane(request?.planeBase);
 
-            let planeBase;
-
-            try {
-                planeBase = normalizePlaneBase(request?.planeBase)
-            } catch {
-                return refuse('invalid-plane-base')
-            }
-
-            if (!safeStorage.isEncryptionAvailable()) {
-                return refuse('encryption-unavailable')
+            if (refusal) {
+                return refusal
             }
 
             const bearer = await promptCredential({event, method: 'plane-attach'});
 
-            if (!bearer) {
-                return refuse('canceled')
+            return bearer ? bindPlane({bearer, planeBase}) : refuse('canceled')
+        },
+
+        /**
+         * @summary Puts a PAT to use that main holds already: the setup's, for the plane it has just started. Nobody is
+         * asked for anything, so it never takes the place of another plane's record. The setup broker calls it, behind
+         * its own sender check.
+         * @param {Object} options
+         * @param {String} options.bearer
+         * @param {String} options.planeBase
+         * @param {String} options.route Where the cockpit opens after a relaunch.
+         * @returns {Promise<Object>} The reply of {@link bindPlane}
+         */
+        async connect({bearer, planeBase: requested, route}) {
+            const {planeBase, refusal} = admitPlane(requested);
+
+            if (refusal) {
+                return refusal
             }
 
-            const {identity, verdict} = await probePlaneCredential({planeBase, bearer, fetchFn});
+            const recorded = readPlaneConfig({dir, safeStorage, fsModule}).planeBase;
 
-            if (verdict !== 'accepted') {
-                return refuse(verdict)
-            }
-
-            const bound = getLaunchedPlane();
-
-            if (bound?.planeBase === planeBase && identity !== bound.identity) {
-                return {...refuse('another-account'), expectedIdentity: bound.identity, identity}
-            }
-
-            const
-                authSource = await probePlaneBearerClass({planeBase, bearer, fetchFn}),
-                store      = () => writePlaneConfig({authSource, bearer, dir, fsModule, identity, planeBase, safeStorage}),
-                answer     = await rotateBearer({frame: planeCredentialFrame({authSource, bearer}), planeBase});
-
-            if (answer?.state === 'adopted') {
-                store();
-                return {ok: true, reason: null, relaunching: false}
-            }
-
-            if (answer) {
-                return {
-                    ...refuse(answer.state === 'closed' ? 'fleet-closed' : 'fleet-refused'),
-                    ...(answer.resolvedIdentity && {expectedIdentity: answer.expectedIdentity, identity: answer.resolvedIdentity})
-                }
-            }
-
-            store();
-
-            if (retryBoot({renewed: true}).ok) {
-                return {ok: true, reason: null, relaunching: false}
-            }
-
-            relaunch();
-
-            return {ok: true, reason: null, relaunching: true}
+            return recorded && recorded !== planeBase ? refuse('another-institution') : bindPlane({bearer, planeBase, route})
         },
 
         /**

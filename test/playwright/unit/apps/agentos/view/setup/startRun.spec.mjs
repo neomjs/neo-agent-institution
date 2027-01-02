@@ -25,15 +25,16 @@ const
  * The card over the real broker and the pinned recipe, every question answered: what a person sees before Start.
  * @param {Object} [options]
  * @param {Object} [options.host] A host from {@link pinnedSetupHost} that an earlier card already used
+ * @param {Boolean} [options.configured=true] Whether the shell holds the record of an institution
  * @param {Function} [options.onEffect] `(request, index) => void`, called in the shell before each effect is sent
  * @returns {Promise<Object>}
  */
-async function openCard({host = null, onEffect = null, ...options} = {}) {
+async function openCard({configured = true, host = null, onEffect = null, ...options} = {}) {
     const
         run      = host ?? await pinnedSetupHost({machine: MACHINES.laptop, ...options}),
         calls    = [],
         {broker} = run,
-        channels = {setupAnswer: 'answer', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupOpenDocker: 'openDocker', setupPresets: 'presets', setupProbe: 'probe'};
+        channels = {setupAnswer: 'answer', setupConnect: 'connect', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupOpenDocker: 'openDocker', setupPresets: 'presets', setupProbe: 'probe'};
 
     if (!host) {
         await broker.credential(TRUSTED, {stepId: 'plane-credential'});
@@ -57,7 +58,8 @@ async function openCard({host = null, onEffect = null, ...options} = {}) {
             windowId     : 7,
             stateProvider: {module: StateProvider, data: {
                 setupProgress: {blocking: null, next: null, ok: null, text: null, total: null},
-                setupRun     : {dataRoot: null, decisions: null, manualActions: null, planeId: null, preset: null, recipeVersion: null, runId: null}
+                setupRun     : {dataRoot: null, decisions: null, manualActions: null, planeId: null, preset: null, recipeVersion: null, runId: null},
+                shellPlaneConfigured: configured
             }},
             items        : [{module: CreateContainer, reference: 'create-door'}]
         }),
@@ -126,6 +128,92 @@ test.describe('AgentOS.view.setup — one press of Start runs the listed steps',
 
         card.close()
     });
+
+    /**
+     * @summary The finished card of an app that holds no record yet, with what it told its owner.
+     * @param {Object} [options] For {@link openCard}
+     * @returns {Promise<Object>}
+     */
+    async function finishedUnconnected(options) {
+        const card = await openCard({configured: false, ...options}), fired = [];
+
+        card.world.recallLands = true;
+        await card.press();
+
+        for (const name of ['addAgent', 'connected', 'openConnect']) {
+            card.door.on(name, () => fired.push(name))
+        }
+
+        return {...card, connects: () => card.calls.filter(([name]) => name === 'setupConnect').length, fired}
+    }
+
+    test('an app that isn\'t connected yet: the sentence names the token before the press, the label says what the press does first, and the app starts again (#1452 AC-1)', async () => {
+        let answer;
+
+        const card = await finishedUnconnected({connectPlane: () => new Promise(resolve => answer = resolve)}), {door, fired} = card,
+              button = door.getReference('start-button');
+
+        expect(card.shown()).toEqual({
+            button: 'Connect and add your first agent',
+            line  : 'One press connects this app to the institution you just started. It uses the GitHub token you gave the setup and keeps it encrypted on this Mac. Then you add your first agent, such as your own Claude Code or Codex.',
+            title : 'Your institution is running'
+        });
+        expect(door.getReference('ask-start').cls).toContain('is-finished');
+        expect(card.connects(), 'nothing connects by itself').toBe(0);
+
+        const press = card.press();
+
+        await expect.poll(() => typeof answer).toBe('function');
+        expect(card.shown().line).toBe('Connecting this app to it…');
+        expect(button.disabled).toBe(true);
+
+        answer({ok: true, reason: null, relaunching: true});
+        await press;
+
+        expect(card.shown().line).toBe('Connected. The app starts again and opens the page for your first agent.');
+        expect(button.disabled, 'the app is about to end').toBe(true);
+        expect(card.connects()).toBe(1);
+        expect(fired, 'the relaunch leads there, not this card').toEqual([]);
+
+        card.close()
+    });
+
+    test('connected without a restart, the cockpit hears it first and then opens its Add Agent pane (#1452 AC-1)', async () => {
+        const card = await finishedUnconnected({connectPlane: async () => ({ok: true, reason: null, relaunching: false})});
+
+        await card.press();
+        expect(card.fired).toEqual(['connected', 'addAgent']);
+
+        // the owner publishes the record, and the card then only leads on
+        card.door.getStateProvider().setData({shellPlaneConfigured: true});
+        await expect.poll(() => card.shown().button).toBe('Add your first agent');
+        await card.press();
+        expect(card.fired).toEqual(['connected', 'addAgent', 'addAgent']);
+        expect(card.connects()).toBe(1);
+
+        card.close()
+    });
+
+    for (const [reason, words] of [
+        ['rejected',               'It did not accept the token you gave the setup.'],
+        ['unreachable',            'It did not answer.'],
+        ['encryption-unavailable', 'This Mac can\'t keep the token encrypted, so nothing was stored.'],
+        ['another-institution',    'This app already belongs to another one.']
+    ]) {
+        test(`refused as ${reason}: the card says why, offers Connect, and tries nothing again (#1452 AC-3, AC-4)`, async () => {
+            const card = await finishedUnconnected({connectPlane: async () => ({ok: false, reason, relaunching: false})}), {door, fired} = card;
+
+            await card.press();
+            expect(card.shown()).toEqual({button: 'Connect', line: `This app is not connected to it yet. ${words}`, title: 'Your institution is running'});
+            expect(door.getReference('start-button').disabled).toBe(false);
+
+            await card.press();
+            expect(fired, 'the press leads to the form').toEqual(['openConnect']);
+            expect(card.connects()).toBe(1);
+
+            card.close()
+        })
+    }
 
     test('while it runs: the running step by number and name, the bar, and a stop that never cuts a step; then one press goes on', async () => {
         let release, card;

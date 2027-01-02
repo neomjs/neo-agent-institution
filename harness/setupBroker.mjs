@@ -12,7 +12,7 @@ import {
 
 /**
  * @module harness/setupBroker
- * @summary The main-process handlers behind the preload's seven `setup*` calls — the setup card's Create
+ * @summary The main-process handlers behind the preload's `setup*` calls — the setup card's Create
  * door (the shell spec's inline, dismissible first run). Every reply is the recipe's own JSON: main
  * evaluates the recipe live for the bound target through the Brain's recipe module, records a
  * consent through its host-effect module, opens Docker Desktop or its download page on explicit
@@ -29,11 +29,18 @@ import {
 export const dockerDesktopDownloadUrl = 'https://www.docker.com/products/docker-desktop/';
 
 /**
+ * Where the cockpit opens once the setup has connected this app and that took a restart: its Add Agent pane.
+ * @type {String}
+ */
+export const ADD_AGENT_ROUTE = '/fleet/add-agent';
+
+/**
  * The preload key → IPC channel of every setup call.
  * @type {Object}
  */
 export const SETUP_CHANNELS = Object.freeze({
     answer    : 'shell-setup-answer',
+    connect   : 'shell-setup-connect',
     credential: 'shell-setup-credential',
     effect    : 'shell-setup-effect',
     evaluate  : 'shell-setup-evaluate',
@@ -366,6 +373,7 @@ function runFingerprint(evaluation, record) {
  * @param {String} options.stateRoot The host state root the recipe's layout derives from.
  * @param {String|null} [options.homeDir=null] Optional home directory override passed to `cli.hostLayout`.
  * @param {String|null} [options.configSourcePath=null] The Brain's `ai/configBase.mjs` under the runtime root; `null` without a Brain root.
+ * @param {Function|null} [options.connectPlane=null] `({bearer, planeBase, route}) => Promise<Object>`, the plane broker's `connect`.
  * @param {String|null} [options.refusalReason=null] Explicit runtime-verification refusal reason when the packaged generation is rejected.
  * @param {Object|null} [options.runtime=null] Packaged `{runtimeRoot, executable, generation, env}` forwarded to `cli.hostLayout` only when packaged and provided.
  * @param {Object} [options.fsModule=fs]
@@ -375,7 +383,7 @@ function runFingerprint(evaluation, record) {
  * @param {Function} [options.verifyCredential=verifySetupCredential] Main-process credential verifier (`({stepId, value, provider}) => Promise<{status, login, message}>`).
  * @returns {Object} One handler per {@link SETUP_CHANNELS} key: `(event, request) => Promise<Object>`.
  */
-export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, runtime = null, fsModule = fs, now = Date.now, onPersistence = null, openDocker = null, verifyCredential = verifySetupCredential}) {
+export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, connectPlane = null, refusalReason = null, runtime = null, fsModule = fs, now = Date.now, onPersistence = null, openDocker = null, verifyCredential = verifySetupCredential}) {
     const
         refuse         = (reason, extra = {}) => ({ok: false, reason, ...extra}),
         checkedRuntime = packaged
@@ -841,6 +849,39 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             } catch (error) {
                 return refuse(`the consent was not recorded: ${error.message}`, {stepId})
             }
+        },
+
+        /**
+         * @summary Connects this app to the institution the run has started, with the token the setup keeps. The press
+         * that sends this is the consent to that one use of the token. The record gives no consent, it only says where
+         * the institution is and where the token's file lies, and it counts once its closing row is ok. The token stays
+         * in main: no reply and no log line carries it.
+         * @param {Electron.IpcMainInvokeEvent} event
+         * @returns {Promise<{ok: Boolean, reason: String|null, relaunching: Boolean}>} `not-finished`, `token-missing`, or the
+         *     plane broker's own answer
+         */
+        async connect(event) {
+            const admitted = await admit(event, SETUP_CHANNELS.connect);
+
+            if (!admitted.modules) return admitted;
+
+            let bearer, planeBase;
+
+            try {
+                const {evaluation, resolved} = await serialize(() => settleThenEvaluate(admitted.modules)),
+                      answerOf               = id => evaluation.steps.find(step => step.id === id);
+
+                if (answerOf('done')?.status !== 'ok') {
+                    return refuse('not-finished', {relaunching: false})
+                }
+
+                planeBase = resolved.target.endpoint;
+                bearer    = (await fsModule.readFile(answerOf('plane-credential').answer, 'utf8').catch(() => '')).trim()
+            } catch (error) {
+                return refuse(`the recipe could not be evaluated: ${error.message}`, {relaunching: false})
+            }
+
+            return bearer ? connectPlane({bearer, planeBase, route: ADD_AGENT_ROUTE}) : refuse('token-missing', {relaunching: false})
         },
 
         /**

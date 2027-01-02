@@ -145,6 +145,42 @@ class CreateController extends ComponentController {
     }
 
     /**
+     * @summary Connects this app to the institution the setup has started, then leads to its first agent. A shell that
+     * starts again for it comes back there by itself. A refusal stays on screen and leads to **Connect**, nothing is
+     * tried twice.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async connectShell() {
+        let me          = this,
+            {component} = me,
+            button      = me.getReference('start-button'),
+            focused     = button.containsFocus,
+            reply;
+
+        component.connection = {active: true};
+
+        reply = await me.callShell('setupConnect');
+
+        if (me.isDestroyed || component.isDestroyed) return;
+
+        if (reply.ok && reply.relaunching) {
+            component.connection = {relaunching: true}
+        } else if (reply.ok) {
+            component.connection = null;
+            component.fire('connected', {});
+            component.fire('addAgent', {})
+        } else if (reply.reason === 'not-finished') {
+            component.connection = null;
+            await me.reevaluate('The setup could not be read')
+        } else {
+            component.connection = {reason: reply.reason};
+            // the press disabled the button, and with that the keyboard lost it
+            focused && component.promiseUpdate().then(() => button.focus(), () => {})
+        }
+    }
+
+    /**
      * @summary Invalidates pending observation tickets and destroys the controller.
      * @param {...*} args Arguments forwarded to `Neo.controller.Component#destroy`
      */
@@ -342,8 +378,8 @@ class CreateController extends ComponentController {
     }
 
     /**
-     * @summary The Start block's one button: runs the listed steps, hands a finished setup over to its first agent, or
-     * sends the step action only a person decides.
+     * @summary The Start block's one button: runs the listed steps, hands a finished setup over to its first agent, and
+     * connects this app first where that is missing, or sends the step action only a person decides.
      * @returns {Promise<void>}
      */
     async onStartClick() {
@@ -357,6 +393,11 @@ class CreateController extends ComponentController {
                 return me.runSteps();
             case 'add agent':
                 me.component.fire('addAgent', {});
+                return;
+            case 'connect':
+                return me.connectShell();
+            case 'connect by hand':
+                me.component.fire('openConnect', {});
                 return;
             default:
                 return me.onStepClick({action: startState.action, record: store.get(startState.row.id)})
