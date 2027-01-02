@@ -57,7 +57,7 @@ apps/agentos/fleet/fleetWakeStreamConsumer.mjs
     539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
-    a9650c6955c6264ec1d66cade84f60932ecc5efa
+    84833e6d385125c28d4cd9293d26c0772e55604d
 
 apps/agentos/fleet/instanceRosterStorage.mjs
     2e3defe9390396da338044724a6efcf6a0bfe53e
@@ -326,6 +326,9 @@ apps/agentos/util/LivenessFeedRead.mjs
 apps/agentos/util/MailboxSnapshot.mjs
     e2cab584cd100590386e88d498028a9efcb3289e
 
+apps/agentos/util/ModelLanes.mjs
+    0f6f6b622264fd6a75e4c0f54cf27ec1f2655f51
+
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
 
@@ -444,7 +447,7 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    24bcc4296208444654f82b5a9e9ebe82af4a9c9c
+    01117f44f592291970815bac2f365b16db088d13
 
 apps/agentos/view/ViewportController.mjs
     ca43c4bce87639bafec025652ef2aff4dc32375f
@@ -807,10 +810,13 @@ apps/agentos/view/setup/StepList.mjs
     83c6a92895f14ce73083e1a5e750ce0f9489fae7
 
 apps/agentos/view/system/Container.mjs
-    1b9e9cd89c265fa4aa0690d3e37a515a1b1aeb68
+    662aad9a61665df26e55be4b26656f28b769c84d
 
 apps/agentos/view/system/List.mjs
-    2cf842add18dffc2f6267d981666c6153b9a71dd
+    3534524b3f9a9824b78f24e45f15db0718464cd2
+
+apps/agentos/view/system/LocalModelsContainer.mjs
+    714347b275a38ae2b6fd70469fc004063b6ac23d
 
 apps/agentos/view/system/SeatMoveList.mjs
     574c19d20ef49a42d8f07ac3ffa0bbd3e0865efd
@@ -1011,10 +1017,13 @@ resources/css/src/apps/agentos/setup/StepList.css
     68faed959998f4ed49dc26ba712353b6eb3f57f9
 
 resources/css/src/apps/agentos/system/Container.css
-    30be28afb7cb7ecfef03b4393544a7facc970952
+    6b073c359b8ac0ea44c765cd7b12dbdf9e4a5d19
 
 resources/css/src/apps/agentos/system/List.css
-    bd33b7eea1219a134104244e34d1cbc3cfa40dfe
+    dd712350c5b54eebba41b123aa7d64f677382598
+
+resources/css/src/apps/agentos/system/LocalModelsContainer.css
+    993095d346315d987eee3f3fce8918b66ecb0181
 
 resources/css/src/apps/agentos/system/SeatRootContainer.css
     d0d5ec939a1e4024fadaeea71b8d7b6932e463a8
@@ -1668,18 +1677,18 @@ test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-seat-mov
     424f0e105388231ca6adc0b6a13cc2455e74274e
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-cold.png
-    6a320a2f902426f1247e839baaeffe1688e81455
+    308920ad57cd0b6e80fee0f950fc6d0715138a62
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-populated-1504.png
-    3432a4446419a3dfcab045c4453c975c52173b89
+    7947c5810ab48ea22efa49e96231e239a997b9b5
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-populated-700.png
-    914012367fb83e79c66510ff0c67438d9347f09f
+    2a76b84a6c72c5880ce70c9ee8883cb213d89670
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-seat-move-committed.png
-    73599c261273fff56ce8612c5aee673595faf13c
+    540146ab5c6cf26ce1fa9d2c1811ce06138e15af
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-seat-move-pending.png
-    ff597dff18d382d964c060ceae00f420c92c9045
+    ed4e878ff0949e0350025bf2c8152eb4d8d96fb3
 
 # end of stamp

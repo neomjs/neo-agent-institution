@@ -56,8 +56,9 @@ export const FLEET_BEARER_FD_ENV         = 'NEO_FLEET_BEARER_FD';
 const ORCHESTRATOR_READY_MARKER = '[Orchestrator] Started.';
 
 const
-    fleetRuntimeContracts = new Map(),
-    ownModeContracts      = new Map();
+    fleetRuntimeContracts  = new Map(),
+    hostEdgeProfileModules = new Map(),
+    ownModeContracts       = new Map();
 
 /**
  * @summary Resolves the separately installed Agent OS checkout for checkout-mode supervision.
@@ -211,6 +212,61 @@ export function loadOwnModeContracts({runtimeRoot} = {}) {
     ownModeContracts.set(absoluteRuntimeRoot, loading);
 
     return loading
+}
+
+/**
+ * @summary Resolves the host-edge LM Studio model-lane decision record env fragment for a spawned
+ * Fleet child from the selected Brain runtime's `src/composition/orchestrator/hostEdgeProfile.mjs`
+ * (`resolveHostEdgeStateDir` + `buildHostEdgeEnv`), without restating either the directory or the
+ * filename in Institution. Honors an explicit `NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH` in `env`
+ * (including empty-string opt-out) and degrades to `{}` if an older Brain runtime omits the key.
+ * @param {Object} [options={}]
+ * @param {Object} [options.env=process.env] Environment consulted for an explicit override.
+ * @param {String} [options.homeDir] Optional home directory forwarded to `resolveHostEdgeStateDir`.
+ * @param {String} [options.platform] Optional platform forwarded to `resolveHostEdgeStateDir`.
+ * @param {String} options.runtimeRoot Absolute Brain checkout or packaged organism root.
+ * @returns {Promise<Object<String, String>>} `{NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH}` or `{}`.
+ */
+export async function resolveHostEdgeLmsLaneRecordEnv({
+    env = process.env,
+    homeDir,
+    platform,
+    runtimeRoot
+} = {}) {
+    if (typeof runtimeRoot !== 'string' || !path.isAbsolute(runtimeRoot)) {
+        throw new TypeError('Host-edge profile resolution requires an explicit absolute runtimeRoot; no cwd fallback.')
+    }
+
+    if (env && Object.hasOwn(env, 'NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH')) {
+        return {}
+    }
+
+    const absoluteRuntimeRoot = path.resolve(runtimeRoot);
+
+    let loading = hostEdgeProfileModules.get(absoluteRuntimeRoot);
+
+    if (!loading) {
+        loading = import(pathToFileURL(path.join(absoluteRuntimeRoot, 'src/composition/orchestrator/hostEdgeProfile.mjs')).href);
+        hostEdgeProfileModules.set(absoluteRuntimeRoot, loading)
+    }
+
+    const profile = await loading;
+
+    if (typeof profile?.resolveHostEdgeStateDir !== 'function' || typeof profile?.buildHostEdgeEnv !== 'function') {
+        return {}
+    }
+
+    const
+        dirOptions = {
+            ...(homeDir  !== undefined ? {homeDir}  : {}),
+            ...(platform !== undefined ? {platform} : {})
+        },
+        stateDir   = profile.resolveHostEdgeStateDir(dirOptions),
+        recordPath = profile.buildHostEdgeEnv({stateDir})?.NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH;
+
+    return typeof recordPath === 'string' && recordPath.trim()
+        ? {NEO_ORCHESTRATOR_LMS_LANE_RECORD_PATH: recordPath}
+        : {}
 }
 
 /**

@@ -1,12 +1,13 @@
 /* AgentOS.view.system.Container — the System keeper-view: the connected instance's engine room. Head
-   (title · scope · observe-only chip · freshness · the read's own observation) over the plane cards
-   (system/List.css — the list owns the scroll), the maintenance strip (three lanes, one line each),
+   (title · scope · services observe-only chip · freshness · the read's own observation) over the
+   installation and local-models blocks, the plane cards (system/List.css — the list owns the scroll), the maintenance strip (three lanes, one line each),
    the logs region (honest absence until its verb exists) and the whole-view reason block. Every color
    reads from the --fm-* token layer, every text node from a --fm-text-* role, every gap from the
    --fm-space-* rhythm; nothing here mints a state color. */
 .fm-system-view {
-    padding: var(--fm-space-3);
-    gap    : var(--fm-space-3);
+    padding   : var(--fm-space-3);
+    gap       : var(--fm-space-3);
+    overflow-y: auto;
 
     .fm-system-head {
         flex-wrap  : wrap;

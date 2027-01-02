@@ -23,7 +23,9 @@ const STATE_WORDS = Object.freeze({
  * class · restart churn) and the orchestrator's diagnosis line. Every word is the snapshot's own —
  * `status`, `disposition`, `serviceClass`, `recoveryClass` — spelled for a reader; an absent field renders
  * its honest absence ("not measured", "not classified", "no decision"), never a guessed state. The left
- * mark rebinds one custom property per state (the chip idiom); no card carries a control verb.
+ * mark rebinds one custom property per state (the chip idiom); plane services stay observe-only and
+ * no service card carries a control verb (operator-authorized local embedding and chat model switches
+ * live in {@link AgentOS.view.system.LocalModelsContainer}).
  *
  * @class AgentOS.view.system.List
  * @extends Neo.list.Base

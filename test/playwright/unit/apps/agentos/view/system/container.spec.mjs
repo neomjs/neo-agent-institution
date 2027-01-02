@@ -88,8 +88,14 @@ test.describe('AgentOS.view.system.Container — the engine room reads the provi
             expect(laneWord(view, 'snapshot').text).toBe('not observed');
             expect(view.getReference('connection').hidden).toBe(true);
             expect(view.getReference('scope').text).toBe('diagnosing — no bound instance');
-            // observe-only by declaration, and the logs region names its missing verb instead of faking a stream
-            expect(view.getReference('observe').text).toBe('observe-only');
+            // plane services stay observe-only; local embedding/chat model switches sit in their own host block,
+            // and the logs region names its missing verb instead of faking a stream
+            expect(view.getReference('observe').text).toBe('services: observe-only');
+            expect(view.getReference('local-models')).toBeTruthy();
+            expect(view.getReference('local-models').getReference('lane-embedding-status').text).toBe('Unknown · no host connection available to read local models');
+            expect(view.getReference('local-models').getReference('lane-chat-status').text).toBe('Unknown · no host connection available to read local models');
+            expect(view.getReference('local-models').getReference('lane-embedding-switch').hidden).toBe(true);
+            expect(view.getReference('local-models').getReference('lane-chat-switch').hidden).toBe(true);
             expect(view.getReference('logs-line').text).toContain('neomjs/neo-agent-brain issue 27');
             expect(view.getReference('logs-line').text).toContain('Not wired yet')
         } finally {
