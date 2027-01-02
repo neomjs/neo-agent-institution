@@ -1,5 +1,6 @@
 import ComponentController     from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
 import SetupAsks               from '../../util/SetupAsks.mjs';
+import SetupRun                from '../../util/SetupRun.mjs';
 import {FRESH_RUN, actionsFor} from './StepList.mjs';
 
 /**
@@ -25,7 +26,17 @@ class CreateController extends ComponentController {
          * Interval in milliseconds between automatic Docker re-checks while the Docker gate is active.
          * @member {Number} dockerPollIntervalMs=3000
          */
-        dockerPollIntervalMs: 3000
+        dockerPollIntervalMs: 3000,
+        /**
+         * How often a run reads the recipe again for an answer that isn't there yet, before it asks the person.
+         * @member {Number} runReadAttempts=20
+         */
+        runReadAttempts: 20,
+        /**
+         * Interval in milliseconds between these readings.
+         * @member {Number} runReadIntervalMs=3000
+         */
+        runReadIntervalMs: 3000
     }
 
     /**
@@ -89,14 +100,9 @@ class CreateController extends ComponentController {
             return
         }
 
-        const
-            rawReason    = reply?.reason ?? 'no answer',
-            friendlyText = SetupAsks.isDockerUnavailableReason(rawReason)
-                ? SetupAsks.formatStepReason({id: 'compose-up', status: 'failed', reason: rawReason})
-                : rawReason;
-
-        reason = `${failureLead}: ${friendlyText}`;
-        me.getReference('status-line').text = reason;
+        reason = `${failureLead}: ${SetupAsks.formatReason(reply?.reason ?? 'no answer')}`;
+        // a run says its own refusal in the Start block
+        me.getReference('status-line').text = component.run?.active ? '' : reason;
 
         // a read that did not answer leaves no live row (none, or the held ones turned unknown below):
         // the card's own exit is a fresh run for the target, offered with its consent line
@@ -331,15 +337,24 @@ class CreateController extends ComponentController {
     }
 
     /**
-     * @summary Dispatches the Start block's active step action.
+     * @summary The Start block's one button: runs the listed steps, hands a finished setup over to its first agent, or
+     * sends the step action only a person decides.
      * @returns {Promise<void>}
      */
     async onStartClick() {
-        let me          = this,
-            {component} = me;
+        let me                      = this,
+            {run, startState, store} = me.component;
 
-        if (component.startRow) {
-            await me.onStepClick({action: component.startAction, record: component.startRow})
+        if (!startState || run?.active) return;
+
+        switch (startState.action) {
+            case 'run':
+                return me.runSteps();
+            case 'add agent':
+                me.component.fire('addAgent', {});
+                return;
+            default:
+                return me.onStepClick({action: startState.action, record: store.get(startState.row.id)})
         }
     }
 
@@ -406,6 +421,17 @@ class CreateController extends ComponentController {
     }
 
     /**
+     * @summary Ends the run after the step that is running. A step is never cut.
+     */
+    onStopClick() {
+        let {component} = this;
+
+        if (component.run?.active) {
+            component.run = {...component.run, stopping: true}
+        }
+    }
+
+    /**
      * @summary Consents to the recommended preset from the Where block's primary action.
      * @param {Object} data Click event payload carrying the Use button component
      * @returns {Promise<void>}
@@ -446,7 +472,7 @@ class CreateController extends ComponentController {
     /**
      * @summary Runs a fresh evaluation read under its own observation ticket.
      * @param {String} failureLead Status-line lead if the evaluation read fails
-     * @returns {Promise<void>}
+     * @returns {Promise<Object>} The shell's reply
      * @protected
      */
     async reevaluate(failureLead) {
@@ -454,7 +480,9 @@ class CreateController extends ComponentController {
             ticket = me.takeTicket(),
             reply  = await me.callShell('setupEvaluate');
 
-        me.admitReply({failureLead, observation: true, reply, ticket})
+        me.admitReply({failureLead, observation: true, reply, ticket});
+
+        return reply
     }
 
     /**
@@ -485,27 +513,86 @@ class CreateController extends ComponentController {
     }
 
     /**
-     * @summary Consents to one effect; when the shell cannot run effects, surfaces the CLI command
-     * and counts a manual action.
+     * @summary Consents to one effect with the answers this card shows; when the shell cannot run effects, surfaces the
+     * CLI command and counts a manual action.
      * @param {String}  effectId           Effect identifier from the step record
      * @param {Boolean} [newAttempt=false] True when consenting to write the witness again
-     * @returns {Promise<void>}
+     * @returns {Promise<Object>} The shell's reply
      */
     async runEffect(effectId, newAttempt=false) {
         let me          = this,
             {component} = me,
+            fingerprint = component.evaluation?.fingerprint,
             ticket      = me.takeTicket(),
-            reply       = await me.callShell('setupEffect', newAttempt ? {effectId, newAttempt: true} : {effectId});
+            reply       = await me.callShell('setupEffect', {effectId, fingerprint, ...(newAttempt && {newAttempt})});
 
-        if (me.isDestroyed || component.isDestroyed) return;
+        if (me.isDestroyed || component.isDestroyed) return reply;
 
         if (!reply.ok && /^(no-brain-root|not-packaged|no-shell)/.test(reply.reason ?? '')) {
             component.manualActions++;
             me.getReference('status-line').text = `${effectId}: ${reply.reason ?? 'the shell could not run it'} — run \`${SetupAsks.CLI_COMMAND.replace(' --json', '')}\` on the host, then re-check`;
-            return
+            return reply
         }
 
-        me.admitReply({failureLead: `${effectId} could not run`, reply, ticket})
+        me.admitReply({failureLead: `${effectId} could not run`, reply, ticket});
+
+        return reply
+    }
+
+    /**
+     * @summary Runs the listed steps, one consent each and in the recipe's order, until one fails, a person is needed or
+     * **Stop after this step** was pressed. {@link AgentOS.util.SetupRun#next} decides from every fresh evaluation whether it goes on.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async runSteps() {
+        let me          = this,
+            {component} = me,
+            ran         = [],
+            reads       = 0,
+            reason      = null,
+            run         = SetupRun.begin(component.evaluation),
+            end, kind, reply, row;
+
+        try {
+            while (!end) {
+                ({kind, row} = SetupRun.next({evaluation: component.evaluation, ran, run}));
+
+                reads = kind === 'read' ? reads + 1 : 0;
+
+                // a step that says no is read once more, one that says nothing is read for a while
+                if (!['read', 'run'].includes(kind) || reads > (row.status === 'failed' ? 1 : me.runReadAttempts)) {
+                    end = kind;
+                    break
+                }
+
+                component.run = {...run, active: true, rowId: row.id, waiting: reads > 1};
+
+                if (kind === 'run') {
+                    ran.push(row.id);
+                    reply = await me.trap(me.runEffect(row.effectId))
+                } else {
+                    reads > 1 && await me.timeout(me.runReadIntervalMs);
+                    reply = await me.trap(me.reevaluate('The setup could not be read'))
+                }
+
+                if (!reply.ok) {
+                    end    = reply.reason?.startsWith('steps-changed') ? 'changed' : 'refused';
+                    reason = reply.reason
+                } else if (component.run.stopping) {
+                    end = 'stopped'
+                }
+            }
+
+            // the answers this run was given for are gone: the block shows the steps with the new ones
+            if (reply && !reply.ok && end === 'changed') {
+                await me.trap(me.reevaluate('The setup could not be read'))
+            }
+
+            component.run = {...run, active: false, end, reason}
+        } catch (error) {
+            if (error !== Neo.isDestroyed) throw error
+        }
     }
 
     /**

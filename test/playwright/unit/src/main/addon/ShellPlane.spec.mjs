@@ -70,6 +70,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
         expect(await setupAnswer({stepId: 'preset', answer: 'hosted', windowId: 7})).toEqual({ok: true, name: 'setupAnswer'});
         await setupCredential({stepId: 'plane-credential', windowId: 7});
         await setupEffect({effectId: 'write-env', windowId: 7});
+        await setupEffect({effectId: 'write-env', fingerprint: 'abc', windowId: 7});
         await setupEffect({effectId: 'verify', newAttempt: true, windowId: 7});
         await setupEffect({effectId: 'verify', newAttempt: 'yes', windowId: 7});
         await setupEvaluate({target: {planeId: 'p'}, windowId: 7});
@@ -83,6 +84,7 @@ test.describe('Neo.main.addon.ShellPlane — the cockpit\'s reach into the shell
             ['setupAnswer',     {answer: 'hosted', stepId: 'preset'}],
             ['setupCredential', {stepId: 'plane-credential'}],
             ['setupEffect',     {effectId: 'write-env'}],
+            ['setupEffect',     {effectId: 'write-env', fingerprint: 'abc'}],
             ['setupEffect',     {effectId: 'verify', newAttempt: true}],
             ['setupEffect',     {effectId: 'verify'}],
             ['setupEvaluate',   {target: {planeId: 'p'}}],

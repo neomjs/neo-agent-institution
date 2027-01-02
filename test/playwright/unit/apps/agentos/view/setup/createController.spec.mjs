@@ -44,7 +44,7 @@ function createDoor() {
     const host = Neo.create(BaseContainer, {
         windowId     : 7,
         stateProvider: {module: StateProvider, data: {
-            setupProgress: {blocking: null, next: null, ok: null, total: null},
+            setupProgress: {blocking: null, next: null, ok: null, text: null, total: null},
             setupRun     : {dataRoot: null, decisions: null, manualActions: null, planeId: null, preset: null, recipeVersion: null, runId: null}
         }},
         items        : [{module: CreateContainer, reference: 'create-door'}]

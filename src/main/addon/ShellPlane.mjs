@@ -213,11 +213,12 @@ class ShellPlane extends Base {
      * the re-evaluated steps.
      * @param {Object} data
      * @param {String} data.effectId
+     * @param {String} [data.fingerprint] The evaluation's the consent was given on; main refuses once it changed
      * @param {Boolean} [data.newAttempt] `true` consents to writing the witness again; it crosses only as `true`
      * @returns {Promise<Object>}
      */
-    setupEffect({effectId, newAttempt}) {
-        return forwardSetup('setupEffect', newAttempt === true ? {effectId, newAttempt: true} : {effectId})
+    setupEffect({effectId, fingerprint, newAttempt}) {
+        return forwardSetup('setupEffect', {effectId, ...(fingerprint && {fingerprint}), ...(newAttempt === true && {newAttempt})})
     }
 
     /**

@@ -4,11 +4,12 @@ import {expect, readSetupRun, test}                                      from '.
 import {MACHINES, hostChanges, installPinnedSetupShell, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 import {RECIPE_STEPS}                                                    from '../../../../node_modules/neo-agent-brain/ai/services/fleet/firstRunRecipe.mjs';
 
-// the progress line counts the recipe's own rows: the total and the place of a named next step are the
-// Brain's to state (a row added there moves them), only the scenario's ok counts are this spec's own
+// the rows are the recipe's own: how many there are and where one stands is the Brain's to state
 const
     TOTAL  = RECIPE_STEPS.length,
-    before = id => RECIPE_STEPS.findIndex(step => step.id === id);
+    before = id => RECIPE_STEPS.findIndex(step => step.id === id),
+    // what one press of Start runs and the chrome counts: everything after the questions except the closing row
+    STEPS  = TOTAL - before('write-secrets') - 1;
 
 /**
  * @summary The shell spec's first-run witness on the served cockpit: before the app boots, the page
@@ -17,8 +18,7 @@ const
  * exposes, so the cockpit runs its real mount path and every row is the recipe's own answer. The
  * setup card is the primary content, inline above the shell, on the Create door; dismissing it before
  * any step ran leaves the frame operable: the switcher stays live, the Connect door is reachable from
- * Home, and the cockpit's panes read their honest cold states. The recipe's projected progress is the
- * chrome's progress line.
+ * Home, and the cockpit's panes read their honest cold states. The chrome carries the setup's own line.
  */
 test.describe('AgentOS first run — the setup card projects the recipe inline, never as a gate', () => {
     test.setTimeout(120000);
@@ -68,8 +68,8 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(card.locator('.fm-setup-budget')).toHaveText('host 32.0 GiB total · 15.5 GiB available · pressure ok · VM 16.0 GiB cap · 13.5 GiB available');
         await expect(card.locator('.fm-setup-preset')).toHaveCount(0);
 
-        // the chrome's progress line IS the recipe's projected progress
-        await expect(page.locator('.agent-setup-progress')).toHaveText(`2 of ${TOTAL} observed ok · next: preset`);
+        // the chrome says nothing of the setup before a step is done or needs somebody
+        await expect(page.locator('.agent-setup-progress')).toBeHidden();
 
         // dismiss before any step ran
         await card.locator('.agent-plane-setup-dismiss').click();
@@ -78,7 +78,6 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         // the frame stays operable: the switcher is live, the cockpit's panes read their cold states
         await expect(page.locator('.agent-top-toolbar .fm-instance-switcher, .agent-top-toolbar .neo-button').first()).toBeVisible();
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible();
-        await expect(page.locator('.agent-setup-progress'), 'the progress line stays in the chrome').toHaveText(`2 of ${TOTAL} observed ok · next: preset`);
 
         // Connect is reachable from Home: the card returns on its Connect door
         await page.locator('.agent-shell').getByText('Home', {exact: true}).click();
@@ -95,7 +94,7 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         expect(calls.filter(name => ['setupAnswer', 'setupEffect', 'setupCredential', 'attachPlane'].includes(name))).toEqual([])
     });
 
-    test('a run the front starts reaches done on the real broker — the three blocks in order, then the Start block\'s one action per row: one consent per choice, the credentials kept as paths, each effect in the recipe\'s order, one command and one witness row, and the card retires', async ({page}) => {
+    test('one press leads from the last answer to the running institution on the real broker: the blocks in order, one consent per choice, the credentials kept as paths, each effect once in the recipe\'s order, one command and one witness row', async ({page}) => {
         await page.goto('/apps/agentos/index.html');
 
         const
@@ -115,7 +114,6 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(token.locator('.fm-setup-ask-line')).not.toContainText(run.setupRoot);
         await expect(token.locator('.fm-setup-change')).toBeVisible();
         await expect(token).toHaveClass(/is-answered/);
-        await expect(progress).toHaveText(`3 of ${TOTAL} observed ok · next: preset`);
 
         // where it runs: the recipe's recommendation is the one primary action; the hosted preset then
         // needs a provider key and a desktop-wake consent before it reads answered
@@ -130,7 +128,6 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(where).toHaveClass(/is-open/);
         await card.locator('.fm-setup-wake-enable').click();
         await expect(where, 'desktop wakes consented').toHaveClass(/is-answered/);
-        await expect(progress).toHaveText(`${before('write-secrets')} of ${TOTAL} observed ok · next: write-secrets`);
 
         // the ledger under Details agrees, row for row, and holds the credential file paths
         await card.locator('.fm-setup-details-toggle').click();
@@ -141,40 +138,41 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(row('provider-key').locator('.fm-setup-step-reason')).toHaveText(`consented · ${path.join(run.setupRoot, 'credentials', 'provider-key')}`);
         await expect(row('desktop-wake')).toHaveClass(/is-ok/);
 
-        // start: the first effect through the block's one button — the secret files land under the run's
-        // state root, and nothing has left the host's files
+        // start: what will happen stands there before the press, and the chrome says nothing yet
         await expect(start).toHaveClass(/is-open/);
-        await expect(card.locator('.fm-setup-start-button')).toHaveText('Run next step');
-        await card.locator('.fm-setup-start-button').click();
-        await expect(row('write-secrets'), 'write-secrets re-reads ok').toHaveClass(/is-ok/);
-        await expect(row('write-secrets').locator('.fm-setup-step-reason')).toHaveText('observed; matches the accepted receipt');
-
-        expect(await page.evaluate(() => /ghp_|glpat-|fixture-key/.test(document.body.innerHTML)), 'no credential string in the DOM').toBe(false);
+        await expect(start.locator('.fm-setup-run .neo-list-item')).toHaveCount(STEPS);
+        await expect(start.locator('.fm-setup-run .neo-list-item.is-open')).toHaveCount(STEPS);
+        await expect(card.locator('.fm-setup-start-button')).toHaveText('Start');
+        await expect(progress).toBeHidden();
         expect(hostChanges(run.world.commands), 'nothing that changes the host was asked yet').toEqual([]);
 
-        // the env file names the plane the profile declares: the card sent no target, the broker bound it
-        await card.locator('.fm-setup-start-button').click();
-        await expect(row('write-env'), 'write-env re-reads ok').toHaveClass(/is-ok/);
+        // one press with the keyboard: every step runs, one after the other, and the focus goes with it. The third step
+        // is held, so the running state can be read
+        let release;
 
-        await card.locator('.fm-setup-start-button').click();
-        await expect(row('served-plane'), 'the plane that came up is the run\'s own').toHaveClass(/is-ok/);
-
-        // the plane's forge connection is the recipe's own row, run through the same button, so seats can be owned
-        await card.locator('.fm-setup-start-button').click();
-        await expect(row('register-forge'), 'the forge connection is registered').toHaveClass(/is-ok/);
-        await expect(progress).toHaveText(`${before('verify') - 1} of ${TOTAL} observed ok · next: start-wake-receiver`);
-
-        // start-wake-receiver installs and verifies the per-user LaunchAgent and /wake listener
-        await card.locator('.fm-setup-start-button').click();
-        await expect(row('start-wake-receiver'), 'the wake receiver service is running').toHaveClass(/is-ok/);
-        await expect(progress).toHaveText(`${before('verify')} of ${TOTAL} observed ok · next: verify`);
-
-        // the witness: written once, read back and recalled; the card retires in the same tick, so the
-        // quiet confirmation is witnessed by the retirement and the chrome, not by a row
         run.world.recallLands = true;
-        await card.locator('.fm-setup-start-button').click();
+        run.world.composeHold = new Promise(resolve => release = resolve);
+        await card.locator('.fm-setup-start-button').press('Enter');
+
+        await expect(start.locator('.fm-setup-ask-line')).toHaveText(`Step 3 of ${STEPS}: Build your institution and start it in Docker`);
+        await expect(start.locator('.fm-setup-run .is-running')).toHaveAttribute('aria-current', 'step');
+        await expect(start.locator('.fm-setup-run .is-done')).toHaveCount(2);
+        await expect(progress).toHaveText(`Setup · Step 3 of ${STEPS}`);
+        await expect(card.locator('.fm-setup-stop-button')).toBeFocused();
+        await expect(row('write-secrets').locator('.fm-setup-step-reason'), 'the ledger agrees').toHaveText('observed; matches the accepted receipt');
+        release();
+
+        // the end stays until the person leaves it, and its one button opens the cockpit's Add Agent pane
+        await expect(start.locator('.fm-setup-ask-title')).toHaveText('Your institution is running');
+        await expect(start.locator('.fm-setup-run .is-done')).toHaveCount(STEPS);
+        await expect(progress).toHaveText(`Setup · ${STEPS} of ${STEPS} steps done`);
+        await expect(card.locator('.fm-setup-start-button')).toBeFocused();
+        await expect(row('served-plane'), 'the plane that came up is the run\'s own').toHaveClass(/is-ok/);
+        expect(await page.evaluate(() => /ghp_|glpat-|fixture-key/.test(document.body.innerHTML)), 'no credential string in the DOM').toBe(false);
+
+        await card.locator('.fm-setup-start-button').press('Enter');
         await expect(card).toBeHidden();
-        await expect(progress).toHaveText(`${TOTAL} of ${TOTAL} observed ok · complete`);
+        await expect(page.locator('.fm-add-agent-form, .agent-add-agent-form').first()).toBeVisible();
 
         const calls = await page.evaluate(() => window.__neoShellCalls);
 
@@ -258,10 +256,10 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         run.world.refuseWrite = false;
         run.world.recallLands = true;
         await chip('verify', 'write again').click();
-        await expect(card).toBeHidden();
-        await expect(progress).toHaveText(`${TOTAL} of ${TOTAL} observed ok · complete`);
+        await expect(card.locator('.fm-setup-ask-start .fm-setup-ask-title')).toHaveText('Your institution is running');
+        await expect(progress).toHaveText(`Setup · ${STEPS} of ${STEPS} steps done`);
 
-        const verifyRequests = (await page.evaluate(() => window.__neoShellCalls)).filter(([name, request]) => name === 'setupEffect' && request.effectId === 'verify').map(([, request]) => request);
+        const verifyRequests = (await page.evaluate(() => window.__neoShellCalls)).filter(([name, request]) => name === 'setupEffect' && request.effectId === 'verify').map(([, {fingerprint, ...request}]) => request);
 
         expect(verifyRequests, 'run, the re-check, and the two consented new attempts').toEqual([{effectId: 'verify'}, {effectId: 'verify'}, {effectId: 'verify', newAttempt: true}, {effectId: 'verify', newAttempt: true}]);
         expect(run.world.rows, 'one witness row on the plane').toHaveLength(1)
@@ -303,7 +301,7 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(row('write-secrets')).toHaveClass(/is-reconcile-required/);
         await expect(row('write-secrets').locator('.fm-setup-step-action')).toHaveText(['re-check']);
         await expect(row('write-env').locator('.fm-setup-step-wait')).toHaveText('waits for write-secrets');
-        await expect(progress).toHaveText(`${before('write-secrets')} of ${TOTAL} observed ok · write-secrets needs attention`);
+        await expect(progress).toHaveText(`Setup · Step 1 of ${STEPS} needs you`);
 
         const retired = readFileSync(recordPath, 'utf8');
 
@@ -348,8 +346,8 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
 
         run.world.recallLands = true;
         await chip('verify', 'run').click();
-        await expect(card).toBeHidden();
-        await expect(progress).toHaveText(`${TOTAL} of ${TOTAL} observed ok · complete`);
+        await expect(card.locator('.fm-setup-ask-start .fm-setup-ask-title')).toHaveText('Your institution is running');
+        await expect(progress).toHaveText(`Setup · ${STEPS} of ${STEPS} steps done`);
         expect(readFileSync(recordPath, 'utf8'), 'and the retired record is still history').toBe(retired)
     })
 });

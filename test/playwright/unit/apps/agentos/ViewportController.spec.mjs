@@ -186,7 +186,7 @@ test.describe('AgentOS.view.ViewportController — the plane-setup card mounts o
         module   : SetupPanel,
         activeDoor,
         flex     : 'none',
-        listeners: {connected: 'onSetupConnected', firstPersistence: 'onSetupFirstPersistence', openMemories: 'onSetupOpenMemories'},
+        listeners: {addAgent: 'onSetupAddAgent', connected: 'onSetupConnected', firstPersistence: 'onSetupFirstPersistence', openMemories: 'onSetupOpenMemories'},
         reference: 'plane-setup'
     });
 
@@ -277,6 +277,34 @@ test.describe('AgentOS.view.ViewportController — the plane-setup card mounts o
 
         controller.onAttachPlane();
         expect(calls).toEqual([{door: 'connect'}])
+    });
+
+    test('a setup that finished on screen stays until it is left for the first agent; one that was done before never shows', async () => {
+        const
+            card       = {hidden: false},
+            opened     = [],
+            original   = Neo.Main,
+            controller = Object.assign(Object.create(ViewportController.prototype), {
+                getReference: name => name === 'plane-setup' ? card : {getController: () => ({onAddAgentRequest: () => opened.push('add agent')})},
+                windowId    : 7
+            });
+
+        controller.onSetupFirstPersistence({finishedHere: true});
+        expect(card.hidden).toBe(false);
+
+        try {
+            Neo.Main = {setRoute: async ({value}) => { opened.push(value) }};
+            await controller.onSetupAddAgent()
+        } finally {
+            Neo.Main = original
+        }
+
+        expect(card.hidden).toBe(true);
+        expect(opened, 'the cockpit first, then its pane').toEqual(['/fleet', 'add agent']);
+
+        card.hidden = false;
+        controller.onSetupFirstPersistence({finishedHere: false});
+        expect(card.hidden).toBe(true)
     });
 
     test('under shell custody the switcher mirrors the shell\'s binding: custody at once, then the plane main attached (#241)', async () => {

@@ -1,3 +1,4 @@
+import SetupRun       from '../util/SetupRun.mjs';
 import SetupStepModel from '../model/SetupStep.mjs';
 import Store          from '../../../node_modules/neo.mjs/src/data/Store.mjs';
 
@@ -47,19 +48,21 @@ class SetupSteps extends Store {
     }
 
     /**
-     * @summary The progress the chrome shows — counts `ok` rows only (`unknown` is never green by
-     * default) and names the first row that is not `ok` in recipe order as the next step.
+     * @summary The progress the chrome shows: the steps one press of Start runs, so the chrome and the card count alike. It
+     * counts `ok` rows only (`unknown` is never green by default) and names the first row of the recipe that is not `ok`,
+     * a question included, as the next step.
      * @returns {{ok: Number, total: Number, next: String|null, blocking: String|null}} `blocking` is the
      * first `failed` or `reconcile-required` row's id, the row the operator must look at first
      */
     describeProgress() {
         const
             rows     = this.items,
-            ok       = rows.filter(row => row.status === 'ok').length,
+            steps    = SetupRun.getSteps(rows),
+            ok       = steps.filter(row => row.status === 'ok').length,
             next     = rows.find(row => row.status !== 'ok') ?? null,
             blocking = rows.find(row => row.status === 'failed' || row.status === 'reconcile-required') ?? null;
 
-        return {ok, total: rows.length, next: next?.id ?? null, blocking: blocking?.id ?? null}
+        return {ok, total: steps.length, next: next?.id ?? null, blocking: blocking?.id ?? null}
     }
 }
 

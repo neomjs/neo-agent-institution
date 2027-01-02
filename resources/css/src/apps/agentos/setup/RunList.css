@@ -1,0 +1,86 @@
+/* What a press of Start does: one line per step, its sign in front. The sign and the ink carry where a step
+   stands together, and a hidden word says it to a screen reader. The running step's sign is a ring, which only
+   turns where motion is welcome. */
+.fm-setup-run.neo-list {
+    margin    : 0;
+    padding   : 0;
+    background: transparent;
+    list-style: none;
+
+    .neo-list-item {
+        display              : grid;
+        grid-template-columns: 16px 1fr;
+        gap                  : 0 var(--fm-space-2);
+        align-items          : baseline;
+        padding              : 3px 0;
+        background           : transparent;
+        color                : var(--fm-ink-dim);
+        cursor               : default;
+        white-space          : normal;
+
+        &:hover {
+            background: transparent;
+        }
+    }
+
+    .fm-setup-run-sign {
+        font      : var(--fm-text-detail);
+        text-align: center;
+    }
+
+    .fm-setup-run-words {
+        font: var(--fm-text-body);
+    }
+
+    .fm-setup-run-state {
+        position   : absolute;
+        width      : 1px;
+        height     : 1px;
+        overflow   : hidden;
+        clip-path  : inset(50%);
+        white-space: nowrap;
+    }
+
+    .is-done .fm-setup-run-sign {
+        color: var(--fm-signal);
+    }
+
+    .is-asks,
+    .is-failed,
+    .is-running {
+        color: var(--fm-ink);
+
+        .fm-setup-run-words {
+            font-weight: 600;
+        }
+    }
+
+    .is-asks .fm-setup-run-sign {
+        color: var(--fm-state-limited);
+    }
+
+    .is-failed .fm-setup-run-sign {
+        color: var(--fm-state-wedged);
+    }
+
+    .is-running .fm-setup-run-sign {
+        align-self      : center;
+        justify-self    : center;
+        box-sizing      : border-box;
+        width           : 12px;
+        height          : 12px;
+        border          : 2px solid color-mix(in srgb, var(--fm-signal) 30%, transparent);
+        border-top-color: var(--fm-signal);
+        border-radius   : 50%;
+
+        @media (prefers-reduced-motion: no-preference) {
+            animation: fm-setup-run-turn 1s linear infinite;
+        }
+    }
+}
+
+@keyframes fm-setup-run-turn {
+    to {
+        transform: rotate(360deg);
+    }
+}
