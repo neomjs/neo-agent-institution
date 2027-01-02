@@ -100,6 +100,18 @@ class FleetLanding extends Base {
          */
         releaseAcpGallery_: {[isDescriptor]: true, value: null, isEqual: () => false},
         /**
+         * Seat conversation fixture `{sessionsBySeat, entriesBySession}` served through
+         * `AgentOS.fleet.registryBridge` (`listTranscripts`, `readTranscript`, `openSeatStream`).
+         * @member {Object|null} seatConversation_=null
+         */
+        seatConversation_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
+         * Live seat-stream frame `{seatId, event, data, id?}` pushed to a subscribed seat's
+         * `openSeatStream` handler (including stale handles to verify switch fencing).
+         * @member {Object|null} seatStreamFrame_=null
+         */
+        seatStreamFrame_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
          * Stateful Brain window-placement fixture served through `installFleetBridge`,
          * `{rows, displays?, seatTargets?, seatPlacements?, adoptPlan?, applyPlan?, supported?, degraded?, reason?, unsupported?}`.
          * @member {Object|null} seatWindow_=null
@@ -112,6 +124,12 @@ class FleetLanding extends Base {
          */
         seatWindowHost_: {[isDescriptor]: true, value: null, isEqual: () => false}
     }
+
+    /**
+     * Active and recently closed seat-stream subscribers keyed by `seatId` for test frame pushes.
+     * @member {Map<String, Object>} seatStreamSubscribers
+     */
+    seatStreamSubscribers = new Map()
 
     /**
      * Recorded `listAcpRegistryAgents` call params on the landed ACP gallery bridge.
@@ -306,6 +324,20 @@ class FleetLanding extends Base {
      */
     afterSetTasks(value) {
         value && this.landTasks(value.snapshot)
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetSeatConversation(value) {
+        value && this.serveSeatConversation(value)
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetSeatStreamFrame(value) {
+        value && this.pushSeatStreamFrame(value)
     }
 
     /**
@@ -819,6 +851,96 @@ class FleetLanding extends Base {
                 }
             })
         }
+    }
+
+    /**
+     * @summary Wires `listTranscripts`, `readTranscript`, and `openSeatStream` onto
+     * `AgentOS.fleet.registryBridge` from a test-owned session + transcript entry map.
+     * @param {Object} data
+     * @param {Object<String, Object[]>} [data.sessionsBySeat={}]
+     * @param {Object<String, Object[]>} [data.entriesBySession={}]
+     */
+    serveSeatConversation({entriesBySession = {}, sessionsBySeat = {}} = {}) {
+        const
+            me       = this,
+            existing = AgentOS.fleet?.registryBridge ?? {};
+
+        me.seatStreamSubscribers.clear();
+
+        (AgentOS.fleet ??= {}).registryBridge = {
+            ...existing,
+            profileId      : existing.profileId ?? null,
+            listTranscripts: async ({agentId} = {}) => ({
+                agentId,
+                sessions: structuredClone(sessionsBySeat[agentId] ?? [])
+            }),
+            readTranscript : async ({agentId, before = null, limit = 100, sessionId} = {}) => {
+                const all = structuredClone(entriesBySession[sessionId] ?? []);
+                let slice;
+
+                if (Number.isInteger(before)) {
+                    const earlier = all.filter(entry => entry.seq < before);
+
+                    slice = earlier.slice(-limit);
+                    return {
+                        agentId,
+                        entries : slice,
+                        firstSeq: slice[0]?.seq ?? null,
+                        hasMore : earlier.length > slice.length,
+                        lastSeq : slice.at(-1)?.seq ?? null,
+                        sessionId
+                    }
+                }
+
+                slice = all.slice(-limit);
+
+                return {
+                    agentId,
+                    entries : slice,
+                    firstSeq: slice[0]?.seq ?? null,
+                    hasMore : all.length > slice.length,
+                    lastSeq : slice.at(-1)?.seq ?? null,
+                    sessionId
+                }
+            },
+            openSeatStream : (seatId, {after = 0, onEvent, sessionId = null} = {}) => {
+                const sub = {after, closed: false, onEvent, seatId, sessionId};
+
+                me.seatStreamSubscribers.set(seatId, sub);
+
+                return {
+                    close() {
+                        sub.closed = true
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @summary Pushes one live `{kind: 'seat-stream', ...}` frame to the recorded `openSeatStream`
+     * callback for `seatId` (intentionally delivering even after `close()` when `force` is true so
+     * specs can prove controller-side fencing against late frames from a departed seat).
+     * @param {Object} data
+     * @param {String} data.seatId
+     * @param {String} data.event
+     * @param {*}      [data.data=null]
+     * @param {String|null} [data.id=null]
+     * @param {Boolean} [data.force=false]
+     */
+    pushSeatStreamFrame({data = null, event, force = false, id = null, seatId} = {}) {
+        const sub = this.seatStreamSubscribers.get(seatId);
+
+        if (!sub || (sub.closed && !force)) return;
+
+        sub.onEvent?.({
+            data,
+            event,
+            id,
+            kind      : 'seat-stream',
+            receivedAt: Date.now(),
+            seatId
+        })
     }
 
     /**

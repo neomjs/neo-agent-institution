@@ -321,6 +321,27 @@ export async function readSeatWindowBridgeState(page) {
 }
 
 /**
+ * @summary Wires test-owned ACP transcript history and live seat-stream subscriptions onto the
+ * mounted cockpit's `AgentOS.fleet.registryBridge`.
+ * @param {Object} page The Playwright page.
+ * @param {Object} data `{sessionsBySeat, entriesBySession}`.
+ * @returns {Promise<void>}
+ */
+export async function serveSeatConversation(page, data) {
+    await landFleet(page, {seatConversation: data})
+}
+
+/**
+ * @summary Pushes one live seat-stream event frame into the mounted cockpit's `openSeatStream` handler.
+ * @param {Object} page  The Playwright page.
+ * @param {Object} frame `{seatId, event, data?, id?, force?}`.
+ * @returns {Promise<void>}
+ */
+export async function pushSeatStreamEvent(page, frame) {
+    await landFleet(page, {seatStreamFrame: frame})
+}
+
+/**
  * @summary Lands the tests' sample fleet (`test/playwright/fixture/fleetSample.mjs`): eleven roster
  * cards and six activity events, as live answers. A spec that reads cards or events calls this after
  * the cockpit is visible; it resolves once the first card renders. GitHub avatar requests are
