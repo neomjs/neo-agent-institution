@@ -161,7 +161,7 @@ test.describe('AgentOS fleet cockpit — AgentCard evolved-D synthesis render at
         await card.screenshot({path: testInfo.outputPath('launch-admission-card.png')});
 
         await landFleetRoster(page, [{...row, launchAdmission: {state: 'stale', reason: 'issuer-replaced', generation: null, since: null, servers: [], recent: []}}]);
-        await expect(status).toHaveText('New tool connections are blocked');
+        await expect(status).toHaveText("Restart needed: its tools can't reconnect");
         await expect(restart).toHaveAttribute('title', /Restart this seat/);
 
         await landFleetRoster(page, [{...row, state: 'off', launchAdmission: {

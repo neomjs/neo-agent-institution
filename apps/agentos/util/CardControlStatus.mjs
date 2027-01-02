@@ -132,6 +132,7 @@ class CardControlStatus extends Base {
                 : '',
             // the one-line status ellipsizes (CSS); the title is the receipt carrying the full words, and
             // a preparing Start names each checkout's live row there
+            admissionStatus    = admissionLine && {text: admissionLine.text, title: admissionLine.title + displacedExpiry},
             status             = [
                 wrongFolder      && sessionLine,
                 cancel           && {
@@ -158,7 +159,7 @@ class CardControlStatus extends Base {
                 },
                 credentialBlocking,
                 exitLine         && {text: exitLine.text,        title: exitLine.title + displacedExpiry},
-                admissionLine    && {text: admissionLine.text,   title: admissionLine.title + displacedExpiry},
+                admissionStatus,
                 credentialExpiring,
                 sessionLine,
                 skillsLine,
@@ -172,6 +173,7 @@ class CardControlStatus extends Base {
                 ...(modelRefusal ? ['is-model-refused'] : []),
                 ...(winningCredential ? [`is-credential-${winningCredential.state}`] : []),
                 ...(exitLine && !controlReason && !wrongFolder && !modelRefusal && !credentialBlocking ? [`is-exit-${exitLine.state}`] : []),
+                ...(status === admissionStatus && admissionLine?.restart ? ['is-restart-needed'] : []),
                 ...(harnessDriftLine ? ['is-harness-drift', ...(harnessDriftLine.stale ? ['is-stale'] : [])] : [])
             ];
 
