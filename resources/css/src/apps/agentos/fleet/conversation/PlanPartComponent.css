@@ -1,0 +1,148 @@
+/* AgentOS.view.fleet.conversation.PlanPartComponent — collapsible checklist and markdown plan card
+   rendered inside Neo.chat.MessageView via partModules. Uses only --fm-* semantic tokens. */
+.fm-conversation-plan {
+    background   : var(--fm-panel-2);
+    border       : 1px solid var(--fm-line);
+    border-left  : var(--fm-chip-mark-w, 3px) solid var(--fm-signal);
+    border-radius: var(--fm-chip-radius, 4px);
+    box-sizing   : border-box;
+    color        : var(--fm-ink);
+    display      : flex;
+    flex-direction: column;
+    max-width    : 100%;
+    min-width    : 0;
+    overflow     : hidden;
+
+    .fm-conversation-plan-toggle {
+        align-items : center;
+        background  : transparent;
+        border      : 0;
+        box-sizing  : border-box;
+        color       : var(--fm-ink);
+        cursor      : pointer;
+        display     : flex;
+        font        : var(--fm-text-body);
+        gap         : var(--fm-space-2);
+        min-width   : 0;
+        padding     : var(--fm-space-2) var(--fm-space-3);
+        text-align  : start;
+        width       : 100%;
+        transition  : background var(--fm-motion-fast) var(--neo-ease-out);
+
+        &:hover {
+            background: color-mix(in srgb, var(--fm-ink-dim) 10%, transparent);
+        }
+
+        &:focus-visible {
+            outline       : 2px solid var(--fm-signal);
+            outline-offset: -2px;
+        }
+    }
+
+    .fm-conversation-plan-chevron {
+        border-block-end : 2px solid currentColor;
+        border-inline-end: 2px solid currentColor;
+        display          : inline-block;
+        flex             : none;
+        height           : 6px;
+        transform        : rotate(-45deg);
+        transition       : transform var(--fm-motion-fast) var(--neo-ease-out);
+        width            : 6px;
+    }
+
+    &.is-expanded .fm-conversation-plan-chevron {
+        transform: rotate(45deg);
+    }
+
+    .fm-conversation-plan-title {
+        color      : var(--fm-ink);
+        font       : var(--fm-text-body);
+        font-weight: 600;
+        min-width  : 0;
+        overflow   : hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .fm-conversation-plan-summary {
+        color              : var(--fm-ink-dim);
+        flex               : none;
+        font               : var(--fm-text-micro);
+        margin-inline-start: auto;
+        white-space        : nowrap;
+    }
+
+    .fm-conversation-plan-body {
+        border-top: 1px solid var(--fm-line-soft);
+        padding   : var(--fm-space-2) var(--fm-space-3);
+    }
+
+    .fm-conversation-plan-list {
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--fm-space-1);
+        list-style    : none;
+        margin        : 0;
+        padding       : 0;
+    }
+
+    .fm-conversation-plan-item {
+        align-items: baseline;
+        display    : flex;
+        flex-wrap  : wrap;
+        gap        : var(--fm-space-2);
+        min-width  : 0;
+    }
+
+    .fm-conversation-plan-glyph {
+        color      : var(--fm-ink-dim);
+        flex       : none;
+        font       : var(--fm-text-detail);
+        font-weight: 600;
+        text-align : center;
+        width      : 14px;
+    }
+
+    .fm-conversation-plan-item.is-completed .fm-conversation-plan-glyph {
+        color: var(--fm-state-ok);
+    }
+
+    .fm-conversation-plan-item.is-in-progress .fm-conversation-plan-glyph {
+        color: var(--fm-state-starting);
+    }
+
+    .fm-conversation-plan-item.is-failed .fm-conversation-plan-glyph {
+        color: var(--fm-state-wedged);
+    }
+
+    .fm-conversation-plan-step-text {
+        color        : var(--fm-ink);
+        flex         : 1 1 140px;
+        font         : var(--fm-text-body);
+        min-width    : 0;
+        overflow-wrap: anywhere;
+    }
+
+    .fm-conversation-plan-step-status {
+        color      : var(--fm-ink-dim);
+        flex       : none;
+        font       : var(--fm-text-micro);
+        white-space: nowrap;
+    }
+
+    .fm-conversation-plan-markdown {
+        color        : var(--fm-ink);
+        font         : var(--fm-text-detail);
+        margin       : 0;
+        max-width    : 100%;
+        overflow-x   : auto;
+        white-space  : pre-wrap;
+        word-break   : break-word;
+    }
+
+    .fm-conversation-plan-empty {
+        color : var(--fm-ink-dim);
+        font  : var(--fm-text-body);
+        margin: 0;
+    }
+}

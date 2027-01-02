@@ -3,6 +3,7 @@ import AgentDetail         from '../view/fleet/detail/Container.mjs';
 import Base                from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 import CatchUpPane         from '../view/fleet/catchup/Container.mjs';
 import CockpitPerspectives from './CockpitPerspectives.mjs';
+import ConversationPane    from '../view/fleet/conversation/Container.mjs';
 import FleetGrid           from '../view/fleet/roster/Container.mjs';
 import GoldenPathPane      from '../view/fleet/goldenpath/Container.mjs';
 import MemoriesPane        from '../view/fleet/memories/Container.mjs';
@@ -86,6 +87,8 @@ class CockpitPaneCatalog extends Base {
                 return {stageEnabled: !!StageWindow.entryUrl(Neo.windowConfigs?.[host?.windowId] || Neo.config)};
             case 'stream':
                 return {actorDirectory: controller.buildActivityActorDirectory()};
+            case 'conversation':
+                return {record: host.detailRecord};
             case 'detail':
                 // Destination scalars stay live through the pane binding; the selected resident is
                 // OWNER-held so a pane created from true absence never drops the selection; the return
@@ -202,6 +205,11 @@ class CockpitPaneCatalog extends Base {
                     store           : 'stores.fleetActivityEvents'
                 },
                 listeners: {historyRequest: 'onActivityHistoryRequest', messageOpen: 'onActivityMessageOpen', modeChange: 'onActivityModeChange'}
+            },
+            conversation: {
+                module   : ConversationPane,
+                header   : {text: 'Conversation'},
+                reference: 'seat-conversation'
             },
             // south reading surfaces: per-agent session-summary recall, the WHAT axis of mission
             // control, the operator's own mailbox + compose surface, and the historical Bird-View

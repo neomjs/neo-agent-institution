@@ -25,6 +25,7 @@ import {shippedDockDocument} from '../view/fleet/cockpit/shippedDockDocument.mjs
 const EXPECTED_IDS = [
     'fleet',
     'stream',
+    'conversation',
     'memories',
     'tasks',
     'operator',
@@ -245,6 +246,7 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
             expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: 'fleet'})).toEqual({stageEnabled: true});
             expect(CockpitPaneCatalog.buildPaneSeeds({controller, host: {...host, windowId: 'missing'}, itemId: 'fleet'})).toEqual({stageEnabled: false});
             expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: 'stream'})).toEqual({actorDirectory: {ada: 'Ada'}});
+            expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: 'conversation'})).toEqual({record: detailRecord});
             expect(CockpitPaneCatalog.buildPaneSeeds({controller, host, itemId: 'detail'})).toEqual({
                 recentTurns     : {coverage: 'wired', turns: []},
                 record          : detailRecord,

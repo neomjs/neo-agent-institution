@@ -46,12 +46,14 @@ const
     SAFE_SEAT_ID_RE            = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/,
     SEAT_STREAM_ALLOWED_EVENTS = Object.freeze(new Set([
         'chunk',
+        'closed',
         'entries',
         'error',
         'gap',
         'heartbeat',
         'plan',
         'ready',
+        'replaced',
         'tool'
     ]));
 
@@ -1041,7 +1043,9 @@ export function createFleetEventHub({
         }
 
         (async () => {
-            let buffer = '';
+            let buffer           = '',
+                disconnectReason = null,
+                sawTerminalEvent = false;
 
             try {
                 for (;;) {
@@ -1079,6 +1083,10 @@ export function createFleetEventHub({
                             continue
                         }
 
+                        if (frame.event === 'replaced' || frame.event === 'gap') {
+                            sawTerminalEvent = true
+                        }
+
                         sendSeatFrame(sender, {
                             data          : parsedData,
                             event         : frame.event,
@@ -1090,9 +1098,21 @@ export function createFleetEventHub({
                         })
                     }
                 }
-            } catch {
-                // Aborted or stream ended
+            } catch (error) {
+                disconnectReason = error?.message || 'stream disconnected'
             } finally {
+                if (isEntryActive(entry) && !sawTerminalEvent) {
+                    sendSeatFrame(sender, {
+                        data          : {reason: disconnectReason || 'stream ended'},
+                        event         : 'closed',
+                        id            : null,
+                        kind          : 'seat-stream',
+                        receivedAt    : now(),
+                        seatId,
+                        subscriptionId
+                    })
+                }
+
                 cancelSeatStreamEntry(entry)
             }
         })();

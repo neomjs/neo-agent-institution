@@ -30,6 +30,8 @@ const
         ['src/container/Panel.mjs',     'Panel'],
         ['src/dashboard/Panel.mjs',     'Panel'],
         ['src/dashboard/dock/Workspace.mjs', 'Container'],
+        ['src/chat/MessageView.mjs',    'MessageView'],
+        ['src/chat/part/Interrupt.mjs', 'Interrupt'],
         ['src/container/Base.mjs',      'Container'],
         ['src/toolbar/Base.mjs',        'Toolbar'],
         ['src/component/Chip.mjs',      'Chip'],

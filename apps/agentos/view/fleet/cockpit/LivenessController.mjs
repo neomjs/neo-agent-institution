@@ -468,7 +468,8 @@ class LivenessController extends ViewerWakeController {
         const cockpit = this.component;
 
         if (record === cockpit.detailRecord) {
-            cockpit.getAgentDetailPane()?.applyRecord()
+            cockpit.getAgentDetailPane()?.applyRecord();
+            cockpit.getConversationPane?.()?.onSelectedRecordUpdate()
         }
     }
 

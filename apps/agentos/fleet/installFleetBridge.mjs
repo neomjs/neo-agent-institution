@@ -426,7 +426,7 @@ export function installFleetBridge({
         })
     }
 
-    const OPEN_SEAT_STREAM_OPTIONS = ['after', 'onEvent', 'sessionId'];
+    const openSeatStreamOptions = ['after', 'onEvent', 'sessionId'];
 
     if (shellTransport && typeof subscribeEvents === 'function') {
         Object.defineProperty(registryBridge, 'openSeatStream', {
@@ -436,10 +436,10 @@ export function installFleetBridge({
                     throw new TypeError('openSeatStream requires a non-empty seatId')
                 }
 
-                const offered = Object.keys(opts).filter(key => !OPEN_SEAT_STREAM_OPTIONS.includes(key));
+                const offered = Object.keys(opts).filter(key => !openSeatStreamOptions.includes(key));
 
                 if (offered.length) {
-                    throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${OPEN_SEAT_STREAM_OPTIONS.join(', ')}) project through`)
+                    throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${openSeatStreamOptions.join(', ')}) project through`)
                 }
 
                 let closed = false;
@@ -469,21 +469,22 @@ export function installFleetBridge({
                     throw new TypeError('openSeatStream requires a non-empty seatId')
                 }
 
-                const offered = Object.keys(opts).filter(key => !OPEN_SEAT_STREAM_OPTIONS.includes(key));
+                const offered = Object.keys(opts).filter(key => !openSeatStreamOptions.includes(key));
 
                 if (offered.length) {
-                    throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${OPEN_SEAT_STREAM_OPTIONS.join(', ')}) project through`)
+                    throw new TypeError(`openSeatStream refuses option(s) '${offered.join("', '")}' — the capability owns destination, credentials, and transport; only observational options (${openSeatStreamOptions.join(', ')}) project through`)
                 }
 
                 const
                     {after = 0, onEvent, sessionId = null} = opts,
+                    trimmedSeatId                          = seatId.trim(),
                     abortController                        = new AbortController(),
                     query                                  = new URLSearchParams({after: String(after)});
 
                 if (sessionId) query.set('sessionId', sessionId);
 
                 const
-                    streamUrl = new URL(`/fleet/seats/${encodeURIComponent(seatId.trim())}/stream?${query.toString()}`, fleetUrl.origin).href,
+                    streamUrl = new URL(`/fleet/seats/${encodeURIComponent(trimmedSeatId)}/stream?${query.toString()}`, fleetUrl.origin).href,
                     headers   = {
                         accept: 'text/event-stream',
                         ...(bearerToken ? {authorization: `Bearer ${bearerToken}`} : {})
@@ -505,7 +506,7 @@ export function installFleetBridge({
                                 id        : null,
                                 kind      : 'seat-stream',
                                 receivedAt: Date.now(),
-                                seatId    : seatId.trim()
+                                seatId    : trimmedSeatId
                             });
                             return
                         }
@@ -514,7 +515,9 @@ export function installFleetBridge({
                             decoder = new TextDecoder(),
                             reader  = response.body.getReader();
 
-                        let buffer = '';
+                        let buffer           = '',
+                            disconnectReason = null,
+                            sawTerminalEvent = false;
 
                         try {
                             for (;;) {
@@ -551,29 +554,57 @@ export function installFleetBridge({
                                     if (abortController.signal.aborted) break;
 
                                     if (dataLines.length === 0) {
-                                        onEvent?.({data: null, event: 'heartbeat', id: null, kind: 'seat-stream', receivedAt: Date.now(), seatId: seatId.trim()});
+                                        onEvent?.({data: null, event: 'heartbeat', id: null, kind: 'seat-stream', receivedAt: Date.now(), seatId: trimmedSeatId});
                                         continue
                                     }
 
                                     try {
+                                        const parsed = JSON.parse(dataLines.join('\n'));
+
+                                        if (event === 'replaced' || event === 'gap') {
+                                            sawTerminalEvent = true
+                                        }
+
                                         onEvent?.({
-                                            data      : JSON.parse(dataLines.join('\n')),
+                                            data      : parsed,
                                             event,
                                             id,
                                             kind      : 'seat-stream',
                                             receivedAt: Date.now(),
-                                            seatId    : seatId.trim()
+                                            seatId    : trimmedSeatId
                                         })
                                     } catch {/* skip malformed JSON frame */}
                                 }
 
                                 if (abortController.signal.aborted) break
                             }
+                        } catch (error) {
+                            disconnectReason = error?.message || 'stream disconnected'
                         } finally {
-                            await reader.cancel().catch(() => {})
+                            await reader.cancel().catch(() => {});
+
+                            if (!abortController.signal.aborted && !sawTerminalEvent) {
+                                onEvent?.({
+                                    data      : {reason: disconnectReason || 'stream ended'},
+                                    event     : 'closed',
+                                    id        : null,
+                                    kind      : 'seat-stream',
+                                    receivedAt: Date.now(),
+                                    seatId    : trimmedSeatId
+                                })
+                            }
                         }
-                    } catch {
-                        // Aborted or disconnected
+                    } catch (error) {
+                        if (!abortController.signal.aborted) {
+                            onEvent?.({
+                                data      : {reason: error?.message || 'stream disconnected'},
+                                event     : 'closed',
+                                id        : null,
+                                kind      : 'seat-stream',
+                                receivedAt: Date.now(),
+                                seatId    : trimmedSeatId
+                            })
+                        }
                     }
                 })();
 
