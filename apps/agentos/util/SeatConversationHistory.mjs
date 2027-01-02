@@ -130,6 +130,121 @@ class SeatConversationHistory extends Base {
     }
 
     /**
+     * @summary Reads the newest transcript page once after a live seat stops and appends any
+     * newly persisted entries written at process exit (such as a cancelled permission question
+     * or interrupted turn end) without clearing loaded messages, duplicating seen entries, or
+     * leaking into a newer seat or restarted run.
+     * @param {Object}                                     data                      Post-stop read options
+     * @param {AgentOS.view.fleet.conversation.Controller} data.controller           Owning conversation controller
+     * @param {Number}                                     [data.defaultPageLimit=100] Default transcript page limit
+     * @param {Number}                                     data.gen                  Active generation fence token
+     * @param {Object}                                     data.record               Stopped FleetAgent record
+     * @returns {Promise<void>}
+     * @static
+     */
+    static async readStoppedTail({controller, defaultPageLimit=100, gen, record}) {
+        let agentId      = record?.agentId ?? null,
+            bridge       = controller.getBridge(),
+            isCurrent    = () => gen === controller.generation
+                && !controller.isDestroyed
+                && controller.activeSeatId === agentId
+                && controller.isStoppedSeat(controller.component?.record ?? record),
+            pageLimit    = Math.min(200, Math.max(1, Number(controller.component?.pageLimit) || defaultPageLimit)),
+            sessionId    = controller.activeSessionId,
+            sessionTitle = null,
+            currentRecord, events, listed, newest, nextTitle, page, patch, provider, resolvedSessionId, stoppedPatch, store;
+
+        if (!agentId || typeof bridge?.readTranscript !== 'function' || !isCurrent()) return;
+
+        try {
+            if (!sessionId && typeof bridge.listTranscripts === 'function') {
+                listed = await bridge.listTranscripts({agentId});
+
+                if (!isCurrent()) return;
+
+                newest = listed?.sessions?.[0] ?? null;
+
+                if (newest?.sessionId) {
+                    sessionId    = newest.sessionId;
+                    sessionTitle = newest.title ?? null
+                }
+            }
+
+            if (!sessionId) return;
+
+            page = await bridge.readTranscript({agentId, limit: pageLimit, sessionId});
+
+            if (!isCurrent()) return;
+
+            resolvedSessionId = page?.sessionId ?? sessionId;
+
+            if (!controller.activeSessionId)      controller.activeSessionId      = resolvedSessionId;
+            if (!controller.historySessionId)     controller.historySessionId     = resolvedSessionId;
+            if (!controller.translator.sessionId) controller.translator.sessionId = resolvedSessionId;
+
+            if (Array.isArray(page?.entries) && page.entries.length > 0) {
+                events = controller.translator.translateHistory(page.entries);
+
+                if (events.length > 0) {
+                    controller.reducer.apply(events)
+                }
+
+                if (controller.firstLoadedSeq === null) {
+                    controller.firstLoadedSeq = page.firstSeq ?? page.entries[0]?.seq ?? controller.translator.firstSeq;
+                    controller.hasMoreHistory = Boolean(page.hasMore) && (controller.firstLoadedSeq ?? 0) > 1
+                }
+            }
+
+            controller.reducer?.interruptOpenMessages({timestamp: controller.observedStoppedAt});
+
+            provider      = controller.getStateProvider();
+            store         = controller.getMessageStore();
+            currentRecord = controller.component?.record?.agentId === agentId ? controller.component.record : record;
+
+            if (!provider) return;
+
+            if ((store?.count ?? 0) > 0 && provider.getData('viewState') !== 'active') {
+                stoppedPatch = controller.buildStoppedPatch(currentRecord);
+
+                if (provider.getData('starting')) stoppedPatch.starting = true;
+
+                provider.setData({
+                    ...stoppedPatch,
+                    ...controller.seatIdentityPatch(currentRecord),
+                    hasMoreHistory: controller.hasMoreHistory,
+                    liveStatus    : 'idle',
+                    loadingHistory: false,
+                    loadingOlder  : false,
+                    sessionId     : controller.activeSessionId,
+                    sessionTitle  : controller.translator.sessionTitle ?? sessionTitle,
+                    streamError   : null,
+                    viewState     : 'active'
+                });
+                controller.refreshMessageChrome()
+            } else {
+                patch     = {};
+                nextTitle = controller.translator.sessionTitle ?? sessionTitle;
+
+                if (controller.activeSessionId && provider.getData('sessionId') !== controller.activeSessionId) {
+                    patch.sessionId = controller.activeSessionId
+                }
+
+                if (nextTitle && provider.getData('sessionTitle') !== nextTitle) {
+                    patch.sessionTitle = nextTitle
+                }
+
+                if (controller.hasMoreHistory && !provider.getData('hasMoreHistory')) {
+                    patch.hasMoreHistory = true
+                }
+
+                if (Object.keys(patch).length > 0) provider.setData(patch)
+            }
+        } catch {
+            // Best-effort post-stop tail read; already-loaded messages remain intact.
+        }
+    }
+
+    /**
      * @summary Resumes live streaming for an already-loaded seat transitioning from stopped back
      * to running, keeping every loaded message on screen, checking whether the seat rotated to a
      * newer session, and opening the live stream from the committed cursor without duplicates.

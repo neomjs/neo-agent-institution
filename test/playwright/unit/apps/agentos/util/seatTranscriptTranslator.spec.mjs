@@ -1057,5 +1057,52 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
             store.destroy();
             translator.destroy()
         }
+    });
+
+    test('permission entry arriving after its committed tool_call attaches the interrupt without doubling tool args', () => {
+        const
+            translator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            store      = Neo.create(MessagesStore, {}),
+            reducer    = Neo.create(SeatEventReducer, {store});
+
+        try {
+            reducer.apply(translator.translateHistory([
+                {agentId: seatId, kind: 'message', role: 'user', seq: 1, sessionId, text: 'Deploy build.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                {agentId: seatId, interrupted: true, kind: 'tool_call', rawInput: {command: 'npm run deploy'}, seq: 2, sessionId, status: 'pending', title: 'Deploy', toolCallId: 'tc-late-perm', toolKind: 'execute', ts: '2027-01-01T12:00:03.000Z', turn: 1},
+                {agentId: seatId, interrupted: true, kind: 'turn_end', seq: 3, sessionId, stopReason: 'interrupted', ts: '2027-01-01T12:00:03.000Z', turn: 1},
+                {
+                    agentId  : seatId,
+                    asked    : {command: 'npm run deploy', kind: 'execute', summary: 'execute: npm run deploy'},
+                    decidedAt: '2027-01-01T12:00:03.000Z',
+                    decidedBy: 'system:seat-exit',
+                    kind     : 'permission',
+                    outcome  : 'cancelled',
+                    reason   : 'seat-exited',
+                    requestId: 'perm-late-1',
+                    seq      : 4,
+                    sessionId,
+                    toolCall : {kind: 'execute', rawInput: {command: 'npm run deploy'}, title: 'Deploy', toolCallId: 'tc-late-perm'},
+                    ts       : '2027-01-01T12:00:03.000Z',
+                    turn     : 1
+                }
+            ]));
+
+            const
+                assistantRec = store.getAt(1),
+                toolParts    = assistantRec.parts.filter(p => p.type === 'toolCall'),
+                interrupts   = assistantRec.parts.filter(p => p.type === 'interrupt');
+
+            expect(assistantRec.status).toBe('stopped');
+            expect(toolParts).toHaveLength(1);
+            expect(toolParts[0].args).toBe('{"command":"npm run deploy"}');
+            expect(toolParts[0].status).toBe('stopped');
+            expect(interrupts).toHaveLength(1);
+            expect(interrupts[0].message).toBe('execute: npm run deploy');
+            expect(interrupts[0].resolution).toMatchObject({decidedBy: 'system:seat-exit', outcome: 'cancelled', reason: 'seat-exited'})
+        } finally {
+            reducer.destroy();
+            store.destroy();
+            translator.destroy()
+        }
     })
 });

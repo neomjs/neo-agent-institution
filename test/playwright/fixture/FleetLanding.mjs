@@ -873,20 +873,25 @@ class FleetLanding extends Base {
      * @param {Object<String, Number>}   [data.failTranscriptOnce={}]
      * @param {Object[]|null}            [data.rosterRows=null]
      * @param {Object<String, Object>}   [data.startRefusals={}]
+     * @param {Object<String, Object>}   [data.stopEntriesBySeat={}]
      */
     serveSeatConversation({
         entriesBySession   = {},
         failTranscriptOnce = {},
         rosterRows         = null,
         sessionsBySeat     = {},
-        startRefusals      = {}
+        startRefusals      = {},
+        stopEntriesBySeat  = {}
     } = {}) {
         const
-            me           = this,
-            existing     = AgentOS.fleet?.registryBridge ?? {},
-            failCount    = {...failTranscriptOnce},
-            liveRows     = Array.isArray(rosterRows) ? structuredClone(rosterRows) : null,
-            refusalState = Object.fromEntries(Object.entries(startRefusals).map(([id, cfg]) => [
+            me                   = this,
+            existing             = AgentOS.fleet?.registryBridge ?? {},
+            failCount            = {...failTranscriptOnce},
+            liveEntriesBySession = structuredClone(entriesBySession),
+            liveRows             = Array.isArray(rosterRows) ? structuredClone(rosterRows) : null,
+            liveSessionsBySeat   = structuredClone(sessionsBySeat),
+            pendingStopEntries   = structuredClone(stopEntriesBySeat),
+            refusalState         = Object.fromEntries(Object.entries(startRefusals).map(([id, cfg]) => [
                 id,
                 typeof cfg === 'string'
                     ? {count: 1, lifecycleFailure: false, reason: cfg}
@@ -948,6 +953,26 @@ class FleetLanding extends Base {
 
                     me.seatConversationStats.stopCalls.push(agentId);
 
+                    const queued = pendingStopEntries[agentId];
+
+                    if (queued) {
+                        const batch = Array.isArray(queued) ? queued.shift() : queued;
+
+                        if (!Array.isArray(queued)) delete pendingStopEntries[agentId];
+
+                        if (batch?.sessionId && Array.isArray(batch.entries) && batch.entries.length > 0) {
+                            const target = liveEntriesBySession[batch.sessionId] ??= [];
+
+                            target.push(...batch.entries);
+
+                            const seatSessions = liveSessionsBySeat[agentId] ??= [];
+
+                            if (!seatSessions.some(session => session.sessionId === batch.sessionId)) {
+                                seatSessions.unshift({sessionId: batch.sessionId, title: batch.title ?? null})
+                            }
+                        }
+                    }
+
                     const row = liveRows.find(entry => entry.id === agentId);
 
                     if (row) {
@@ -969,13 +994,13 @@ class FleetLanding extends Base {
 
                 return {
                     agentId,
-                    sessions: structuredClone(sessionsBySeat[agentId] ?? [])
+                    sessions: structuredClone(liveSessionsBySeat[agentId] ?? [])
                 }
             },
             readTranscript : async ({agentId, before = null, limit = 100, sessionId} = {}) => {
                 me.seatConversationStats.readTranscriptCalls.push({agentId, before, limit, sessionId});
 
-                const all = structuredClone(entriesBySession[sessionId] ?? []);
+                const all = structuredClone(liveEntriesBySession[sessionId] ?? []);
                 let slice;
 
                 if (Number.isInteger(before)) {
