@@ -129,5 +129,31 @@ test.describe('AgentOS fleet viewerTime — viewer-local presentation, UTC wire 
         expect(date.text).toBe(iso.text);
         expect(ms.text).toBe(iso.text);
         expect(ms.title).toBe(iso.title)
+    });
+
+    test('repeat calls with the same locale and valid zone reuse cached formatters', () => {
+        const
+            Original = Intl.DateTimeFormat,
+            zone     = {locale: 'en-GB', timeZone: 'Asia/Tokyo', now: new Date('2026-08-17T12:00:00.000Z')};
+
+        let constructions = 0;
+
+        Intl.DateTimeFormat = function(...args) {
+            constructions++;
+            return new Original(...args)
+        };
+
+        try {
+            const first = ViewerTime.formatViewerTime('2026-08-17T08:15:00.000Z', zone);
+            expect(constructions).toBe(3);
+
+            const second = ViewerTime.formatViewerTime('2026-08-14T08:15:00.000Z', zone);
+            expect(constructions).toBe(3);
+
+            expect(first.title).toBe('2026-08-17T08:15:00.000Z');
+            expect(second.title).toBe('2026-08-14T08:15:00.000Z')
+        } finally {
+            Intl.DateTimeFormat = Original
+        }
     })
 });
