@@ -244,8 +244,10 @@ class ConversationController extends Controller {
     }
 
     /**
-     * @summary Moves keyboard focus to the active conversation message list row (or the list root
-     * when empty) so hiding the stopped bar's Start button never strands focus on `document.body`.
+     * @summary Moves keyboard focus to the active conversation message list (focusing the list
+     * root with `preventScroll` when empty or scrolled up, or the last message when following the
+     * end) so hiding the stopped bar's Start button never strands focus on `document.body` or
+     * shifts a scrolled-up reader's scroll position.
      * @returns {Promise<Boolean>}
      * @protected
      */
@@ -255,16 +257,14 @@ class ConversationController extends Controller {
 
         if (!list || list.isDestroyed || !list.mounted) return false;
 
-        if ((list.store?.getCount?.() ?? 0) === 0) {
+        if ((list.store?.getCount?.() ?? 0) === 0 || !list.followEnd) {
             Neo.main.DomAccess.focus({id: list.id, preventScroll: true, windowId: list.windowId});
             return true
         }
 
-        if (list.followEnd) {
-            let focused = await list.focusLastMessage();
+        let focused = await list.focusLastMessage();
 
-            if (focused) return true
-        }
+        if (focused) return true;
 
         return list.focusMessage(list.getVisibleFocusIndex())
     }
@@ -371,11 +371,12 @@ class ConversationController extends Controller {
         if (!record) return me.applyNonActiveState('no-selection', null);
         if (!me.isAcpSeat(record)) return me.applyNonActiveState('unsupported-protocol', record);
 
-        let provider  = me.getStateProvider(),
-            agentId   = record.agentId,
-            bridge    = me.getBridge(),
-            pageLimit = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
-            stopped   = me.isStoppedSeat(record);
+        let provider       = me.getStateProvider(),
+            agentId        = record.agentId,
+            bridge         = me.getBridge(),
+            pageLimit      = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
+            stopped        = me.isStoppedSeat(record),
+            startedStopped = stopped;
 
         if (!bridge || (typeof bridge.readTranscript !== 'function' && typeof bridge.openSeatStream !== 'function')) {
             return me.applyNonActiveState('error', record, {
@@ -462,7 +463,7 @@ class ConversationController extends Controller {
                 viewState     : 'active'
             })
         } else if (stopped) {
-            return me.applyNonActiveState('stopped', currentRecord, {sessionId: me.activeSessionId})
+            me.applyNonActiveState('stopped', currentRecord, {sessionId: me.activeSessionId})
         } else {
             me.applyNonActiveState('no-session', currentRecord, {
                 liveStatus: typeof bridge.openSeatStream === 'function' ? 'connecting' : 'idle',
@@ -472,6 +473,8 @@ class ConversationController extends Controller {
 
         if (!stopped && typeof bridge.openSeatStream === 'function') {
             me.openLiveStream({gen, seatId: agentId, sessionId: me.activeSessionId})
+        } else if (stopped && !startedStopped) {
+            me.readStoppedTail({gen, record: currentRecord})
         }
     }
 
@@ -622,8 +625,10 @@ class ConversationController extends Controller {
             }
 
             if (currentView === 'active' && hasMessages) {
+                let stopGen = null;
+
                 if (!wasStopped) {
-                    me.advanceGeneration();
+                    stopGen = me.advanceGeneration();
                     me.teardownStream();
                     me.reconnectAttempts = 0;
                     me.reducer?.interruptOpenMessages({
@@ -639,6 +644,8 @@ class ConversationController extends Controller {
                     streamError : null
                 });
                 me.refreshMessageChrome();
+
+                if (stopGen !== null) me.readStoppedTail({gen: stopGen, record});
                 return
             }
 
@@ -647,9 +654,15 @@ class ConversationController extends Controller {
                 return
             }
 
-            me.advanceGeneration();
+            let stopGen = me.advanceGeneration();
+
             me.teardownStream();
+            me.reconnectAttempts = 0;
             me.applyNonActiveState('stopped', record, {sessionId: me.activeSessionId});
+
+            if (!wasStopped && (currentView === 'active' || currentView === 'no-session')) {
+                me.readStoppedTail({gen: stopGen, record})
+            }
             return
         }
 
@@ -724,6 +737,19 @@ class ConversationController extends Controller {
      */
     openLiveStream(data) {
         SeatConversationStream.open(this, data)
+    }
+
+    /**
+     * @summary Reads the newest transcript page once after a live seat stops and appends any
+     * newly persisted entries without duplicating loaded messages or leaking across transitions.
+     * @param {Object} data
+     * @param {Number} data.gen    Active generation fence token
+     * @param {Object} data.record Stopped FleetAgent record for {@link #activeSeatId}
+     * @returns {Promise<void>}
+     * @protected
+     */
+    readStoppedTail({gen, record}) {
+        return SeatConversationHistory.readStoppedTail({controller: this, defaultPageLimit, gen, record})
     }
 
     /**

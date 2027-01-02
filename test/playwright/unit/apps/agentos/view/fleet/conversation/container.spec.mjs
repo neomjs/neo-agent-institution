@@ -926,9 +926,11 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             // Seat stops while its conversation is open
             pane.record.state = 'off';
             pane.onSelectedRecordUpdate();
+            await settle();
 
             expect(mock.closedStreams.some(call => call.seatId === 'alpha')).toBe(true);
-            expect(mock.readCalls).toHaveLength(1);
+            expect(mock.readCalls).toHaveLength(2);
+            expect(mock.readCalls[1]).toEqual({agentId: 'alpha', before: null, limit: 100, sessionId: 'sess-alpha'});
             expect(store.count).toBe(3);
             expect(store.getAt(0).parts[0].text).toBe('Check the diff.');
             expect(store.getAt(1).parts[0].text).toBe('Diff looks clean.');
@@ -2114,6 +2116,384 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             expect(provider.getData('showStoppedBar')).toBe(false);
             expect(store.items.map(r => r.parts[0].text)).toEqual(['Prior stopped history.']);
             expect(mock.openCalls).toEqual([{after: 2, seatId: 'seat-b', sessionId: 'sess-b'}])
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('focusMessageList focuses the list root with preventScroll when scrolled up and keeps focusLastMessage at the end', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-focus-scroll': [
+                        {agentId: 'delta', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-focus-scroll', text: 'First turn.', ts: '2027-01-01T10:00:00.000Z', turn: 1},
+                        {agentId: 'delta', kind: 'turn_end', seq: 2, sessionId: 'sess-focus-scroll', stopReason: 'end_turn', ts: '2027-01-01T10:00:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    delta: [{sessionId: 'sess-focus-scroll', title: 'Focus scroll test'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        const
+            prevDomAccess = Neo.main?.DomAccess,
+            domFocusCalls = [];
+
+        Neo.ns('Neo.main.DomAccess', true);
+        Neo.main.DomAccess.focus = opts => domFocusCalls.push(opts);
+
+        try {
+            const
+                controller = pane.getController(),
+                list       = pane.getReference('message-list').getList();
+
+            let lastFocusCalls = 0,
+                rowFocusCalls  = 0;
+
+            pane.record = {agentId: 'delta', displayName: 'Delta', harnessType: 'acp', state: 'off'};
+            await settle();
+
+            list.mounted          = true;
+            list.focusLastMessage = async () => { lastFocusCalls++; return true };
+            list.focusMessage     = async () => { rowFocusCalls++;  return true };
+
+            // Scrolled up (followEnd === false): focuses the list root with preventScroll without calling focusMessage
+            list.followEnd = false;
+            expect(await controller.focusMessageList()).toBe(true);
+            expect(domFocusCalls).toEqual([{id: list.id, preventScroll: true, windowId: list.windowId}]);
+            expect(lastFocusCalls).toBe(0);
+            expect(rowFocusCalls).toBe(0);
+
+            // At the end (followEnd === true): delegates to focusLastMessage as before
+            list.followEnd = true;
+            expect(await controller.focusMessageList()).toBe(true);
+            expect(lastFocusCalls).toBe(1);
+            expect(rowFocusCalls).toBe(0);
+            expect(domFocusCalls).toHaveLength(1)
+        } finally {
+            if (prevDomAccess) Neo.main.DomAccess = prevDomAccess;
+            pane.destroy()
+        }
+    });
+
+    test('stopping while waiting on a permission appends the cancelled question with or without an announced tool call and without duplicates', async () => {
+        const
+            entriesBySession = {
+                'sess-tool': [
+                    {agentId: 'seat-tool', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-tool', text: 'Check repo.', ts: '2027-01-01T11:00:00.000Z', turn: 1},
+                    {agentId: 'seat-tool', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-tool', text: 'Repo clean.', ts: '2027-01-01T11:00:01.000Z', turn: 1},
+                    {agentId: 'seat-tool', kind: 'turn_end', seq: 3, sessionId: 'sess-tool', stopReason: 'end_turn', ts: '2027-01-01T11:00:02.000Z', turn: 1}
+                ],
+                'sess-bare': [
+                    {agentId: 'seat-bare', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-bare', text: 'Check cache.', ts: '2027-01-01T11:05:00.000Z', turn: 1},
+                    {agentId: 'seat-bare', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-bare', text: 'Cache ready.', ts: '2027-01-01T11:05:01.000Z', turn: 1},
+                    {agentId: 'seat-bare', kind: 'turn_end', seq: 3, sessionId: 'sess-bare', stopReason: 'end_turn', ts: '2027-01-01T11:05:02.000Z', turn: 1}
+                ],
+                'sess-first': []
+            },
+            sessionsBySeat   = {
+                'seat-bare' : [{sessionId: 'sess-bare', title: 'Bare permission'}],
+                'seat-first': [],
+                'seat-tool' : [{sessionId: 'sess-tool', title: 'Tool permission'}]
+            },
+            mock             = createMockConversationBridge({entriesBySession, sessionsBySeat}),
+            pane             = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages');
+
+            // 1. Announced tool call: live tool frame shown, Fleet writes tool_call + turn_end + cancelled permission on Stop
+            pane.record = {agentId: 'seat-tool', displayName: 'Tool Seat', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            mock.emit('seat-tool', {data: {after: 3, seatId: 'seat-tool', sessionId: 'sess-tool'}, event: 'ready'});
+            mock.emit('seat-tool', {
+                data : {
+                    entries  : [{agentId: 'seat-tool', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-tool', text: 'Run deploy.', ts: '2027-01-01T11:01:00.000Z', turn: 2}],
+                    fromSeq  : 4,
+                    seatId   : 'seat-tool',
+                    sessionId: 'sess-tool',
+                    toSeq    : 4
+                },
+                event: 'entries'
+            });
+            mock.emit('seat-tool', {
+                data : {
+                    baseSeq  : 4,
+                    seatId   : 'seat-tool',
+                    sessionId: 'sess-tool',
+                    tool     : {kind: 'execute', rawInput: {command: 'npm run deploy'}, status: 'pending', title: 'Deploy build', toolCallId: 'tc-perm-1'},
+                    turn     : 2
+                },
+                event: 'tool'
+            });
+
+            entriesBySession['sess-tool'].push(
+                {agentId: 'seat-tool', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-tool', text: 'Run deploy.', ts: '2027-01-01T11:01:00.000Z', turn: 2},
+                {agentId: 'seat-tool', interrupted: true, kind: 'tool_call', rawInput: {command: 'npm run deploy'}, seq: 5, sessionId: 'sess-tool', status: 'pending', title: 'Deploy build', toolCallId: 'tc-perm-1', toolKind: 'execute', ts: '2027-01-01T11:01:05.000Z', turn: 2},
+                {agentId: 'seat-tool', interrupted: true, kind: 'turn_end', seq: 6, sessionId: 'sess-tool', stopReason: 'interrupted', ts: '2027-01-01T11:01:05.000Z', turn: 2},
+                {
+                    agentId  : 'seat-tool',
+                    asked    : {command: 'npm run deploy', kind: 'execute', summary: 'execute: npm run deploy'},
+                    decidedAt: '2027-01-01T11:01:05.000Z',
+                    decidedBy: 'system:seat-exit',
+                    kind     : 'permission',
+                    outcome  : 'cancelled',
+                    reason   : 'seat-exited',
+                    requestId: 'perm-stop-1',
+                    seq      : 7,
+                    sessionId: 'sess-tool',
+                    toolCall : {kind: 'execute', rawInput: {command: 'npm run deploy'}, title: 'Deploy build', toolCallId: 'tc-perm-1'},
+                    ts       : '2027-01-01T11:01:05.000Z',
+                    turn     : 2
+                }
+            );
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            expect(store.count).toBe(4);
+            const toolAsst = store.getAt(3);
+
+            expect(toolAsst.status).toBe('stopped');
+            expect(toolAsst.parts.filter(p => p.type === 'toolCall')).toHaveLength(1);
+            expect(toolAsst.parts.find(p => p.type === 'toolCall')).toMatchObject({
+                args  : '{"command":"npm run deploy"}',
+                id    : 'tc-perm-1',
+                status: 'stopped'
+            });
+            expect(toolAsst.parts.filter(p => p.type === 'interrupt')).toHaveLength(1);
+            expect(toolAsst.parts.find(p => p.type === 'interrupt')).toMatchObject({
+                message   : 'execute: npm run deploy',
+                resolution: {decidedBy: 'system:seat-exit', outcome: 'cancelled', reason: 'seat-exited'}
+            });
+
+            // Repeated roster refresh while already stopped does not re-read or duplicate anything
+            pane.onSelectedRecordUpdate();
+            await settle();
+            expect(store.count).toBe(4);
+            expect(toolAsst.parts.filter(p => p.type === 'interrupt')).toHaveLength(1);
+
+            // Restarting afterwards opens the stream from the updated seq 7 and ignores replayed seq 7
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            await settle();
+            expect(mock.openCalls.at(-1)).toEqual({after: 7, seatId: 'seat-tool', sessionId: 'sess-tool'});
+
+            mock.emit('seat-tool', {
+                data : {entries: [entriesBySession['sess-tool'].at(-1)], fromSeq: 7, seatId: 'seat-tool', sessionId: 'sess-tool', toSeq: 7},
+                event: 'entries'
+            });
+            expect(toolAsst.parts.filter(p => p.type === 'interrupt')).toHaveLength(1);
+
+            // 2. Without an announced tool call (prior turns already loaded)
+            pane.record = {agentId: 'seat-bare', displayName: 'Bare Seat', harnessType: 'acp', state: 'ok'};
+            await settle();
+            mock.emit('seat-bare', {data: {after: 3, seatId: 'seat-bare', sessionId: 'sess-bare'}, event: 'ready'});
+
+            entriesBySession['sess-bare'].push(
+                {agentId: 'seat-bare', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-bare', text: 'Wipe temporary cache.', ts: '2027-01-01T11:06:00.000Z', turn: 2},
+                {
+                    agentId  : 'seat-bare',
+                    asked    : {command: 'rm -rf tmp', kind: 'execute', summary: 'execute: rm -rf tmp'},
+                    decidedAt: '2027-01-01T11:06:04.000Z',
+                    decidedBy: 'system:seat-exit',
+                    kind     : 'permission',
+                    outcome  : 'cancelled',
+                    reason   : 'seat-exited',
+                    requestId: 'perm-stop-bare',
+                    seq      : 5,
+                    sessionId: 'sess-bare',
+                    toolCall : {kind: 'execute', rawInput: {command: 'rm -rf tmp'}, title: 'Wipe tmp', toolCallId: 'tc-bare-1'},
+                    ts       : '2027-01-01T11:06:04.000Z',
+                    turn     : 2
+                },
+                {agentId: 'seat-bare', interrupted: true, kind: 'turn_end', seq: 6, sessionId: 'sess-bare', stopReason: 'interrupted', ts: '2027-01-01T11:06:04.000Z', turn: 2}
+            );
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            expect(store.count).toBe(4);
+            expect(store.getAt(2).parts[0].text).toBe('Wipe temporary cache.');
+            expect(store.getAt(3).status).toBe('stopped');
+            expect(store.getAt(3).parts.find(p => p.type === 'toolCall')?.status).toBe('stopped');
+            expect(store.getAt(3).parts.filter(p => p.type === 'interrupt')).toHaveLength(1);
+            expect(store.getAt(3).parts.find(p => p.type === 'interrupt')?.message).toBe('execute: rm -rf tmp');
+
+            // 3. Turn 1 without an announced tool call while still in no-session state (activeSessionId === null)
+            pane.record = {agentId: 'seat-first', displayName: 'First Seat', harnessType: 'acp', state: 'ok'};
+            await settle();
+            expect(provider.getData('viewState')).toBe('no-session');
+
+            sessionsBySeat['seat-first'].push({sessionId: 'sess-first', title: 'First turn session'});
+            entriesBySession['sess-first'].push(
+                {agentId: 'seat-first', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-first', text: 'Run first command.', ts: '2027-01-01T11:10:00.000Z', turn: 1},
+                {
+                    agentId  : 'seat-first',
+                    asked    : {command: 'git status', kind: 'execute', summary: 'execute: git status'},
+                    decidedAt: '2027-01-01T11:10:02.000Z',
+                    decidedBy: 'system:seat-exit',
+                    kind     : 'permission',
+                    outcome  : 'cancelled',
+                    reason   : 'seat-exited',
+                    requestId: 'perm-first-1',
+                    seq      : 2,
+                    sessionId: 'sess-first',
+                    toolCall : null,
+                    ts       : '2027-01-01T11:10:02.000Z',
+                    turn     : 1
+                },
+                {agentId: 'seat-first', interrupted: true, kind: 'turn_end', seq: 3, sessionId: 'sess-first', stopReason: 'interrupted', ts: '2027-01-01T11:10:02.000Z', turn: 1}
+            );
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(store.count).toBe(2);
+            expect(store.getAt(0).parts[0].text).toBe('Run first command.');
+            expect(store.getAt(1).parts.filter(p => p.type === 'interrupt')).toHaveLength(1);
+            expect(store.getAt(1).parts.find(p => p.type === 'interrupt')?.message).toBe('execute: git status')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('switching to another agent or restarting this agent while the post-Stop page read is in flight discards the stale response', async () => {
+        const
+            entriesBySession = {
+                'sess-a': [
+                    {agentId: 'seat-a', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-a', text: 'Seat A baseline.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                    {agentId: 'seat-a', kind: 'turn_end', seq: 2, sessionId: 'sess-a', stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                ],
+                'sess-b': [
+                    {agentId: 'seat-b', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-b', text: 'Seat B baseline.', ts: '2027-01-01T12:01:00.000Z', turn: 1},
+                    {agentId: 'seat-b', kind: 'turn_end', seq: 2, sessionId: 'sess-b', stopReason: 'end_turn', ts: '2027-01-01T12:01:01.000Z', turn: 1}
+                ],
+                'sess-c': [
+                    {agentId: 'seat-c', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-c', text: 'Seat C baseline.', ts: '2027-01-01T12:02:00.000Z', turn: 1},
+                    {agentId: 'seat-c', kind: 'turn_end', seq: 2, sessionId: 'sess-c', stopReason: 'end_turn', ts: '2027-01-01T12:02:01.000Z', turn: 1}
+                ],
+                'sess-c-new': [
+                    {agentId: 'seat-c', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-c-new', text: 'Seat C restarted session.', ts: '2027-01-01T12:05:00.000Z', turn: 1}
+                ]
+            },
+            sessionsBySeat   = {
+                'seat-a': [{sessionId: 'sess-a', title: 'Seat A'}],
+                'seat-b': [{sessionId: 'sess-b', title: 'Seat B'}],
+                'seat-c': [{sessionId: 'sess-c', title: 'Seat C'}]
+            },
+            mock             = createMockConversationBridge({entriesBySession, sessionsBySeat}),
+            baseRead         = mock.bridge.readTranscript,
+            deferredReads    = [];
+
+        let deferNextReadFor = null;
+
+        mock.bridge.readTranscript = async params => {
+            if (deferNextReadFor && params.agentId === deferNextReadFor) {
+                const deferred = Promise.withResolvers();
+
+                deferNextReadFor = null;
+                deferredReads.push({deferred, params});
+                return deferred.promise
+            }
+
+            return baseRead(params)
+        };
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride  : mock.bridge,
+            reconnectDelayMs: 0
+        });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages');
+
+            // 1. Seat A stops -> post-Stop page read hangs -> user switches to Seat B -> Seat A stale read settles
+            pane.record = {agentId: 'seat-a', displayName: 'Seat A', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            deferNextReadFor  = 'seat-a';
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(deferredReads).toHaveLength(1);
+
+            pane.record = {agentId: 'seat-b', displayName: 'Seat B', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(provider.getData('agentId')).toBe('seat-b');
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Seat B baseline.']);
+
+            deferredReads[0].deferred.resolve({
+                agentId  : 'seat-a',
+                entries  : [
+                    ...entriesBySession['sess-a'],
+                    {agentId: 'seat-a', kind: 'message', role: 'user', seq: 3, sessionId: 'sess-a', text: 'STALE SEAT A STOP ENTRY', ts: '2027-01-01T12:00:10.000Z', turn: 2}
+                ],
+                firstSeq : 1,
+                hasMore  : false,
+                lastSeq  : 3,
+                sessionId: 'sess-a'
+            });
+            await settle();
+
+            expect(provider.getData('agentId')).toBe('seat-b');
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Seat B baseline.']);
+            expect(store.items.flatMap(r => r.parts.map(p => p.text ?? '')).join(' ')).not.toContain('STALE SEAT A');
+
+            // 2. Seat C stops -> post-Stop page read hangs -> Seat C starts again (rotating to sess-c-new) -> stale stop read settles
+            pane.record = {agentId: 'seat-c', displayName: 'Seat C', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            deferNextReadFor  = 'seat-c';
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(deferredReads).toHaveLength(2);
+
+            sessionsBySeat['seat-c'].unshift({sessionId: 'sess-c-new', title: 'Seat C new'});
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            expect(provider.getData('isStopped')).toBe(false);
+            expect(provider.getData('sessionId')).toBe('sess-c-new');
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Seat C baseline.', 'Seat C restarted session.']);
+
+            deferredReads[1].deferred.resolve({
+                agentId  : 'seat-c',
+                entries  : [
+                    ...entriesBySession['sess-c'],
+                    {agentId: 'seat-c', kind: 'message', role: 'user', seq: 3, sessionId: 'sess-c', text: 'STALE PRE-RESTART STOP ENTRY', ts: '2027-01-01T12:02:10.000Z', turn: 2}
+                ],
+                firstSeq : 1,
+                hasMore  : false,
+                lastSeq  : 3,
+                sessionId: 'sess-c'
+            });
+            await settle();
+
+            expect(provider.getData('isStopped')).toBe(false);
+            expect(provider.getData('sessionId')).toBe('sess-c-new');
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Seat C baseline.', 'Seat C restarted session.']);
+            expect(store.items.flatMap(r => r.parts.map(p => p.text ?? '')).join(' ')).not.toContain('STALE PRE-RESTART')
         } finally {
             pane.destroy()
         }

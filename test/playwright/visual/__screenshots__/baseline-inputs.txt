@@ -372,7 +372,7 @@ apps/agentos/util/RosterRow.mjs
     4c989bd0cadd8d5abbc8e5a1789abbe9a4e107dc
 
 apps/agentos/util/SeatConversationHistory.mjs
-    08b2ecab13e68de0962987fbc481992b349df8a7
+    7a951e1b6fad97cf4e8b0908ee3de4ee430b6c22
 
 apps/agentos/util/SeatConversationStream.mjs
     a444202788cec09445e19a43ba3335b58b47c201
@@ -411,7 +411,7 @@ apps/agentos/util/SeatTranscriptFormat.mjs
     48533a692004a09f63cf3812119bec91d6fff922
 
 apps/agentos/util/SeatTranscriptTranslator.mjs
-    50eb0baa73abb07a45f070119b3faaf954ce8b07
+    71676d2c209a416c17792b36b52aa57be28bb4f7
 
 apps/agentos/util/SeatWindowTarget.mjs
     cb447a739eab89efa61d652f0d794acc463cde5f
@@ -516,7 +516,7 @@ apps/agentos/view/fleet/conversation/Container.mjs
     2851fa4638d33cb35b51a4406ae1389b17f1f48a
 
 apps/agentos/view/fleet/conversation/Controller.mjs
-    de6a602aa8caa381422a3214e8fb8e4e3166f879
+    49aabfb37ce843da530ab3ca253140aebdcdeaaa
 
 apps/agentos/view/fleet/conversation/Interrupt.mjs
     a5552af60226edbe92a6fc7dda12b7c10ba267d5

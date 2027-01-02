@@ -33,6 +33,13 @@ class SeatTranscriptTranslator extends Base {
         sessionId: null
     }
 
+    /**
+     * Tool call IDs already finalized by a committed `tool_call` entry in this session so a
+     * trailing `permission` entry for the same call attaches its interrupt without reopening args.
+     * @member {Set<String>} committedToolIds=null
+     * @protected
+     */
+    committedToolIds = null
     /** @member {Number|null} firstSeq=null */
     firstSeq = null
     /**
@@ -226,6 +233,7 @@ class SeatTranscriptTranslator extends Base {
         let me = this;
 
         me.set({
+            committedToolIds: new Set(),
             firstSeq        : null,
             lastSeqBySession: new Map(),
             openTools       : new Map(),
@@ -294,7 +302,8 @@ class SeatTranscriptTranslator extends Base {
             type     : 'TOOL_CALL_RESULT'
         });
 
-        me.openTools.delete(toolCallId)
+        me.openTools.delete(toolCallId);
+        me.committedToolIds?.add(toolCallId)
     }
 
     /**
@@ -422,7 +431,7 @@ class SeatTranscriptTranslator extends Base {
 
         me.ensureRunOpen(turnState, events);
 
-        if (toolCall && toolCallId && !me.openTools.has(toolCallId)) {
+        if (toolCall && toolCallId && !me.openTools.has(toolCallId) && !me.committedToolIds?.has(toolCallId)) {
             me.ensureToolCallOpened(toolCall, toolCallId, turnState, events, {markRunning: false, timestamp: null})
         }
 

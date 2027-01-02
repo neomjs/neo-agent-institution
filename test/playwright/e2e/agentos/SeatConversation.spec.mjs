@@ -1015,17 +1015,19 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await expect(pane.locator('.neo-chat-status-streaming')).toHaveCount(0);
         await expect(pane.locator('.neo-chat-status-stopped')).toHaveCount(1);
 
-        // Every message already on screen stays untouched — ZERO clears and ZERO transcript re-reads!
+        // Every message already on screen stays untouched; one post-Stop newest-page read checks for flushed tail entries without clearing or duplicating
         await expect(pane).toContainText('Inspect the parser edge cases and summarize your findings.');
         await expect(pane).toContainText('Parser handles truncated chunks cleanly.');
         await expect(pane).toContainText('Live note emitted just before stopping.');
         await expect(pane).toContainText('Halfway through checking the remaining fixtures…');
         await expect(pane.locator('.fm-conversation-state')).toBeHidden();
 
+        await expect.poll(async () => (await readSeatConversationStats(page)).readTranscriptCalls.length).toBe(statsBeforeStop.readTranscriptCalls.length + 1);
+
         const statsAfterStop = await readSeatConversationStats(page);
 
         expect(statsAfterStop.stopCalls).toEqual(['acp-alpha']);
-        expect(statsAfterStop.readTranscriptCalls).toHaveLength(statsBeforeStop.readTranscriptCalls.length);
+        expect(statsAfterStop.readTranscriptCalls.at(-1)).toMatchObject({agentId: 'acp-alpha', before: null, sessionId: 'sess-alpha'});
 
         // ARIA & keyboard check on stopped bar
         await expect(stoppedBar).toHaveAttribute('role', 'region');
@@ -1431,5 +1433,392 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
 
         stats = await readSeatConversationStats(page);
         expect(stats.openStreamCalls.some(c => c.seatId === 'acp-empty-stopped')).toBe(false)
+    });
+
+    test('starting a stopped seat keeps scrollTop exact when scrolled up (mouse and keyboard) and stays pinned at the end', async ({page}) => {
+        await page.setViewportSize({height: 900, width: 1440});
+
+        const
+            wiredSources = {
+                roster : {confidence: 'observed', source: 'fleet:listAgents', state: 'wired'},
+                runtime: {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'wired'}
+            },
+            entries      = [];
+
+        let seq = 0;
+
+        for (let turn = 1; turn <= 18; turn++) {
+            const baseTs = Date.UTC(2027, 0, 1, 10, turn, 0);
+
+            entries.push(
+                {
+                    agentId  : 'acp-scroll',
+                    kind     : 'message',
+                    role     : 'user',
+                    seq      : ++seq,
+                    sessionId: 'sess-scroll',
+                    source   : 'cockpit',
+                    text     : `Verification request #${turn}: inspect subsystem ${turn}, confirm invariants across every worker boundary, and summarize findings.`,
+                    ts       : new Date(baseTs).toISOString(),
+                    turn
+                },
+                {
+                    agentId  : 'acp-scroll',
+                    kind     : 'message',
+                    role     : 'agent',
+                    seq      : ++seq,
+                    sessionId: 'sess-scroll',
+                    text     : `Subsystem #${turn} audit complete.\n\nChecked state transitions, stream cursor fencing, and layout geometry across module ${turn}.\nAll checks passed with zero regressions in turn ${turn}.`,
+                    ts       : new Date(baseTs + 10000).toISOString(),
+                    turn
+                },
+                {
+                    agentId   : 'acp-scroll',
+                    kind      : 'turn_end',
+                    seq       : ++seq,
+                    sessionId : 'sess-scroll',
+                    stopReason: 'end_turn',
+                    ts        : new Date(baseTs + 15000).toISOString(),
+                    turn
+                }
+            )
+        }
+
+        const rosterRows = [{
+            displayName        : 'Atlas',
+            engineTag          : 'acp-v1',
+            family             : 'claude',
+            githubUsername     : 'neo-acp-atlas',
+            harnessType        : 'acp',
+            id                 : 'acp-scroll',
+            laneLine           : 'Stopped with history',
+            lastActivityAt     : '2027-01-01T10:18:15.000Z',
+            lifecycle          : {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'stopped'},
+            participationStatus: 'active',
+            sources            : wiredSources
+        }];
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+
+        await serveSeatConversation(page, {
+            entriesBySession: {'sess-scroll': entries},
+            rosterRows,
+            sessionsBySeat  : {'acp-scroll': [{end: '2027-01-01T10:18:15.000Z', sessionId: 'sess-scroll', title: 'Scroll continuity check'}]}
+        });
+
+        await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
+        await page.getByRole('tab', {exact: true, name: 'Conversation'}).click();
+
+        const
+            pane       = page.locator('.fm-conversation-pane'),
+            stoppedBar = pane.locator('.fm-conversation-stopped-bar'),
+            rows       = pane.locator('.neo-chat-message-rows'),
+            startBtn   = stoppedBar.getByRole('button', {name: 'Start Atlas'});
+
+        await expect(pane).toBeVisible({timeout: 15000});
+        await page.locator('.fm-agent-card', {hasText: 'Atlas'}).first().locator('.fm-card-name').click();
+        await pane.locator('.fm-conversation-title').click();
+        await expect(pane).toContainText('Subsystem #18 audit complete.', {timeout: 15000});
+        await expect(stoppedBar).toBeVisible();
+
+        const waitFrames = async () => {
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            await page.waitForTimeout(200)
+        };
+
+        const assertFocusInList = async () => {
+            await expect.poll(() => page.evaluate(() => {
+                const active = document.activeElement;
+
+                return {
+                    inMessageList: Boolean(active?.closest?.('.fm-conversation-messages .neo-chat-message-rows')),
+                    isRowOrList  : Boolean(active?.matches?.('.neo-chat-message-row, .neo-chat-message-rows'))
+                }
+            }), {timeout: 5000}).toMatchObject({inMessageList: true, isRowOrList: true})
+        };
+
+        // Reader at the end stays pinned at the end when Start is pressed
+        await expect.poll(() => rows.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(24);
+        await startBtn.click();
+        await expect(stoppedBar).toBeHidden({timeout: 15000});
+        await assertFocusInList();
+        await waitFrames();
+        await expect.poll(() => rows.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(24);
+
+        // Stop Atlas again and scroll partway into an earlier message row so followEnd is false
+        await page.getByRole('button', {name: 'Stop Atlas'}).click();
+        await expect(stoppedBar).toBeVisible({timeout: 15000});
+
+        const scrollMidRow = async () => {
+            const box = await rows.boundingBox();
+
+            expect(box).not.toBeNull();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+            for (let i = 0; i < 6; i++) {
+                await page.mouse.wheel(0, -140);
+                await page.waitForTimeout(40)
+            }
+
+            // Ensure the top visible row is partially clipped above the viewport edge so any
+            // snap-to-row-top jump is observable rather than masked by a lucky boundary alignment.
+            for (let nudge = 0; nudge < 6; nudge++) {
+                const metrics = await rows.evaluate(el => {
+                    const
+                        listRect = el.getBoundingClientRect(),
+                        rowEls   = [...el.querySelectorAll('.neo-chat-message-row')],
+                        topRow   = rowEls.find(row => row.getBoundingClientRect().bottom > listRect.top + 1);
+
+                    return {
+                        clipTop           : topRow ? listRect.top - topRow.getBoundingClientRect().top : 0,
+                        distanceFromBottom: el.scrollHeight - el.clientHeight - el.scrollTop,
+                        scrollTop         : el.scrollTop
+                    }
+                });
+
+                if (metrics.distanceFromBottom > 300 && metrics.scrollTop > 200 && metrics.clipTop > 20) {
+                    await waitFrames();
+                    return rows.evaluate(el => el.scrollTop)
+                }
+
+                await page.mouse.wheel(0, -45);
+                await page.waitForTimeout(40)
+            }
+
+            await waitFrames();
+            return rows.evaluate(el => el.scrollTop)
+        };
+
+        // Start by mouse while scrolled up: scrollTop stays identical and focus lands inside the list
+        const scrollTopBeforeMouse = await scrollMidRow();
+
+        await startBtn.click();
+        await expect(stoppedBar).toBeHidden({timeout: 15000});
+        await assertFocusInList();
+        await waitFrames();
+
+        const scrollTopAfterMouse = await rows.evaluate(el => el.scrollTop);
+
+        expect(scrollTopAfterMouse).toBe(scrollTopBeforeMouse);
+
+        // Stop again and press Start by keyboard while scrolled up: scrollTop stays identical and focus lands inside the list
+        await page.getByRole('button', {name: 'Stop Atlas'}).click();
+        await expect(stoppedBar).toBeVisible({timeout: 15000});
+        await waitFrames();
+
+        const scrollTopBeforeKeyboard = await scrollMidRow();
+
+        await startBtn.focus();
+        await expect(startBtn).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(stoppedBar).toBeHidden({timeout: 15000});
+        await assertFocusInList();
+        await waitFrames();
+
+        const scrollTopAfterKeyboard = await rows.evaluate(el => el.scrollTop);
+
+        expect(scrollTopAfterKeyboard).toBe(scrollTopBeforeKeyboard)
+    });
+
+    test('stopping an agent waiting for a permission appends the cancelled question with or without an announced tool call without duplicates', async ({page}) => {
+        await page.setViewportSize({height: 900, width: 1440});
+
+        const
+            wiredSources = {
+                roster : {confidence: 'observed', source: 'fleet:listAgents', state: 'wired'},
+                runtime: {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'wired'}
+            },
+            rosterRows   = [
+                {
+                    displayName        : 'Vega',
+                    engineTag          : 'acp-v1',
+                    family             : 'claude',
+                    githubUsername     : 'neo-acp-vega',
+                    harnessType        : 'acp',
+                    id                 : 'acp-perm-tool',
+                    laneLine           : 'Waiting for permission',
+                    lastActivityAt     : '2027-01-01T12:00:11.000Z',
+                    lifecycle          : {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'running'},
+                    participationStatus: 'active',
+                    sources            : wiredSources
+                },
+                {
+                    displayName        : 'Lyra',
+                    engineTag          : 'acp-v1',
+                    family             : 'gemini',
+                    githubUsername     : 'neo-acp-lyra',
+                    harnessType        : 'acp',
+                    id                 : 'acp-perm-bare',
+                    laneLine           : 'Waiting for permission',
+                    lastActivityAt     : '2027-01-01T12:05:11.000Z',
+                    lifecycle          : {confidence: 'observed', source: 'fleet:runtimeStatus', state: 'running'},
+                    participationStatus: 'active',
+                    sources            : wiredSources
+                }
+            ],
+            vegaHistory  = [
+                {agentId: 'acp-perm-tool', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-vega', source: 'cockpit', text: 'Inspect the deploy target.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                {agentId: 'acp-perm-tool', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-vega', text: 'Staging target is ready.', ts: '2027-01-01T12:00:10.000Z', turn: 1},
+                {agentId: 'acp-perm-tool', kind: 'turn_end', seq: 3, sessionId: 'sess-vega', stopReason: 'end_turn', ts: '2027-01-01T12:00:11.000Z', turn: 1}
+            ],
+            lyraHistory  = [
+                {agentId: 'acp-perm-bare', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-lyra', source: 'cockpit', text: 'Check build cache size.', ts: '2027-01-01T12:05:00.000Z', turn: 1},
+                {agentId: 'acp-perm-bare', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-lyra', text: 'Cache holds 420 MB of stale bundles.', ts: '2027-01-01T12:05:10.000Z', turn: 1},
+                {agentId: 'acp-perm-bare', kind: 'turn_end', seq: 3, sessionId: 'sess-lyra', stopReason: 'end_turn', ts: '2027-01-01T12:05:11.000Z', turn: 1}
+            ];
+
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
+
+        await serveSeatConversation(page, {
+            entriesBySession : {
+                'sess-lyra': lyraHistory,
+                'sess-vega': vegaHistory
+            },
+            rosterRows,
+            sessionsBySeat   : {
+                'acp-perm-bare': [{end: '2027-01-01T12:05:11.000Z', sessionId: 'sess-lyra', title: 'Cache cleanup'}],
+                'acp-perm-tool': [{end: '2027-01-01T12:00:11.000Z', sessionId: 'sess-vega', title: 'Release run'}]
+            },
+            stopEntriesBySeat: {
+                // Announced tool call: Brain flushes tool_call + turn_end, then records the cancelled permission entry
+                'acp-perm-tool': {
+                    entries  : [
+                        {agentId: 'acp-perm-tool', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-vega', source: 'cockpit', text: 'Deploy the release candidate.', ts: '2027-01-01T12:02:00.000Z', turn: 2},
+                        {agentId: 'acp-perm-tool', interrupted: true, kind: 'tool_call', rawInput: {command: 'npm run deploy'}, seq: 5, sessionId: 'sess-vega', status: 'pending', title: 'Run release script', toolCallId: 'tc-vega-perm', toolKind: 'execute', ts: '2027-01-01T12:02:04.000Z', turn: 2},
+                        {agentId: 'acp-perm-tool', interrupted: true, kind: 'turn_end', seq: 6, sessionId: 'sess-vega', stopReason: 'interrupted', ts: '2027-01-01T12:02:04.000Z', turn: 2},
+                        {
+                            agentId  : 'acp-perm-tool',
+                            asked    : {command: 'npm run deploy', hasHiddenCharacters: false, hiddenCodePoints: [], kind: 'execute', paths: [], summary: 'execute: npm run deploy'},
+                            decidedAt: '2027-01-01T12:02:04.000Z',
+                            decidedBy: 'system:seat-exit',
+                            kind     : 'permission',
+                            option   : null,
+                            optionId : null,
+                            options  : [
+                                {kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'},
+                                {kind: 'reject_once', name: 'Deny', optionId: 'deny-1'}
+                            ],
+                            outcome  : 'cancelled',
+                            reason   : 'seat-exited',
+                            requestId: 'perm-vega-stop',
+                            seq      : 7,
+                            sessionId: 'sess-vega',
+                            toolCall : {kind: 'execute', rawInput: {command: 'npm run deploy'}, title: 'Run release script', toolCallId: 'tc-vega-perm'},
+                            ts       : '2027-01-01T12:02:04.000Z',
+                            turn     : 2
+                        }
+                    ],
+                    sessionId: 'sess-vega'
+                },
+                // No announced tool call: neither prompt nor permission reached SSE before Stop
+                'acp-perm-bare': {
+                    entries  : [
+                        {agentId: 'acp-perm-bare', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-lyra', source: 'cockpit', text: 'Purge the stale build cache.', ts: '2027-01-01T12:06:00.000Z', turn: 2},
+                        {
+                            agentId  : 'acp-perm-bare',
+                            asked    : {command: 'rm -rf dist', hasHiddenCharacters: false, hiddenCodePoints: [], kind: 'execute', paths: [], summary: 'execute: rm -rf dist'},
+                            decidedAt: '2027-01-01T12:06:03.000Z',
+                            decidedBy: 'system:seat-exit',
+                            kind     : 'permission',
+                            option   : null,
+                            optionId : null,
+                            options  : [{kind: 'allow_once', name: 'Allow once', optionId: 'allow-2'}],
+                            outcome  : 'cancelled',
+                            reason   : 'seat-exited',
+                            requestId: 'perm-lyra-stop',
+                            seq      : 5,
+                            sessionId: 'sess-lyra',
+                            toolCall : null,
+                            ts       : '2027-01-01T12:06:03.000Z',
+                            turn     : 2
+                        },
+                        {agentId: 'acp-perm-bare', interrupted: true, kind: 'turn_end', seq: 6, sessionId: 'sess-lyra', stopReason: 'interrupted', ts: '2027-01-01T12:06:03.000Z', turn: 2}
+                    ],
+                    sessionId: 'sess-lyra'
+                }
+            }
+        });
+
+        await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
+        await page.getByRole('tab', {exact: true, name: 'Conversation'}).click();
+
+        const
+            pane       = page.locator('.fm-conversation-pane'),
+            stoppedBar = pane.locator('.fm-conversation-stopped-bar'),
+            rows       = pane.locator('.neo-chat-message-rows');
+
+        await expect(pane).toBeVisible({timeout: 15000});
+
+        // Case 1: Stop Vega while waiting on a permission WITH an announced live tool call
+        await page.locator('.fm-agent-card', {hasText: 'Vega'}).first().locator('.fm-card-name').click();
+        await pane.locator('.fm-conversation-title').click();
+        await expect(pane).toContainText('Staging target is ready.', {timeout: 15000});
+
+        await pushSeatStreamEvent(page, {
+            data  : {after: 3, seatId: 'acp-perm-tool', sessionId: 'sess-vega'},
+            event : 'ready',
+            seatId: 'acp-perm-tool'
+        });
+        await pushSeatStreamEvent(page, {
+            data  : {
+                entries  : [{agentId: 'acp-perm-tool', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-vega', source: 'cockpit', text: 'Deploy the release candidate.', ts: '2027-01-01T12:02:00.000Z', turn: 2}],
+                fromSeq  : 4,
+                seatId   : 'acp-perm-tool',
+                sessionId: 'sess-vega',
+                toSeq    : 4
+            },
+            event : 'entries',
+            seatId: 'acp-perm-tool'
+        });
+        await pushSeatStreamEvent(page, {
+            data  : {
+                baseSeq  : 4,
+                seatId   : 'acp-perm-tool',
+                sessionId: 'sess-vega',
+                tool     : {kind: 'execute', rawInput: {command: 'npm run deploy'}, status: 'pending', title: 'Run release script', toolCallId: 'tc-vega-perm'},
+                turn     : 2
+            },
+            event : 'tool',
+            seatId: 'acp-perm-tool'
+        });
+
+        await expect(pane).toContainText('Run release script', {timeout: 10000});
+        await expect(pane.locator('.neo-chat-part-interrupt')).toHaveCount(0);
+
+        await page.getByRole('button', {name: 'Stop Vega'}).click();
+
+        await expect(stoppedBar).toBeVisible({timeout: 15000});
+        await expect(pane.locator('.neo-chat-part-interrupt')).toHaveCount(1, {timeout: 15000});
+        await expect(pane).toContainText('execute: npm run deploy');
+        await expect(pane).toContainText('Cancelled · by system:seat-exit · (seat-exited)');
+        await expect(rows.getByText('Deploy the release candidate.')).toHaveCount(1);
+        await expect(rows.locator('.neo-chat-part-tool-call')).toHaveCount(1);
+        await expect(rows.getByText('Run release script', {exact: true})).toHaveCount(1);
+        await expect(rows.getByText('execute: npm run deploy', {exact: true})).toHaveCount(1);
+
+        // Case 2: Stop Lyra while waiting on a permission WITHOUT an announced tool call
+        await page.locator('.fm-agent-card', {hasText: 'Lyra'}).first().locator('.fm-card-name').click();
+        await pane.locator('.fm-conversation-title').click();
+        await expect(pane).toContainText('Cache holds 420 MB of stale bundles.', {timeout: 15000});
+
+        await pushSeatStreamEvent(page, {
+            data  : {after: 3, seatId: 'acp-perm-bare', sessionId: 'sess-lyra'},
+            event : 'ready',
+            seatId: 'acp-perm-bare'
+        });
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Live');
+        await expect(pane.locator('.neo-chat-part-interrupt')).toHaveCount(0);
+
+        await page.getByRole('button', {name: 'Stop Lyra'}).click();
+
+        await expect(stoppedBar).toBeVisible({timeout: 15000});
+        await expect(pane.locator('.neo-chat-part-interrupt')).toHaveCount(1, {timeout: 15000});
+        await expect(pane).toContainText('Purge the stale build cache.');
+        await expect(pane).toContainText('execute: rm -rf dist');
+        await expect(pane).toContainText('Cancelled · by system:seat-exit · (seat-exited)');
+        await expect(rows.getByText('Purge the stale build cache.')).toHaveCount(1);
+        await expect(rows.getByText('execute: rm -rf dist')).toHaveCount(1)
     })
 });
