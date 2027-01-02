@@ -786,7 +786,7 @@ apps/agentos/view/setup/CreateContainer.mjs
     0d1234a2ecab88d3ab3699c615f35179d0ed213b
 
 apps/agentos/view/setup/CreateController.mjs
-    4127b438d75d95824209fc5b224bef47c8a3e852
+    e1d05b407e2cc80d608a840eff4c87c742b39d64
 
 apps/agentos/view/setup/Panel.mjs
     cc93139f9e13dd29f9014e741fb6343af2d0cba7

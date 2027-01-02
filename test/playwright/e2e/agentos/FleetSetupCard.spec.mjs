@@ -353,3 +353,77 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         expect(readFileSync(recordPath, 'utf8'), 'and the retired record is still history').toBe(retired)
     })
 });
+
+test.describe('AgentOS first run — machine-first Docker gate in the real setup card', () => {
+    test.setTimeout(120000);
+
+    test('renders in dark and light skins, keeps Open-Docker errors across ticks, pauses polling after Not now, stays gated across unreadable startup errors, and lifts automatically when Docker answers', async ({page}) => {
+        const run = await pinnedSetupHost({
+            machine    : MACHINES.laptop,
+            dockerError: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'
+        });
+
+        run.world.openDockerResult = {ok: false, reason: 'Open Docker manually on this host'};
+        await installPinnedSetupShell(page, run);
+        await page.goto('/apps/agentos/index.html');
+
+        const
+            card       = page.locator('.agent-plane-setup'),
+            gate       = card.locator('.fm-setup-docker-gate'),
+            statusLine = card.locator('.agent-plane-setup-status'),
+            probeCount = () => page.evaluate(() => window.__neoShellCalls.filter(([name]) => name === 'setupProbe').length),
+            evalCount  = () => page.evaluate(() => window.__neoShellCalls.filter(([name]) => name === 'setupEvaluate').length);
+
+        await expect(gate).toBeVisible({timeout: 60000});
+        await expect(card.locator('.fm-setup-docker-title')).toHaveText("Docker isn't running");
+        await expect(card.locator('.fm-setup-docker-button')).toHaveText('Open Docker');
+        await expect(card.locator('.fm-setup-questions')).toHaveCount(0);
+        await expect(card.locator('.fm-setup-details-toggle')).toHaveCount(0);
+
+        // Verify the Docker gate stays cleanly visible across dark and light skins.
+        await expect(page.locator('body.neo-theme-neo-dark')).toBeVisible();
+        await page.locator('.agent-theme-button').click();
+        await expect(page.locator('.agent-os-viewport.neo-theme-neo-light')).toBeVisible();
+        await expect(gate).toBeVisible();
+
+        // Click "Open Docker" with a failing host handler; error must survive subsequent probe ticks.
+        const probesBeforeError = await probeCount();
+
+        await card.locator('.fm-setup-docker-button').click();
+        await expect(statusLine).toHaveText('Could not open Docker Desktop: Open Docker manually on this host');
+        await expect.poll(probeCount, {timeout: 10000}).toBeGreaterThan(probesBeforeError);
+        await expect(statusLine).toHaveText('Could not open Docker Desktop: Open Docker manually on this host');
+        expect(await evalCount(), 'polling uses setupProbe alone while gated').toBe(1);
+
+        // Dismiss via "Not now": CreateContainer unmounts and issues zero further setupProbe calls while hidden.
+        await card.locator('.agent-plane-setup-dismiss').click();
+        await expect(card).toBeHidden();
+        await page.waitForTimeout(300);
+
+        const probesWhileHidden = await probeCount();
+
+        await page.waitForTimeout(3600);
+        expect(await probeCount(), 'unmounted setup card stops polling Docker').toBe(probesWhileHidden);
+
+        // Reopen the setup card from Home, switch to Create door, and simulate Docker starting with transient 500 (unreadable).
+        run.world.dockerError = 'request returned 500 Internal Server Error for API route and version';
+        await page.locator('.agent-shell').getByText('Home', {exact: true}).click();
+        await expect(page.locator('.fm-home-connect')).toBeVisible({timeout: 30000});
+        await page.locator('.fm-home-connect').click();
+        await expect(card).toBeVisible();
+        await card.locator('.fm-setup-door-button', {hasText: 'Create'}).click();
+
+        await expect(card.locator('.fm-setup-docker-title')).toHaveText('Waiting for Docker', {timeout: 10000});
+        await expect(card.locator('.fm-setup-questions')).toHaveCount(0);
+        expect(await evalCount(), 'unreadable startup error never lifts the gate early').toBe(1);
+
+        // Docker finally answers: gate lifts automatically, re-evaluates once, and shows the question blocks.
+        run.world.dockerError = null;
+
+        await expect(card.locator('.fm-setup-ask-token')).toHaveClass(/is-open/, {timeout: 10000});
+        await expect(gate).toHaveCount(0);
+        await expect(card.locator('.fm-setup-ask-where .fm-setup-ask-line')).toContainText('fits with 13.0 GiB host margin');
+        await expect(statusLine).toHaveText('');
+        expect(await evalCount(), 'exactly one re-evaluation runs when the gate lifts').toBe(2)
+    })
+});

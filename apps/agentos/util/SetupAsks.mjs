@@ -2,10 +2,31 @@ import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 
 const
     GiB                     = 1073741824,
-    dockerMissingCause      = 'Docker is not installed',
-    dockerStoppedCause      = 'Docker Desktop is not running',
     dockerStoppedStepReason = "Docker isn't running. Start Docker Desktop, then try again.",
-    dockerUnavailableRe     = /docker-volume-query-failed|(?:cannot|failed to) connect to the docker (?:daemon|api)|is the docker daemon running/i;
+    dockerUnavailableRe     = /docker-volume-query-failed|(?:cannot|failed to) connect to the docker (?:daemon|api)|is the docker daemon running/i,
+    dockerGates             = Object.freeze({
+        'docker-missing': Object.freeze({
+            action    : 'install',
+            buttonText: 'Get Docker Desktop',
+            help      : 'This app checks again automatically — setup continues as soon as Docker is running.',
+            line      : 'Your local institution runs in Docker, and Docker is not installed on this machine yet. Install Docker Desktop to continue.',
+            title     : 'Install Docker to continue'
+        }),
+        'docker-stopped': Object.freeze({
+            action    : 'open',
+            buttonText: 'Open Docker',
+            help      : 'This app checks again automatically — setup continues as soon as Docker is running.',
+            line      : "Docker Desktop is installed, but it isn't running. Open it to continue.",
+            title     : "Docker isn't running"
+        }),
+        unreadable: Object.freeze({
+            action    : 'open',
+            buttonText: 'Open Docker',
+            help      : 'This app checks again automatically — setup continues as soon as Docker answers.',
+            line      : 'Docker is starting or could not be read yet. Wait a moment, or open Docker Desktop.',
+            title     : 'Waiting for Docker'
+        })
+    });
 
 /**
  * @summary The Create door's pure readings of one recipe evaluation: a preset's verdict, a run's
@@ -290,95 +311,17 @@ class SetupAsks extends Base {
     }
 
     /**
-     * @summary Classifies whether the current placement observation reports Docker as missing or
-     * stopped. Returns `null` whenever Docker answered (recommended/possible fit, observed budgets)
-     * or when placement itself failed with `unknown` or a non-Docker uncertainty.
-     * @param {Neo.data.Store|null} store
-     * @param {Object|null} [probe=null]
-     * @returns {'missing'|'stopped'|null}
+     * @summary Derives the machine-first Docker gate copy and action from the Brain's `vmInfo`
+     * uncertainty class. Stands whenever `done?.status !== 'ok'` and lifts only when Docker
+     * answers positively (`docker === null`).
+     * @param {String|null} docker Brain `describeUncertainty('vmInfo', ...).class`, or `null` when Docker answered
+     * @param {Object|null} [done=null] The recipe's `done` step record
+     * @returns {{action: ('install'|'open'), buttonText: String, help: String, line: String, title: String}|null}
      */
-    static detectDockerState(store, probe = null) {
-        const placementStep = store?.get('placement') ?? null;
+    static describeDockerGate(docker, done = null) {
+        if (!docker || done?.status === 'ok') return null;
 
-        if (!placementStep || placementStep.status === 'unknown') return null;
-
-        const placement = placementStep.placement ?? null;
-
-        if (placement?.recommended?.length > 0 || placement?.possible?.length > 0) {
-            return null
-        }
-
-        const unverified = placement?.unverified ?? [];
-
-        if (unverified.some(row => row?.cause === dockerMissingCause)) return 'missing';
-        if (unverified.some(row => row?.cause === dockerStoppedCause)) return 'stopped';
-
-        // When every preset was already refused on observed host RAM while Docker was also
-        // unreachable, `probe.uncertainty` still carries the vmInfo reader's Docker cause.
-        if (probe && (probe.host?.complete === false || probe.observed?.vmInfo === false)) {
-            const uncertainty = probe.uncertainty ?? [];
-
-            if (uncertainty.some(row => row?.cause === dockerMissingCause)) return 'missing';
-            if (uncertainty.some(row => row?.cause === dockerStoppedCause)) return 'stopped'
-        }
-
-        return null
-    }
-
-    /**
-     * @summary Derives the machine-first Docker gate state from the projected steps and probe.
-     *
-     * When Docker is missing or stopped and the setup questions are not yet all answered (and the
-     * run is not finished), the gate stands in front of the three question blocks so no token,
-     * model, or key can be answered before Docker answers. Once all questions are answered (for
-     * example when Docker stops between the questions and Start), the gate yields to the Start
-     * block so a failed `compose-up` step can name Docker directly, while keeping `dockerState`
-     * populated so answered questions cannot be reopened until Docker runs again.
-     * @param {Neo.data.Store|null} store
-     * @param {Object|null} [probe=null]
-     * @returns {{
-     *     action     : ('install'|'open'|null),
-     *     active     : Boolean,
-     *     buttonText : String,
-     *     dockerState: ('missing'|'stopped'|null),
-     *     help       : String,
-     *     line       : String,
-     *     title      : String
-     * }}
-     */
-    static describeDockerGate(store, probe = null) {
-        const dockerState = SetupAsks.detectDockerState(store, probe);
-
-        if (!dockerState) {
-            return {
-                action     : null,
-                active     : false,
-                buttonText : '',
-                dockerState: null,
-                help       : '',
-                line       : '',
-                title      : ''
-            }
-        }
-
-        const
-            done              = store?.get('done'),
-            asks              = SetupAsks.describeAsks(store),
-            questionsAnswered = asks.token === 'answered' && asks.where === 'answered',
-            active            = done?.status !== 'ok' && !questionsAnswered,
-            isMissing         = dockerState === 'missing';
-
-        return {
-            action     : isMissing ? 'install' : 'open',
-            active,
-            buttonText : isMissing ? 'Get Docker Desktop' : 'Open Docker',
-            dockerState,
-            help       : 'This app checks again automatically — setup continues as soon as Docker is running.',
-            line       : isMissing
-                ? 'Your local institution runs in Docker, and Docker is not installed on this machine yet. Install Docker Desktop to continue.'
-                : "Docker Desktop is installed, but it isn't running. Open it to continue.",
-            title      : isMissing ? 'Install Docker to continue' : "Docker isn't running"
-        }
+        return dockerGates[docker] ?? dockerGates.unreadable
     }
 
     /**

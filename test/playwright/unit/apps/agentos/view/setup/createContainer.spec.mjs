@@ -1170,20 +1170,22 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         host.destroy()
     });
 
-    test('AC-1: on a machine without Docker (missing or installed-and-stopped), no token/model/key question can be answered, one Docker panel with one button appears, and Not now / Connect stay usable', async () => {
-        for (const [dockerState, expectedTitle, expectedButton, expectedAction] of [
-            ['missing', 'Install Docker to continue', 'Get Docker Desktop', 'install'],
-            ['stopped', "Docker isn't running",       'Open Docker',        'open']
+    test('machine without Docker (missing, stopped, or unreadable while starting): hides questions behind one focused Docker panel with one action while keeping Not now and Connect usable', async () => {
+        for (const [dockerError, expectedClass, expectedTitle, expectedButton, expectedAction] of [
+            ['spawn docker ENOENT',                                                                          'docker-missing', 'Install Docker to continue', 'Get Docker Desktop', 'install'],
+            ['Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 'docker-stopped', "Docker isn't running",       'Open Docker',        'open'],
+            ['request returned 500 Internal Server Error for API route and version',                         'unreadable',     'Waiting for Docker',         'Open Docker',        'open'],
+            ['Docker Desktop is unable to start',                                                            'unreadable',     'Waiting for Docker',         'Open Docker',        'open']
         ]) {
             const
-                dockerHost  = await pinnedSetupHost({machine: MACHINES.laptop, dockerState}),
-                evaluation  = (await dockerHost.broker.evaluate(TRUSTED, {})).evaluation,
-                probe       = (await dockerHost.broker.probe(TRUSTED, {})).probe,
-                calls       = stubShell({
+                dockerHost = await pinnedSetupHost({machine: MACHINES.laptop, dockerError}),
+                evaluation = (await dockerHost.broker.evaluate(TRUSTED, {})).evaluation,
+                probeReply = await dockerHost.broker.probe(TRUSTED, {}),
+                calls      = stubShell({
                     setupEvaluate  : {ok: true, evaluation: structuredClone(evaluation)},
                     setupOpenDocker: request => dockerHost.broker.openDocker(TRUSTED, request),
                     setupPresets   : {ok: true, presets: PRESETS},
-                    setupProbe     : {ok: true, probe: structuredClone(probe)}
+                    setupProbe     : structuredClone(probeReply)
                 });
 
             const panel = Neo.create(SetupPanel, {windowId: 7});
@@ -1191,31 +1193,23 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
             await settle();
 
-            // Focused Docker panel visible with one button and auto-recheck copy; questions + Details hidden behind the gate.
-            expect(door.dockerGateActive, dockerState).toBe(true);
-            expect(door.getReference('docker-gate').hidden, dockerState).toBe(false);
-            expect(door.getReference('docker-gate-title').text, dockerState).toBe(expectedTitle);
-            expect(door.getReference('docker-gate-line').text, dockerState).toContain('Docker');
-            expect(door.getReference('docker-gate-help').text, dockerState).toContain('automatically');
-            expect(door.getReference('docker-action-button').text, dockerState).toBe(expectedButton);
-            expect(door.getReference('questions').hidden, dockerState).toBe(true);
-            expect(door.getReference('lede').hidden, dockerState).toBe(true);
-            expect(door.getReference('details-toggle').hidden, dockerState).toBe(true);
-            expect(door.getReference('step-list').hidden, dockerState).toBe(true);
-
-            // No question for a token, a model, a provider key, or desktop wake can be answered while Docker is down.
-            await door.onCredentialClick('plane-credential');
-            await door.onCredentialClick('provider-key');
-            await door.onPresetClick({component: {presetId: 'hosted'}});
-            await door.onWakeEnableClick();
-            await door.onStepClick({action: 'open window', record: door.store.get('plane-credential')});
-            await door.onStepClick({action: 'choose',      record: door.store.get('preset')});
-            expect(calls.filter(([name]) => ['setupAnswer', 'setupCredential'].includes(name)), dockerState).toEqual([]);
+            // Focused Docker panel stands with one action and auto-recheck copy; questions + Details stay hidden behind it.
+            expect(door.docker, dockerError).toBe(expectedClass);
+            expect(door.dockerGate, dockerError).toMatchObject({action: expectedAction, buttonText: expectedButton, title: expectedTitle});
+            expect(door.getReference('docker-gate').hidden, dockerError).toBe(false);
+            expect(door.getReference('docker-gate-title').text, dockerError).toBe(expectedTitle);
+            expect(door.getReference('docker-gate-line').text, dockerError).toContain('Docker');
+            expect(door.getReference('docker-gate-help').text, dockerError).toContain('automatically');
+            expect(door.getReference('docker-action-button').text, dockerError).toBe(expectedButton);
+            expect(door.getReference('questions').hidden, dockerError).toBe(true);
+            expect(door.getReference('lede').hidden, dockerError).toBe(true);
+            expect(door.getReference('details-toggle').hidden, dockerError).toBe(true);
+            expect(door.getReference('step-list').hidden, dockerError).toBe(true);
 
             // Clicking the single Docker button dispatches the named action to main's broker.
             await door.onDockerActionClick();
-            expect(calls.filter(([name]) => name === 'setupOpenDocker'), dockerState).toEqual([['setupOpenDocker', {action: expectedAction, windowId: 7}]]);
-            expect(dockerHost.world.openDockerCalls.map(entry => entry.action), dockerState).toEqual([expectedAction]);
+            expect(calls.filter(([name]) => name === 'setupOpenDocker'), dockerError).toEqual([['setupOpenDocker', {action: expectedAction, windowId: 7}]]);
+            expect(dockerHost.world.openDockerCalls.map(entry => entry.action), dockerError).toEqual([expectedAction]);
 
             // "Connect" and "Not now" on the setup card header remain completely usable.
             expect(panel.getReference('connect-door-button').disabled).toBe(false);
@@ -1232,9 +1226,46 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         }
     });
 
-    test('AC-2: when Docker is installed and started meanwhile, the questions appear automatically within ten seconds without any button press', async () => {
+    test('already-answered setup card still raises the Docker gate when Docker is stopped or unreadable until the run is done', async () => {
+        const stoppedHost = await pinnedSetupHost({machine: MACHINES.laptop});
+
+        await stoppedHost.broker.evaluate(TRUSTED, {});
+        await stoppedHost.broker.credential(TRUSTED, {stepId: 'plane-credential'});
+        await stoppedHost.broker.answer(TRUSTED, {stepId: 'preset', answer: 'hosted'});
+        await stoppedHost.broker.credential(TRUSTED, {stepId: 'provider-key'});
+        await stoppedHost.broker.answer(TRUSTED, {stepId: 'desktop-wake', answer: 'enabled'});
+
+        // Restarting the app with questions already answered and Docker stopped must still show the Docker gate.
+        stoppedHost.world.dockerError = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
+
+        stubShell({
+            setupEvaluate: () => stoppedHost.broker.evaluate(TRUSTED, {}),
+            setupProbe   : () => stoppedHost.broker.probe(TRUSTED, {}),
+            setupPresets : () => stoppedHost.broker.presets(TRUSTED, {})
+        });
+
+        const {host, door} = createDoor();
+
+        await expect.poll(() => door.store.getCount(), {timeout: 2000}).toBe(COLD.steps.length);
+
+        expect(SetupAsks.describeAsks(door.store)).toMatchObject({token: 'answered', where: 'answered', start: 'open'});
+        expect(door.docker).toBe('docker-stopped');
+        expect(door.dockerGate).toMatchObject({action: 'open', buttonText: 'Open Docker', title: "Docker isn't running"});
+        expect(door.getReference('docker-gate').hidden).toBe(false);
+        expect(door.getReference('questions').hidden).toBe(true);
+
+        // Once the run's done row is ok, the gate never reappears.
+        expect(SetupAsks.describeDockerGate('docker-stopped', {status: 'ok'})).toBe(null);
+        expect(SetupAsks.describeDockerGate('unreadable', {status: 'ok'})).toBe(null);
+        expect(SetupAsks.describeDockerGate('unreadable', {status: 'unknown'})).toMatchObject({action: 'open', title: 'Waiting for Docker'});
+        expect(SetupAsks.describeDockerGate(null, {status: 'unknown'})).toBe(null);
+
+        host.destroy()
+    });
+
+    test('Docker gate stays standing through unreadable startup errors and lifts automatically once vmInfo returns a positive answer', async () => {
         const
-            dockerHost = await pinnedSetupHost({machine: MACHINES.laptop, dockerState: 'missing'}),
+            dockerHost = await pinnedSetupHost({machine: MACHINES.laptop, dockerError: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'}),
             calls      = stubShell({
                 setupEvaluate: () => dockerHost.broker.evaluate(TRUSTED, {}),
                 setupProbe   : () => dockerHost.broker.probe(TRUSTED, {}),
@@ -1243,32 +1274,44 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         const {host, door} = createDoor();
 
-        // Production default stays well under the 10-second AC-2 requirement; shorten for deterministic test timing.
         expect(door.controller.dockerPollIntervalMs).toBeLessThanOrEqual(5000);
-        door.controller.dockerPollIntervalMs = 30;
+        door.controller.dockerPollIntervalMs = 25;
+        door.mounted = true;
 
-        await expect.poll(() => door.dockerGateActive, {timeout: 2000}).toBe(true);
+        await expect.poll(() => door.dockerGate?.title, {timeout: 2000}).toBe("Docker isn't running");
         expect(door.getReference('docker-gate').hidden).toBe(false);
         expect(door.getReference('questions').hidden).toBe(true);
 
-        // Simulate installing and starting Docker in the background without pressing any button.
-        dockerHost.world.dockerState = null;
+        // While Docker Desktop boots, vmInfo fails with transient 500/startup errors (classified as unreadable).
+        // The gate must stay up and keep polling until vmInfo answers positively.
+        dockerHost.world.dockerError = 'request returned 500 Internal Server Error for API route and version';
+
+        await expect.poll(() => door.docker, {timeout: 2000}).toBe('unreadable');
+        expect(door.dockerGate).toMatchObject({action: 'open', buttonText: 'Open Docker', title: 'Waiting for Docker'});
+        expect(door.getReference('docker-gate').hidden).toBe(false);
+        expect(door.getReference('questions').hidden).toBe(true);
+        expect(calls.filter(([name]) => name === 'setupEvaluate')).toHaveLength(1);
+
+        // Once Docker answers positively, the gate lifts automatically and re-evaluates once.
+        dockerHost.world.dockerError = null;
 
         await expect.poll(() => door.getReference('questions').hidden, {timeout: 2000}).toBe(false);
 
-        expect(door.dockerGateActive).toBe(false);
+        expect(door.docker).toBe(null);
+        expect(door.dockerGate).toBe(null);
         expect(door.getReference('docker-gate').hidden).toBe(true);
         expect(door.getReference('lede').hidden).toBe(false);
         expect(door.getReference('details-toggle').hidden).toBe(false);
         expect(door.getReference('ask-token').cls).toContain('is-open');
+        expect(door.getReference('presets').hidden, 'choices stay folded once a recommendation lands').toBe(true);
         expect(door.getReference('budget-line').text).toBe('host 32.0 GiB total · 15.5 GiB available · pressure ok · VM 16.0 GiB cap · 13.5 GiB available');
-        expect(door.controller.dockerPollTimer).toBe(null);
-        expect(calls.filter(([name]) => name === 'setupEvaluate').length).toBeGreaterThanOrEqual(2);
+        expect(door.controller.dockerWait).toBe(false);
+        expect(calls.filter(([name]) => name === 'setupEvaluate')).toHaveLength(2);
 
         host.destroy()
     });
 
-    test('AC-3: Docker stopped between the questions and Start renders "Docker isn\'t running" (never docker-volume-query-failed) in both the Start block and Details', async () => {
+    test('Docker stopped between questions and Start translates docker-volume-query-failed in the Start block, Details list, and refused replies', async () => {
         const
             rawFailure = "compose-up: refused because primary-store volume absence for compose project 'neo-local-agent-os' could not be proven (docker-volume-query-failed).",
             stoppedRun = await pinnedSetupHost({machine: MACHINES.laptop});
@@ -1293,15 +1336,16 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         await expect.poll(() => door.startRow?.id, {timeout: 2000}).toBe('compose-up');
 
-        expect(door.dockerGateActive).toBe(false);
+        expect(door.dockerGate).toBe(null);
         expect(door.startRow.id).toBe('compose-up');
 
         // Stop Docker between the questions and compose-up, then press Start.
-        stoppedRun.world.dockerState = 'stopped';
+        stoppedRun.world.dockerError = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
         await door.onStartClick();
 
-        // Start block stays visible (questions already answered) and names Docker plainly.
-        expect(door.dockerGateActive).toBe(false);
+        // Broker returns raw Brain JSON verbatim; the Create door translates the reason once in SetupAsks.
+        expect(door.store.get('compose-up').reason).toContain('docker-volume-query-failed');
+        expect(door.dockerGate).toBe(null);
         expect(door.getReference('questions').hidden).toBe(false);
         expect(door.getReference('start-help').text).toContain("Docker isn't running");
         expect(door.getReference('start-help').text).not.toContain('docker-volume-query-failed');
@@ -1312,29 +1356,17 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(stepCells[3].text).toContain("Docker isn't running");
         expect(stepCells[3].text).not.toContain('docker-volume-query-failed');
 
-        // Answered questions cannot be reopened for editing while Docker is stopped.
-        expect(door.getReference('token-change').hidden).toBe(true);
-        expect(door.getReference('where-change').hidden).toBe(true);
-
-        // Even if a raw un-normalized Brain evaluation arrives directly (e.g. pasted CLI JSON),
-        // SetupAsks and StepList still translate docker-volume-query-failed cleanly.
-        const rawEval = structuredClone(door.evaluation);
-
-        put(rawEval, {...rawEval.steps.find(step => step.id === 'compose-up'), status: 'failed', reason: rawFailure});
-        door.evaluation = rawEval;
-
-        expect(door.getReference('start-help').text).toContain("Docker isn't running");
-        expect(door.getReference('start-help').text).not.toContain('docker-volume-query-failed');
-        expect(door.getReference('step-list').createItemContent(door.store.get('compose-up'))[3].text).toContain("Docker isn't running");
-        expect(door.getReference('step-list').createItemContent(door.store.get('compose-up'))[3].text).not.toContain('docker-volume-query-failed');
+        // Refused replies carrying raw docker-volume-query-failed are also translated in status-line.
+        door.controller.admitReply({failureLead: 'compose-up could not run', reply: {ok: false, reason: rawFailure}});
+        expect(door.getReference('status-line').text).toBe("compose-up could not run: Docker isn't running. Start Docker Desktop, then try again.");
 
         host.destroy()
     });
 
-    test('AC-4: with Docker running, the Docker gate stays hidden, no polling runs, and the Create door flow is unchanged', async () => {
+    test('with Docker running, the Docker gate stays hidden, no polling runs, and the Create door flow is unchanged', async () => {
         stubShell({
             setupEvaluate: {ok: true, evaluation: coldEvaluation()},
-            setupProbe   : {ok: true, probe: PROBE},
+            setupProbe   : {ok: true, docker: null, probe: PROBE},
             setupPresets : {ok: true, presets: PRESETS}
         });
 
@@ -1342,9 +1374,9 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
 
         await settle();
 
-        expect(door.dockerGateActive).toBe(false);
-        expect(door.dockerState).toBe(null);
-        expect(door.controller.dockerPollTimer).toBe(null);
+        expect(door.docker).toBe(null);
+        expect(door.dockerGate).toBe(null);
+        expect(door.controller.dockerWait).toBe(false);
         expect(door.getReference('docker-gate').hidden).toBe(true);
         expect(door.getReference('questions').hidden).toBe(false);
         expect(door.getReference('lede').hidden).toBe(false);

@@ -234,12 +234,10 @@ class CreateContainer extends Container {
         shellAvailable_: null
     }
 
-    /** @member {'install'|'open'|null} dockerAction=null */
-    dockerAction = null
-    /** @member {Boolean} dockerGateActive=false */
-    dockerGateActive = false
-    /** @member {'missing'|'stopped'|null} dockerState=null */
-    dockerState = null
+    /** @member {String|null} docker=null */
+    docker = null
+    /** @member {Object|null} dockerGate=null */
+    dockerGate = null
     /** @member {Boolean} firstPersistenceFired=false */
     firstPersistenceFired = false
     /** @member {Object|null} freshRun=null */
@@ -294,16 +292,13 @@ class CreateContainer extends Container {
     }
 
     /**
-     * @summary Updates the budgets line from the latest machine probe and refreshes the Docker gate.
+     * @summary Updates the budgets line from the latest machine probe.
      * @param {Object|null} value    New probe payload
      * @param {Object|null} oldValue Previous probe payload
      * @protected
      */
     afterSetProbe(value, oldValue) {
-        let me = this;
-
-        me.getReference('budget-line')?.set({text: SetupAsks.budgetText(value)});
-        me.store?.getCount() > 0 && me.applyDockerGate()
+        this.getReference('budget-line')?.set({text: SetupAsks.budgetText(value)})
     }
 
     /**
@@ -318,11 +313,11 @@ class CreateContainer extends Container {
         if (!me.getReference('served')) return;
 
         me.applyVisibility();
-        me.controller?.syncDockerPolling(me.dockerGateActive)
+        me.dockerGate && me.shellAvailable !== false && me.controller?.waitForDocker()
     }
 
     /**
-     * @summary Projects the machine-first Docker gate panel and synchronizes automatic polling.
+     * @summary Projects the machine-first Docker gate panel and starts background readiness polling while it stands.
      * @protected
      */
     applyDockerGate() {
@@ -330,19 +325,19 @@ class CreateContainer extends Container {
 
         if (!me.store || !me.getReference('docker-gate')) return;
 
-        let gate = SetupAsks.describeDockerGate(me.store, me.probe);
+        let gate = me.store.getCount() > 0 ? SetupAsks.describeDockerGate(me.docker, me.store.get('done')) : null;
 
-        me.dockerAction     = gate.action;
-        me.dockerGateActive = gate.active;
-        me.dockerState      = gate.dockerState;
+        me.dockerGate = gate;
 
-        me.getReference('docker-gate-title').text      = gate.title;
-        me.getReference('docker-gate-line').text       = gate.line;
-        me.getReference('docker-gate-help').text       = gate.help;
-        me.getReference('docker-action-button').text   = gate.buttonText || 'Get Docker Desktop';
+        if (gate) {
+            me.getReference('docker-gate-title').text    = gate.title;
+            me.getReference('docker-gate-line').text     = gate.line;
+            me.getReference('docker-gate-help').text     = gate.help;
+            me.getReference('docker-action-button').text = gate.buttonText
+        }
 
         me.applyVisibility();
-        me.controller?.syncDockerPolling(gate.active)
+        gate && me.shellAvailable !== false && me.controller?.waitForDocker()
     }
 
     /**
@@ -356,7 +351,7 @@ class CreateContainer extends Container {
         if (!me.getReference('served')) return;
 
         let served = me.shellAvailable === false,
-            gated  = !served && me.dockerGateActive;
+            gated  = !served && Boolean(me.dockerGate);
 
         me.getReference('served').hidden         = !served;
         me.getReference('docker-gate').hidden    = !gated;
@@ -392,7 +387,6 @@ class CreateContainer extends Container {
         if (!store || !me.getReference('ask-token')) return;
 
         let {token, where, start, startRow} = SetupAsks.describeAsks(store, me.reopened),
-            dockerGate = SetupAsks.describeDockerGate(store, me.probe),
             presets    = me.presets ?? [],
             presetsCmp = me.getReference('presets'),
             whereState = SetupAsks.describeWhere(store, presets, me.reopened),
@@ -412,11 +406,12 @@ class CreateContainer extends Container {
         me.applyAskState('token', token);
         me.applyAskState('where', where);
         me.applyAskState('start', start);
+        me.applyDockerGate();
 
         me.getReference('credential-line').text = SetupAsks.tokenLine(store.get('plane-credential'));
-        me.getReference('token-change').hidden  = token !== 'answered' || Boolean(dockerGate.dockerState);
+        me.getReference('token-change').hidden  = token !== 'answered';
 
-        if (whereState.placement && !whereState.recommended && !whereState.chosen) {
+        if (!me.dockerGate && whereState.placement && !whereState.recommended && !whereState.chosen) {
             me.otherChoicesOpen = true
         }
 
@@ -429,15 +424,14 @@ class CreateContainer extends Container {
         me.getReference('wake-line').set({hidden: !whereState.wakeNeeded, text: whereState.wakeText});
         me.getReference('read-again-button').hidden  = whereState.readAgainHidden;
         me.getReference('other-choices-toggle').text  = me.otherChoicesOpen ? 'Fewer choices' : 'Other choices';
-        me.getReference('where-change').hidden        = where !== 'answered' || Boolean(dockerGate.dockerState);
+        me.getReference('where-change').hidden        = where !== 'answered';
         presetsCmp.hidden = !me.otherChoicesOpen;
         presetsCmp.project({placement: whereState.placement, chosen: whereState.chosen, presets});
 
         me.set({startAction: action, startRow});
         me.getReference('start-line').text = startState.line;
         me.getReference('start-help').text = startState.help;
-        me.getReference('start-button').set({hidden: !action, text: startState.buttonText});
-        me.applyDockerGate()
+        me.getReference('start-button').set({hidden: !action, text: startState.buttonText})
     }
 
     /**

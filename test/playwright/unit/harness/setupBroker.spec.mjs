@@ -15,9 +15,7 @@ import {
     VERIFY_RETRY_COOLDOWN_MS,
     createSetupBroker,
     dockerDesktopDownloadUrl,
-    isDockerComposeUnavailableReason,
     loadSetupModules,
-    normalizeSetupEvaluation,
     registerSetupChannels,
     resolveSetupRoots
 } from '../../../../harness/setupBroker.mjs';
@@ -603,7 +601,7 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
             {broker}  = createBroker({modules});
 
         expect(await broker.presets(trusted)).toEqual({ok: true, presets: [{id: 'hosted'}, {id: 'local-small'}]});
-        expect(await broker.probe(trusted)).toEqual({ok: true, probe: {target: {kind: 'local'}, host: {totalBytes: 1}, runningPlane: null}})
+        expect(await broker.probe(trusted)).toEqual({ok: true, docker: null, probe: {target: {kind: 'local'}, host: {totalBytes: 1}, runningPlane: null}})
     });
 
     test('a record from another recipe version retires its proof the way the CLI does, and the evaluation says so', async () => {
@@ -1967,23 +1965,25 @@ test.describe('harness/setupBroker — AC-2 packaged runtime forwarding & isolat
         expect((await unwired.openDocker(trusted, {action: 'open'})).reason).toMatch(/^open-docker-unavailable/)
     });
 
-    test('AC-3 broker boundary: Docker stopped before compose-up translates docker-volume-query-failed to "Docker isn\'t running" while preserving non-Docker compose failures', async () => {
-        expect(isDockerComposeUnavailableReason("compose-up: refused because primary-store volume absence for compose project 'neo-local-agent-os' could not be proven (docker-volume-query-failed).")).toBe(true);
-        expect(isDockerComposeUnavailableReason('docker compose up exited 1: simulated compose failure')).toBe(false);
+    test('probe classifies vmInfo failures through the pinned Brain describeUncertainty and returns docker: null only when Docker answers', async () => {
+        for (const [dockerError, expectedClass] of [
+            ['spawn docker ENOENT',                                                                          'docker-missing'],
+            ['Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 'docker-stopped'],
+            ['request returned 500 Internal Server Error for API route and version',                         'unreadable'],
+            ['Docker Desktop is unable to start',                                                            'unreadable'],
+            [null,                                                                                           null]
+        ]) {
+            const
+                run   = await pinnedSetupHost({machine: MACHINES.laptop, dockerError}),
+                reply = await run.broker.probe(trusted);
 
-        const rawEvaluation = {
-            steps: [
-                {id: 'write-env',  status: 'ok',     reason: 'observed; matches the accepted receipt'},
-                {id: 'compose-up', status: 'failed', reason: "compose-up: refused because primary-store volume absence for compose project 'neo-local-agent-os' could not be proven (docker-volume-query-failed)."}
-            ]
-        };
+            expect(reply.ok, String(dockerError)).toBe(true);
+            expect(reply.docker, String(dockerError)).toBe(expectedClass);
+            expect(reply.probe.observed.vmInfo, String(dockerError)).toBe(dockerError === null)
+        }
+    });
 
-        const normalized = normalizeSetupEvaluation(rawEvaluation);
-
-        expect(normalized.steps[1].reason).toContain("Docker isn't running");
-        expect(normalized.steps[1].reason).not.toContain('docker-volume-query-failed');
-
-        // Real pinned Brain run: questions answered while Docker ran, then Docker stopped right before compose-up
+    test('compose-up broker reply preserves the pinned Brain evaluation verbatim when Docker stops between questions and Start', async () => {
         const stoppedRun = await pinnedSetupHost({machine: MACHINES.laptop});
 
         await stoppedRun.broker.evaluate(trusted, {});
@@ -1995,16 +1995,13 @@ test.describe('harness/setupBroker — AC-2 packaged runtime forwarding & isolat
         expect(rowOf(await stoppedRun.broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
         expect(rowOf(await stoppedRun.broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
 
-        stoppedRun.world.dockerState = 'stopped';
+        stoppedRun.world.dockerError = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
 
         const reply = await stoppedRun.broker.effect(trusted, {effectId: 'compose-up'});
 
         expect(reply.ok).toBe(true);
-        expect(rowOf(reply, 'compose-up')).toMatchObject({
-            status: 'failed',
-            reason: "Docker isn't running. Start Docker Desktop, then try again."
-        });
-        expect(rowOf(reply, 'compose-up').reason).not.toContain('docker-volume-query-failed')
+        expect(rowOf(reply, 'compose-up')).toMatchObject({status: 'failed'});
+        expect(rowOf(reply, 'compose-up').reason).toContain('docker-volume-query-failed')
     })
 });
 

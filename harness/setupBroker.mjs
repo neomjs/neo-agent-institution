@@ -28,46 +28,6 @@ import {
  */
 export const dockerDesktopDownloadUrl = 'https://www.docker.com/products/docker-desktop/';
 
-const
-    dockerComposeUnavailablePattern = /docker-volume-query-failed|(?:cannot|failed to) connect to the docker (?:daemon|api)|is the docker daemon running/i,
-    dockerStoppedStepReason         = "Docker isn't running. Start Docker Desktop, then try again.";
-
-/**
- * @summary Tests whether a `compose-up` failure reason reflects Docker not running (including the
- * Brain's primary-store volume probe error `docker-volume-query-failed`).
- * @param {*} reason
- * @returns {Boolean}
- */
-export function isDockerComposeUnavailableReason(reason) {
-    return dockerComposeUnavailablePattern.test(String(reason ?? ''))
-}
-
-/**
- * @summary Normalizes a recipe evaluation so a failed `compose-up` step caused by a stopped Docker
- * engine reads in plain words (`Docker isn't running`) instead of internal volume-probe jargon.
- * @param {Object|null} evaluation
- * @returns {Object|null}
- */
-export function normalizeSetupEvaluation(evaluation) {
-    if (!evaluation || !Array.isArray(evaluation.steps)) {
-        return evaluation
-    }
-
-    let changed = false;
-
-    const steps = evaluation.steps.map(step => {
-        if (step?.id === 'compose-up' && step.status === 'failed' && isDockerComposeUnavailableReason(step.reason)) {
-            changed = true;
-
-            return {...step, reason: dockerStoppedStepReason}
-        }
-
-        return step
-    });
-
-    return changed ? {...evaluation, steps} : evaluation
-}
-
 /**
  * The preload key → IPC channel of every setup call.
  * @type {Object}
@@ -682,7 +642,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             evaluation             = await recipe.evaluateRecipe({target, record, observers, presets: presets.presets, now}),
             enriched               = await enrichCredentialSteps({evaluation, freshVerification, presets, record});
 
-        return normalizeSetupEvaluation({runId: record.runId, recordPath, ...enriched})
+        return {runId: record.runId, recordPath, ...enriched}
     }
 
     /**
@@ -783,7 +743,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
 
         /**
          * @param {Electron.IpcMainInvokeEvent} event
-         * @returns {Promise<Object>} `{ok: true, probe}` or a refusal
+         * @returns {Promise<Object>} `{ok: true, docker, probe}` or a refusal
          */
         async probe(event) {
             const admitted = await admit(event, SETUP_CHANNELS.probe);
@@ -793,9 +753,16 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             const {hostEffects, probe} = admitted.modules;
 
             try {
-                const host = hostEffects.createHost({fsModule, now});
+                const
+                    host   = hostEffects.createHost({fsModule, now}),
+                    placed = await probe.probePlacement({target: {kind: 'local'}, readers: probe.createDefaultReaders({run: host.run})}),
+                    failed = placed.uncertainty?.find(row => row.reader === 'vmInfo');
 
-                return {ok: true, probe: await probe.probePlacement({target: {kind: 'local'}, readers: probe.createDefaultReaders({run: host.run})})}
+                return {
+                    ok    : true,
+                    docker: failed ? probe.describeUncertainty('vmInfo', failed.reason).class : null,
+                    probe : placed
+                }
             } catch (error) {
                 return refuse(`the placement probe failed: ${error.message}`)
             }
@@ -930,11 +897,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         moved     = receiptOf(performed) !== receiptOf(record);
 
                     if (reported.length > 0 && !moved) {
-                        const
-                            rawReason = reported.join('; '),
-                            reason    = effectId === 'compose-up' && isDockerComposeUnavailableReason(rawReason)
-                                ? dockerStoppedStepReason
-                                : rawReason;
+                        const reason = reported.join('; ');
 
                         effectId === 'verify' && onPersistence?.({evaluation, record: performed, refusalReason: reason, source: 'verify-refused'});
 
@@ -948,11 +911,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                     return {ok: true, evaluation: postEvaluation}
                 })
             } catch (error) {
-                const
-                    rawReason = `${effectId} could not run: ${error.message}`,
-                    reason    = effectId === 'compose-up' && isDockerComposeUnavailableReason(rawReason)
-                        ? dockerStoppedStepReason
-                        : rawReason;
+                const reason = `${effectId} could not run: ${error.message}`;
 
                 effectId === 'verify' && onPersistence?.({evaluation: null, record: null, refusalReason: reason, source: 'verify-refused'});
 

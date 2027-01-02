@@ -35,17 +35,11 @@ class CreateController extends ComponentController {
      */
     admittedTicket = 0
     /**
-     * True while an automatic Docker gate re-check is in flight, preventing overlapping polls.
-     * @member {Boolean} dockerPollInFlight=false
+     * True while {@link #waitForDocker} is polling for Docker readiness.
+     * @member {Boolean} dockerWait=false
      * @protected
      */
-    dockerPollInFlight = false
-    /**
-     * Active interval handle while the Docker gate waits for Docker to answer.
-     * @member {Number|Object|null} dockerPollTimer=null
-     * @protected
-     */
-    dockerPollTimer = null
+    dockerWait = false
     /**
      * Monotonic ticket counter incremented before every shell call that can answer an evaluation.
      * @member {Number} ticketSeq=0
@@ -140,26 +134,14 @@ class CreateController extends ComponentController {
     }
 
     /**
-     * @summary Clears active polling, invalidates pending observation tickets, and destroys the controller.
+     * @summary Invalidates pending observation tickets and destroys the controller.
      * @param {...*} args Arguments forwarded to `Neo.controller.Component#destroy`
      */
     destroy(...args) {
         let me = this;
 
-        me.stopDockerPolling();
         me.admittedTicket = ++me.ticketSeq;
         super.destroy(...args)
-    }
-
-    /**
-     * @summary Whether Docker is currently unavailable and blocks answering or editing setup questions.
-     * @returns {Boolean}
-     * @protected
-     */
-    isDockerQuestionBlocked() {
-        let {component} = this;
-
-        return Boolean(component?.dockerGateActive || component?.dockerState)
     }
 
     /**
@@ -183,7 +165,7 @@ class CreateController extends ComponentController {
             {component} = me,
             id          = data?.component?.askId;
 
-        if (!id || me.isDockerQuestionBlocked()) return;
+        if (!id) return;
 
         component.reopened = id;
 
@@ -212,8 +194,6 @@ class CreateController extends ComponentController {
             id          = typeof stepId === 'string' ? stepId : 'plane-credential',
             button      = me.getReference(id === 'provider-key' ? 'provider-key-button' : 'credential-button'),
             reply, ticket;
-
-        if (me.isDockerQuestionBlocked()) return;
 
         button.disabled = true;
         me.getReference('status-line').text = 'Enter the credential in the window that opens.';
@@ -251,7 +231,7 @@ class CreateController extends ComponentController {
     async onDockerActionClick() {
         let me          = this,
             {component} = me,
-            action      = component.dockerAction,
+            action      = component.dockerGate?.action,
             button      = me.getReference('docker-action-button'),
             reply;
 
@@ -302,7 +282,7 @@ class CreateController extends ComponentController {
             presetId = data?.component?.presetId,
             reply, ticket;
 
-        if (!presetId || me.isDockerQuestionBlocked()) return;
+        if (!presetId) return;
 
         ticket = me.takeTicket();
         reply  = await me.callShell('setupAnswer', {answer: presetId, stepId: 'preset'});
@@ -379,8 +359,6 @@ class CreateController extends ComponentController {
 
         action ??= actionsFor(record)[0];
 
-        if (record?.kind === 'question' && me.isDockerQuestionBlocked()) return;
-
         // the action first, the id second: the id's change is the one redraw, and it reads the action
         if ((action === 'write again' && record.duplicatePossible || action === FRESH_RUN) && pending !== action) {
             list.confirmingAction = action;
@@ -442,11 +420,8 @@ class CreateController extends ComponentController {
      * @returns {Promise<void>}
      */
     async onWakeChoice(answer) {
-        let me = this;
-
-        if (me.isDockerQuestionBlocked()) return;
-
-        let ticket = me.takeTicket(),
+        let me     = this,
+            ticket = me.takeTicket(),
             reply  = await me.callShell('setupAnswer', {answer, stepId: 'desktop-wake'});
 
         me.admitReply({failureLead: `Desktop wake '${answer}' was refused`, reply, ticket})
@@ -466,46 +441,6 @@ class CreateController extends ComponentController {
      */
     onWakeEnableClick() {
         return this.onWakeChoice('enabled')
-    }
-
-    /**
-     * @summary Re-evaluates the recipe and machine probe while the Docker gate is active so the
-     * setup questions appear automatically as soon as Docker answers, without overlapping polls.
-     * @returns {Promise<void>}
-     * @protected
-     */
-    async pollDockerReadiness() {
-        let me          = this,
-            {component} = me;
-
-        if (me.isDestroyed || component?.isDestroyed || !component.dockerGateActive || me.dockerPollInFlight || component.shellAvailable === false) {
-            return
-        }
-
-        me.dockerPollInFlight = true;
-
-        try {
-            let ticket              = me.takeTicket(),
-                [evaluation, probe] = await Promise.all([me.callShell('setupEvaluate'), me.callShell('setupProbe')]);
-
-            if (!me.isCurrent(ticket)) return;
-
-            if (evaluation?.reason === 'no-shell') {
-                me.stopDockerPolling();
-                component.shellAvailable = false;
-                return
-            }
-
-            if (evaluation?.ok && evaluation.evaluation) {
-                if (probe?.ok && probe.probe) {
-                    component.probe = probe.probe
-                }
-
-                me.admitReply({failureLead: 'The recipe could not be evaluated', observation: true, reply: evaluation, ticket})
-            }
-        } finally {
-            me.dockerPollInFlight = false
-        }
     }
 
     /**
@@ -539,6 +474,7 @@ class CreateController extends ComponentController {
             return
         }
 
+        component.docker = probe.ok ? (probe.docker ?? null) : null;
         component.set({
             presets       : presets.ok ? presets.presets : null,
             probe         : probe.ok ? probe.probe : null,
@@ -592,40 +528,6 @@ class CreateController extends ComponentController {
     }
 
     /**
-     * @summary Clears any active automatic Docker re-check interval.
-     * @protected
-     */
-    stopDockerPolling() {
-        let me = this;
-
-        if (me.dockerPollTimer !== null) {
-            clearInterval(me.dockerPollTimer);
-            me.dockerPollTimer = null
-        }
-    }
-
-    /**
-     * @summary Starts or stops the automatic Docker re-check interval matching the Docker gate state.
-     * @param {Boolean} active True while the Docker gate blocks the setup questions
-     * @protected
-     */
-    syncDockerPolling(active) {
-        let me          = this,
-            {component} = me;
-
-        if (!active || me.isDestroyed || component?.isDestroyed || component?.shellAvailable === false) {
-            me.stopDockerPolling();
-            return
-        }
-
-        if (me.dockerPollTimer !== null) return;
-
-        me.dockerPollTimer = setInterval(() => {
-            me.pollDockerReadiness()
-        }, me.dockerPollIntervalMs)
-    }
-
-    /**
      * @summary Issues the next monotonically increasing observation ticket.
      * @returns {Number}
      * @protected
@@ -636,6 +538,59 @@ class CreateController extends ComponentController {
         me.ticketSeq += 1;
 
         return me.ticketSeq
+    }
+
+    /**
+     * @summary Polls `setupProbe` while the Docker gate stands and the door is mounted, preserving
+     * any status line text, then triggers one full evaluation once Docker answers.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async waitForDocker() {
+        let me          = this,
+            {component} = me;
+
+        if (me.dockerWait || me.isDestroyed || component?.isDestroyed || component.shellAvailable === false) {
+            return
+        }
+
+        me.dockerWait = true;
+
+        try {
+            while (component.dockerGate && component.shellAvailable !== false) {
+                await me.timeout(me.dockerPollIntervalMs);
+
+                if (!component.dockerGate || component.shellAvailable === false) return;
+                if (!component.mounted) continue;
+
+                let reply = await me.trap(me.callShell('setupProbe'));
+
+                if (reply?.reason === 'no-shell') {
+                    component.shellAvailable = false;
+                    return
+                }
+
+                if (reply?.ok) {
+                    component.docker = reply.docker ?? null;
+                    reply.probe && (component.probe = reply.probe);
+
+                    if (!component.docker) break;
+
+                    component.applyDockerGate()
+                }
+            }
+
+            if (!component.docker && component.shellAvailable !== false) {
+                await me.trap(me.reevaluate('The recipe could not be evaluated'));
+                component.applyDockerGate()
+            }
+        } catch (error) {
+            if (error !== Neo.isDestroyed) throw error
+        } finally {
+            if (!me.isDestroyed) {
+                me.dockerWait = false
+            }
+        }
     }
 }
 

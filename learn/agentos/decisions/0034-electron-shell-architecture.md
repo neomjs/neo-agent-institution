@@ -324,9 +324,11 @@ adoption.
       request a broker still answers when the record it holds cannot be read. The request names no
       run (the broker's binding is the run), so a fresh run cannot contradict a resume. A `fresh`
       that is not a boolean is refused by name.
-    - `setupProbe()` → `{ok: true, probe}`, the placement probe's JSON; `setupPresets()` →
-      `{ok: true, presets}`, the preset table. Both are main's reads; what the renderer holds of
-      them is a projection of main's last answer, never a budget or a table of its own.
+    - `setupProbe()` → `{ok: true, docker, probe}`, the placement probe's JSON alongside `docker`
+      (the Brain's `describeUncertainty('vmInfo', ...).class`, or `null` when Docker answered);
+      `setupPresets()` → `{ok: true, presets}`, the preset table. Both are main's reads; what the
+      renderer holds of them is a projection of main's last answer, never a budget or a table of
+      its own.
     - `setupAnswer({stepId, answer})` → `{ok: true, evaluation}`: one consent for a CHOICE question
       (the preset, the advanced fold), answered with the re-evaluated run. A credential question is
       refused on this route, so no renderer-supplied path is ever admitted as a credential
@@ -356,9 +358,9 @@ adoption.
     - `setupOpenDocker({action})` → `{ok: true, action}`: invoked from the setup card's machine-first
       Docker gate when Docker is not installed (`action: 'install'`, opening the hardcoded Docker
       Desktop download page in the system browser via `shell.openExternal`, without widening item 2's
-      renderer URL allowlist) or installed and stopped (`action: 'open'`, opening Docker Desktop on
-      the host). Main accepts only those two named actions — never a URL, path, or command from the
-      renderer.
+      renderer URL allowlist) or when Docker is stopped or cannot yet be read (`action: 'open'`,
+      opening Docker Desktop on the host). Main accepts only those two named actions — never a URL,
+      path, or command from the renderer.
 
     Across these seven channels no credential value crosses the IPC in either direction; the window
     of item 9 remains the one renderer that holds one.

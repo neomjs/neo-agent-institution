@@ -255,81 +255,107 @@ test.describe('AgentOS.view.setup.CreateController — controller attachment, ha
         expect(door.evaluation).toBe(null)
     });
 
-    test('Docker gate polling starts only while gated, avoids overlapping polls, clears automatically when Docker answers, and cleans up on teardown', async () => {
+    test('waitForDocker polls setupProbe only while mounted, preserves Open-Docker error status across ticks, runs setupEvaluate once on lift, and cancels on teardown', async () => {
         const
-            missingHost = await pinnedSetupHost({machine: MACHINES.laptop, dockerState: 'missing'}),
-            missingEval = (await missingHost.broker.evaluate(TRUSTED, {})).evaluation,
-            missingProbe = (await missingHost.broker.probe(TRUSTED, {})).probe;
+            stoppedHost  = await pinnedSetupHost({machine: MACHINES.laptop, dockerError: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'}),
+            stoppedEval  = (await stoppedHost.broker.evaluate(TRUSTED, {})).evaluation,
+            stoppedProbe = await stoppedHost.broker.probe(TRUSTED, {});
 
-        let dockerReady = false,
-            holdSecond  = false,
-            releasePoll = null,
-            evalCount   = 0;
+        let dockerReady  = false,
+            holdSecond   = false,
+            releaseProbe = null,
+            evalCount    = 0,
+            probeCount   = 0;
 
         stubShell({
             setupEvaluate: () => {
                 evalCount += 1;
+                return {ok: true, evaluation: structuredClone(dockerReady ? COLD : stoppedEval)}
+            },
+            setupOpenDocker: () => ({ok: false, reason: 'Open Docker manually on this machine'}),
+            setupProbe     : () => {
+                probeCount += 1;
 
-                if (holdSecond && evalCount === 2) {
+                if (holdSecond && probeCount === 2) {
                     return new Promise(resolve => {
-                        releasePoll = () => resolve({ok: true, evaluation: structuredClone(missingEval)})
+                        releaseProbe = () => resolve(structuredClone(stoppedProbe))
                     })
                 }
 
-                return {ok: true, evaluation: structuredClone(dockerReady ? COLD : missingEval)}
+                return dockerReady
+                    ? {ok: true, docker: null, probe: structuredClone(PROBE)}
+                    : structuredClone(stoppedProbe)
             },
-            setupProbe  : () => ({ok: true, probe: structuredClone(dockerReady ? PROBE : missingProbe)}),
             setupPresets: {ok: true, presets: PRESETS}
         });
 
         const {host, door, controller} = createDoor();
 
-        // Default poll interval stays well inside AC-2's 10-second recovery window.
         expect(controller.dockerPollIntervalMs).toBeLessThanOrEqual(5000);
         controller.dockerPollIntervalMs = 25;
         holdSecond = true;
 
         await settle();
 
-        expect(door.dockerGateActive).toBe(true);
-        expect(controller.dockerPollTimer).not.toBe(null);
+        expect(door.dockerGate).toMatchObject({action: 'open', title: "Docker isn't running"});
+        expect(controller.dockerWait).toBe(true);
+        expect(evalCount).toBe(1);
+        expect(probeCount).toBe(1);
 
-        // Wait past multiple interval ticks while the second poll is held: in-flight guard blocks overlap.
+        // While unmounted (e.g. dismissed via "Not now"), waitForDocker issues zero setupProbe calls.
         await new Promise(resolve => setTimeout(resolve, 90));
-        expect(evalCount).toBe(2);
-        expect(controller.dockerPollInFlight).toBe(true);
+        expect(probeCount, 'off-screen door performs zero background probes').toBe(1);
+        expect(evalCount, 'off-screen door performs zero evaluations').toBe(1);
 
-        // Release the in-flight poll and flip Docker to running: the next tick clears the gate and stops polling.
+        // Trigger a failing Open Docker action; subsequent setupProbe ticks must not wipe the status line.
+        await door.onDockerActionClick();
+        expect(door.getReference('status-line').text).toBe('Could not open Docker Desktop: Open Docker manually on this machine');
+
+        // Mount the door: one setupProbe enters flight and does not overlap across multiple intervals.
+        door.mounted = true;
+        await expect.poll(() => probeCount, {timeout: 2000}).toBe(2);
+        await new Promise(resolve => setTimeout(resolve, 80));
+        expect(probeCount, 'sequential loop never overlaps in-flight probes').toBe(2);
+        expect(evalCount, 'loop never calls setupEvaluate while gate stands').toBe(1);
+
+        // Release the held stopped probe: another stopped probe runs, status-line stays intact.
+        holdSecond = false;
+        releaseProbe();
+        await expect.poll(() => probeCount, {timeout: 2000}).toBeGreaterThanOrEqual(3);
+        expect(door.getReference('status-line').text, 'Open Docker error persists across probe ticks').toBe('Could not open Docker Desktop: Open Docker manually on this machine');
+        expect(evalCount, 'still only the initial evaluate while Docker stays down').toBe(1);
+
+        // Flip Docker to ready: loop exits, runs setupEvaluate once, clears status-line, and stops polling.
         dockerReady = true;
-        releasePoll();
 
-        await expect.poll(() => door.dockerGateActive, {timeout: 2000}).toBe(false);
-        expect(controller.dockerPollTimer).toBe(null);
+        await expect.poll(() => door.dockerGate, {timeout: 2000}).toBe(null);
+        expect(controller.dockerWait).toBe(false);
+        expect(evalCount, 'exactly one reevaluate runs when the gate lifts').toBe(2);
+        expect(door.getReference('status-line').text).toBe('');
         expect(door.getReference('docker-gate').hidden).toBe(true);
         expect(door.getReference('questions').hidden).toBe(false);
 
-        const settledCount = evalCount;
+        const settledProbes = probeCount;
 
         await new Promise(resolve => setTimeout(resolve, 80));
-        expect(evalCount, 'polling stops once Docker answers').toBe(settledCount);
+        expect(probeCount, 'polling stops once Docker answers').toBe(settledProbes);
 
         host.destroy();
 
-        // Teardown while actively gated clears the interval timer immediately.
+        // Teardown while actively waiting cancels me.timeout/me.trap cleanly with zero further probes.
         dockerReady = false;
-        holdSecond  = false;
 
         const second = createDoor();
 
         second.controller.dockerPollIntervalMs = 25;
+        second.door.mounted = true;
         await settle();
-        expect(second.controller.dockerPollTimer).not.toBe(null);
+        expect(second.controller.dockerWait).toBe(true);
+
+        const probesAtDestroy = probeCount;
 
         second.host.destroy();
-        const countAtDestroy = evalCount;
-
-        expect(second.controller.dockerPollTimer == null).toBe(true);
-        await new Promise(resolve => setTimeout(resolve, 80));
-        expect(evalCount, 'destroyed controller triggers zero further polls').toBe(countAtDestroy)
+        await new Promise(resolve => setTimeout(resolve, 90));
+        expect(probeCount, 'destroyed controller issues zero further probes').toBe(probesAtDestroy)
     })
 });
