@@ -715,11 +715,14 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
                 await maxBtn.click();
                 await expect(restoreBtn).toBeVisible({timeout: 5000});
                 await page.waitForTimeout(320);
+                await expect(page.locator('.neo-dashboard-dock-animating')).toHaveCount(0, {timeout: 5000});
                 await frameAndCapture();
                 await restoreBtn.click();
                 await expect(maxBtn).toBeVisible({timeout: 5000});
+                await page.waitForTimeout(320);
+                await expect(page.locator('.neo-dashboard-dock-animating')).toHaveCount(0, {timeout: 5000});
                 await page.setViewportSize({height: 960, width: 1280});
-                await page.waitForTimeout(320)
+                await page.waitForTimeout(200)
             } else {
                 await frameAndCapture()
             }
@@ -802,9 +805,9 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
             planRow    = planToggle.locator('xpath=ancestor::*[contains(@class,"neo-chat-message-row")][1]');
 
         for (let step = 0; step < 5; step++) {
-            const isInert = await planRow.getAttribute('inert');
+            const isActivePlanRow = await planRow.evaluate(el => el === document.activeElement && !el.hasAttribute('inert'));
 
-            if (isInert === null) break;
+            if (isActivePlanRow) break;
 
             const prevRowId = await page.evaluate(() => document.activeElement?.id ?? null);
 
