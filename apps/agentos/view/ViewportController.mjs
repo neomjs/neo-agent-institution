@@ -108,6 +108,7 @@ class ViewportController extends Controller {
                 activeDoor,
                 flex      : 'none',
                 listeners : {
+                    addAgent        : 'onSetupAddAgent',
                     connected       : 'onSetupConnected',
                     firstPersistence: 'onSetupFirstPersistence',
                     openMemories    : 'onSetupOpenMemories'
@@ -350,6 +351,19 @@ class ViewportController extends Controller {
     }
 
     /**
+     * @summary Leaves the finished setup for the cockpit and opens its Add Agent pane. The chrome brings the card back.
+     * @returns {Promise<void>}
+     */
+    async onSetupAddAgent() {
+        let me   = this,
+            card = me.getReference('plane-setup');
+
+        card && (card.hidden = true);
+        await Neo.Main.setRoute({value: '/fleet', windowId: me.windowId});
+        me.getReference('fleet-cockpit')?.getController().onAddAgentRequest()
+    }
+
+    /**
      * @summary Reconnects the cockpit and hides the setup card after an in-place PAT attach.
      */
     onSetupConnected() {
@@ -360,13 +374,13 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Hides the setup card after first persistence while keeping it reachable from chrome.
-     * @param {Object} data `{density, evaluation}`
+     * @summary Hides a setup card whose first reading found the setup done. One that finished on screen stays until it is left.
+     * @param {Object} data `{density, evaluation, finishedHere}`
      */
-    onSetupFirstPersistence(data) {
+    onSetupFirstPersistence({finishedHere}) {
         let card = this.getReference('plane-setup');
 
-        card && (card.hidden = true)
+        card && !finishedHere && (card.hidden = true)
     }
 
     /**

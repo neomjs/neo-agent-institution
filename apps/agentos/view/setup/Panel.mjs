@@ -77,8 +77,10 @@ class Panel extends BasePanel {
             module   : CreateContainer,
             // the door's events are the card's events to its owner (events do not bubble)
             listeners: {
+                addAgent        : 'up.onAddAgent',
                 firstPersistence: 'up.onFirstPersistence',
-                openMemories    : 'up.onOpenMemories'
+                openMemories    : 'up.onOpenMemories',
+                runChange       : 'up.onRunChange'
             },
             reference: 'create-door'
         }, {
@@ -87,6 +89,14 @@ class Panel extends BasePanel {
             listeners: {connected: 'up.onConnected'},
             reference: 'connect-door'
         }]
+    }
+
+    /**
+     * @summary Relays that the finished setup is left for its first agent.
+     * @param {Object} data
+     */
+    onAddAgent(data) {
+        this.fire('addAgent', data)
     }
 
     /**
@@ -99,9 +109,8 @@ class Panel extends BasePanel {
     }
 
     /**
-     * @summary Relays the Create door's first persistence to the card's owner, which retires the
-     * card from the primary slot.
-     * @param {Object} data `{density, evaluation}`
+     * @summary Relays the Create door's first persistence to the card's owner.
+     * @param {Object} data `{density, evaluation, finishedHere}`
      */
     onFirstPersistence(data) {
         this.fire('firstPersistence', data)
@@ -113,6 +122,17 @@ class Panel extends BasePanel {
      */
     onOpenMemories(data) {
         this.fire('openMemories', data)
+    }
+
+    /**
+     * @summary Names what the head's button does now: the steps go on behind a hidden card, and a finished setup has
+     * nothing left to put off.
+     * @param {Object}  data
+     * @param {Boolean} data.finished
+     * @param {Boolean} data.running
+     */
+    onRunChange({finished, running}) {
+        this.getReference('dismiss-button').text = finished ? 'Close' : running ? 'Hide' : 'Not now'
     }
 
     /**

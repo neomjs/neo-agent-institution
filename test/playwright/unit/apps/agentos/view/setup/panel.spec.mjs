@@ -48,18 +48,26 @@ test.describe('AgentOS.view.setup.Panel — two doors in one card, the Create do
         host.destroy()
     });
 
-    test('the Create door\'s first persistence and open-memories reach the card\'s owner through the card: a listener on the card hears what the door fired', () => {
+    test('the Create door\'s first persistence, add-agent and open-memories reach the card\'s owner through the card, and the head\'s button names what it does', () => {
         const
             heard        = [],
             {host, card} = createCard({
+                addAgent        : () => heard.push(['addAgent']),
                 firstPersistence: data => heard.push(['firstPersistence', data.density]),
                 openMemories    : () => heard.push(['openMemories'])
             });
 
         card.getReference('create-door').fire('firstPersistence', {density: {decisions: 6, manualActions: 0}, evaluation: {}});
         card.getReference('create-door').fire('openMemories', {});
+        card.getReference('create-door').fire('addAgent', {});
 
-        expect(heard).toEqual([['firstPersistence', {decisions: 6, manualActions: 0}], ['openMemories']]);
+        expect(heard).toEqual([['firstPersistence', {decisions: 6, manualActions: 0}], ['openMemories'], ['addAgent']]);
+
+        const label = state => { card.getReference('create-door').fire('runChange', state); return card.getReference('dismiss-button').text };
+
+        expect(label({finished: false, running: false})).toBe('Not now');
+        expect(label({finished: false, running: true}), 'the steps go on behind a hidden card').toBe('Hide');
+        expect(label({finished: true,  running: false})).toBe('Close');
 
         host.destroy()
     });

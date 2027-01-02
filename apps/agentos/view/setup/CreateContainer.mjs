@@ -1,17 +1,21 @@
-import Button                                      from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Container                                   from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import CreateController                            from './CreateController.mjs';
-import {isDescriptor}                              from '../../../../node_modules/neo.mjs/src/core/ConfigSymbols.mjs';
-import PresetCardsContainer                        from './PresetCardsContainer.mjs';
-import SetupAsks                                   from '../../util/SetupAsks.mjs';
-import SetupSteps                                  from '../../store/SetupSteps.mjs';
-import StepList, {BLOCK_CONFIRM_LINES, actionsFor} from './StepList.mjs';
-import TextArea                                    from '../../../../node_modules/neo.mjs/src/form/field/TextArea.mjs';
+import Button               from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Container            from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import CreateController     from './CreateController.mjs';
+import {isDescriptor}       from '../../../../node_modules/neo.mjs/src/core/ConfigSymbols.mjs';
+import PresetCardsContainer from './PresetCardsContainer.mjs';
+import Progress             from '../../../../node_modules/neo.mjs/src/component/Progress.mjs';
+import RunList              from './RunList.mjs';
+import SetupAsks            from '../../util/SetupAsks.mjs';
+import SetupRun             from '../../util/SetupRun.mjs';
+import SetupSteps           from '../../store/SetupSteps.mjs';
+import StepList             from './StepList.mjs';
+import TextArea             from '../../../../node_modules/neo.mjs/src/form/field/TextArea.mjs';
 
-const COLD_LEDE = 'Three questions, then one action at a time. Nothing is written until you say so, and every step says what it observed.';
+const COLD_LEDE = 'A few questions, then one press starts it. Nothing is written until you say so.';
 
 /**
- * @summary The setup card's **Create** door: projects the first-run recipe inline as three question blocks with a step ledger under Details.
+ * @summary The setup card's **Create** door: the first-run recipe as two question blocks, one Start block that lists and runs
+ * the steps, and the step ledger under Details.
  *
  * Owns declarative layout, reactive projection configs, and the {@link AgentOS.store.SetupSteps} store;
  * shell IPC, ticket sequencing, and intent dispatch live on {@link AgentOS.view.setup.CreateController}.
@@ -49,7 +53,7 @@ class CreateContainer extends Container {
             layout   : {ntype: 'vbox'},
             reference: `ask-${id}`,
             items    : [
-                {ntype: 'component', cls: ['fm-setup-ask-title'], flex: 'none', text: title},
+                {ntype: 'component', cls: ['fm-setup-ask-title'], flex: 'none', reference: `${id}-title`, text: title},
                 {ntype: 'component', cls: ['fm-setup-ask-line'],  flex: 'none', ...line},
                 {ntype: 'container', cls: ['fm-setup-ask-controls'], flex: 'none', layout: {ntype: 'hbox', align: 'center'}, reference: `${id}-controls`, items: rowItems},
                 ...tail
@@ -160,10 +164,17 @@ class CreateContainer extends Container {
                 }),
                 CreateContainer.askBlock({
                     id      : 'start',
-                    title   : 'Start',
-                    line    : {reference: 'start-line', text: ''},
-                    controls: [{module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-start-button'], handler: 'onStartClick', hidden: true, reference: 'start-button', text: 'Run next step'}],
-                    tail    : [{ntype: 'component', cls: ['fm-setup-ask-help'], flex: 'none', reference: 'start-help', text: ''}]
+                    title   : 'Start your institution',
+                    line    : {reference: 'start-line', role: 'status', text: ''},
+                    controls: [
+                        {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-start-button'], handler: 'onStartClick', hidden: true, reference: 'start-button', text: 'Start'},
+                        {module: Progress, cls: ['fm-setup-run-progress'], flex: '1 1 160px', hidden: true, reference: 'run-progress'},
+                        {module: Button, cls: ['fm-setup-stop-button'], handler: 'onStopClick', hidden: true, reference: 'stop-button', text: 'Stop after this step'}
+                    ],
+                    tail    : [
+                        {ntype: 'component', cls: ['fm-setup-ask-help'], flex: 'none', reference: 'start-help', text: ''},
+                        {module: RunList, flex: 'none', hidden: true, reference: 'run-list'}
+                    ]
                 })
             ]
         }, {
@@ -197,13 +208,6 @@ class CreateContainer extends Container {
                 {ntype: 'component', cls: ['fm-setup-fresh-line'], flex: 'none', reference: 'fresh-run-line', text: 'A fresh run starts a new record for the same target and leaves this one on disk as history; nothing is deleted. A step whose result the host shows reads ok, the others ask again.'},
                 {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-fresh-button'], flex: 'none', handler: 'onFreshRunClick', reference: 'fresh-run-button', text: 'Start a fresh run'}
             ]
-        }, {
-            ntype    : 'component',
-            cls      : ['fm-setup-quiet'],
-            flex     : 'none',
-            hidden   : true,
-            reference: 'quiet-line',
-            text     : ''
         }],
         /**
          * Content-sized column (`align: null` avoids `flex: 1` inline from `Container`'s `align: 'stretch'`).
@@ -228,6 +232,13 @@ class CreateContainer extends Container {
         /** @member {String|null} reopened=null */
         reopened: null,
         /**
+         * The run one press of Start began: `{active, end, fingerprint, reason, rowId, since, stepIds, stopping, waiting}`. It lives
+         * in this card only, so after a reload nothing goes on by itself.
+         * @member {Object|null} run_=null
+         * @reactive
+         */
+        run_: null,
+        /**
          * @member {Boolean|null} shellAvailable_=null
          * @reactive
          */
@@ -242,17 +253,20 @@ class CreateContainer extends Container {
     firstPersistenceFired = false
     /** @member {Object|null} freshRun=null */
     freshRun = null
+    /** @member {Number|null} minuteTimer=null */
+    minuteTimer = null
     /** @member {Set<String>} rechecked=new Set() */
     rechecked = new Set()
-    /** @member {String|null} startAction=null */
-    startAction = null
-    /** @member {Object|null} startRow=null */
-    startRow = null
+    /**
+     * What the Start block shows, from {@link AgentOS.util.SetupRun#describe}; `null` while a question is open.
+     * @member {Object|null} startState=null
+     */
+    startState = null
     /** @member {AgentOS.store.SetupSteps|null} store=null */
     store = null
 
     /**
-     * @summary Projects a fresh evaluation into the step store, blocks, lede, quiet line, and provider.
+     * @summary Projects a fresh evaluation into the step store, blocks, lede, and provider.
      * @param {Object|null} value    New evaluation payload
      * @param {Object|null} oldValue Previous evaluation payload
      * @protected
@@ -268,6 +282,11 @@ class CreateContainer extends Container {
         list.confirmingAction = null;
         me.reopened           = null;
 
+        // what an ended run said was about the evaluation it ended with
+        if (!me.run?.active) {
+            me._run = null
+        }
+
         if (value?.runId !== oldValue?.runId) {
             me.rechecked.clear();
             me.freshRun = me.freshRun?.runId === value?.runId ? me.freshRun : null
@@ -277,8 +296,8 @@ class CreateContainer extends Container {
         me.store.projectEvaluation(value);
         me.applyAsks();
         me.applyLede();
-        me.applyQuietLine();
-        me.publishRun()
+        me.publishRun();
+        me.fireFirstPersistence(Boolean(oldValue))
     }
 
     /**
@@ -299,6 +318,36 @@ class CreateContainer extends Container {
      */
     afterSetProbe(value, oldValue) {
         this.getReference('budget-line')?.set({text: SetupAsks.budgetText(value)})
+    }
+
+    /**
+     * @summary Projects the run, and keeps the keyboard on it: the button that was pressed goes, the other one takes over.
+     * @param {Object|null} value
+     * @param {Object|null} oldValue
+     * @protected
+     */
+    afterSetRun(value, oldValue) {
+        if (oldValue === undefined) return;
+
+        let me      = this,
+            buttons = ['start-button', 'stop-button'].map(name => me.getReference(name)),
+            focused = buttons.find(button => button.containsFocus),
+            next;
+
+        me.applyAsks();
+        me.publishRun();
+
+        // a step that takes minutes says how many have passed, and no step counts for another
+        if (value?.since !== oldValue?.since) {
+            clearInterval(me.minuteTimer);
+            me.minuteTimer = value?.active ? setInterval(() => me.applyAsks(), 60000) : null
+        }
+
+        next = buttons.find(button => !button.hidden);
+
+        if (focused?.hidden && next) {
+            me.promiseUpdate().then(() => next.focus(), () => {})
+        }
     }
 
     /**
@@ -356,7 +405,7 @@ class CreateContainer extends Container {
         me.getReference('served').hidden         = !served;
         me.getReference('docker-gate').hidden    = !gated;
         me.getReference('questions').hidden      = served || gated;
-        me.getReference('lede').hidden           = gated;
+        me.getReference('lede').hidden           = gated || Boolean(me.startState);
         me.getReference('details-toggle').hidden = gated;
         me.getReference('step-list').hidden      = gated || !me.detailsOpen
     }
@@ -377,7 +426,7 @@ class CreateContainer extends Container {
     }
 
     /**
-     * @summary Projects the three question blocks, preset choices, and Start action from the store.
+     * @summary Projects the question blocks, the preset choices and the Start block from the store and the run.
      * @protected
      */
     applyAsks() {
@@ -386,30 +435,21 @@ class CreateContainer extends Container {
 
         if (!store || !me.getReference('ask-token')) return;
 
-        let {token, where, start, startRow} = SetupAsks.describeAsks(store, me.reopened),
-            presets    = me.presets ?? [],
-            presetsCmp = me.getReference('presets'),
-            whereState = SetupAsks.describeWhere(store, presets, me.reopened),
-            list       = me.getReference('step-list'),
-            action     = startRow ? (list.confirmingId === startRow.id ? list.confirmingAction : actionsFor(startRow)[0] ?? null) : null,
-            startState = SetupAsks.describeStart({
-                action,
-                confirmLines    : BLOCK_CONFIRM_LINES,
-                confirming      : Boolean(startRow && list.confirmingId === startRow.id),
-                confirmingAction: list.confirmingAction,
-                done            : store.get('done'),
-                progress        : store.describeProgress(),
-                start,
-                startRow
-            });
+        let {token, where, start} = SetupAsks.describeAsks(store, me.reopened),
+            presets               = me.presets ?? [],
+            presetsCmp            = me.getReference('presets'),
+            running               = Boolean(me.run?.active),
+            whereState            = SetupAsks.describeWhere(store, presets, me.reopened);
 
+        me.applyStart(start === 'open');
         me.applyAskState('token', token);
         me.applyAskState('where', where);
         me.applyAskState('start', start);
         me.applyDockerGate();
 
         me.getReference('credential-line').text = SetupAsks.tokenLine(store.get('plane-credential'));
-        me.getReference('token-change').hidden  = token !== 'answered';
+        // while the steps run an answer stays as it is: the link dims in its place, so nothing below it moves
+        me.getReference('token-change').set({disabled: running, hidden: token !== 'answered'});
 
         if (!me.dockerGate && whereState.placement && !whereState.recommended && !whereState.chosen) {
             me.otherChoicesOpen = true
@@ -424,14 +464,9 @@ class CreateContainer extends Container {
         me.getReference('wake-line').set({hidden: !whereState.wakeNeeded, text: whereState.wakeText});
         me.getReference('read-again-button').hidden  = whereState.readAgainHidden;
         me.getReference('other-choices-toggle').text  = me.otherChoicesOpen ? 'Fewer choices' : 'Other choices';
-        me.getReference('where-change').hidden        = where !== 'answered';
+        me.getReference('where-change').set({disabled: running, hidden: where !== 'answered'});
         presetsCmp.hidden = !me.otherChoicesOpen;
-        presetsCmp.project({placement: whereState.placement, chosen: whereState.chosen, presets});
-
-        me.set({startAction: action, startRow});
-        me.getReference('start-line').text = startState.line;
-        me.getReference('start-help').text = startState.help;
-        me.getReference('start-button').set({hidden: !action, text: startState.buttonText})
+        presetsCmp.project({placement: whereState.placement, chosen: whereState.chosen, presets})
     }
 
     /**
@@ -445,19 +480,34 @@ class CreateContainer extends Container {
     }
 
     /**
-     * @summary Shows the quiet confirmation line and fires `firstPersistence` once when `done` is ok.
+     * @summary Projects the Start block: the steps, where the run stands, and the one action that fits.
+     * @param {Boolean} open True once every question is answered
      * @protected
      */
-    applyQuietLine() {
-        let me               = this,
-            {finished, text} = SetupAsks.describeQuiet(me.store, me.presets);
+    applyStart(open) {
+        let me      = this,
+            list    = me.getReference('step-list'),
+            running = Boolean(me.run?.active),
+            state   = open ? SetupRun.describe({
+                confirming : {action: list.confirmingAction, id: list.confirmingId},
+                evaluation : me.evaluation,
+                run        : me.run,
+                unsettled  : list.freshRunIds ?? []
+            }) : null;
 
-        me.getReference('quiet-line').set({hidden: !finished, text});
+        me.startState = state;
 
-        if (finished && !me.firstPersistenceFired) {
-            me.firstPersistenceFired = true;
-            me.fire('firstPersistence', {density: SetupAsks.countDensity(me.evaluation, me.manualActions), evaluation: me.evaluation})
-        }
+        me.getReference('ask-start').toggleCls('is-finished', state?.action === 'add agent');
+
+        me.getReference('start-title').text = state?.title ?? 'Start your institution';
+        me.getReference('start-line').text  = state?.line  ?? 'Once the questions above are answered, one press starts it.';
+        me.getReference('start-help').text  = state?.help  ?? '';
+        me.getReference('start-button').set({hidden: !state || running, text: state?.button ?? 'Start'});
+        me.getReference('stop-button').set({hidden: !running, text: me.run?.stopping ? 'Stopping…' : 'Stop after this step'});
+        me.getReference('run-progress').set({hidden: !running, max: state?.total ?? 1, value: state?.done ?? 0});
+        me.getReference('run-list').set({current: state?.mark ? {id: state.row.id, mark: state.mark} : null, hidden: !state});
+
+        me.fire('runChange', {finished: state?.action === 'add agent', running})
     }
 
     /**
@@ -467,9 +517,24 @@ class CreateContainer extends Container {
     destroy(...args) {
         let me = this;
 
+        clearInterval(me.minuteTimer);
         me.store?.destroy();
         me.store = null;
         super.destroy(...args)
+    }
+
+    /**
+     * @summary Tells the owner once that the recipe's closing row is ok.
+     * @param {Boolean} finishedHere False when the card's first reading found the setup done already
+     * @protected
+     */
+    fireFirstPersistence(finishedHere) {
+        let me = this;
+
+        if (me.store.get('done')?.status === 'ok' && !me.firstPersistenceFired) {
+            me.firstPersistenceFired = true;
+            me.fire('firstPersistence', {density: SetupAsks.countDensity(me.evaluation, me.manualActions), evaluation: me.evaluation, finishedHere})
+        }
     }
 
     /**
@@ -504,6 +569,7 @@ class CreateContainer extends Container {
 
         super.onConstructed();
         me.store = Neo.create(SetupSteps, {});
+        me.getReference('run-list').store  = me.store;
         me.getReference('step-list').store = me.store
     }
 
@@ -597,14 +663,14 @@ class CreateContainer extends Container {
     }
 
     /**
-     * @summary Publishes the run facts and step progress to the view root's state provider.
+     * @summary Publishes the run facts, the step progress and the chrome's setup line to the view root's state provider.
      * @protected
      */
     publishRun() {
-        let me       = this,
-            provider = me.getStateProvider();
+        let me                        = this,
+            {setupProgress, setupRun} = SetupAsks.describePublishedRun(me.store, me.evaluation, me.manualActions);
 
-        provider?.setData(SetupAsks.describePublishedRun(me.store, me.evaluation, me.manualActions))
+        me.getStateProvider()?.setData({setupProgress: {...setupProgress, text: me.startState?.chrome ?? ''}, setupRun})
     }
 
     /**

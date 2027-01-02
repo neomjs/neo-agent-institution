@@ -53,23 +53,6 @@ class SetupAsks extends Base {
     static CLI_COMMAND = 'node ai/scripts/setup/firstRun.mjs --json'
 
     /**
-     * @summary The Start block's words for a row's action. The action sent is the chip's own verb, so
-     * the block's button asks main for exactly what the row's chip under Details would.
-     * @member {Object} START_VERBS
-     * @static
-     */
-    static START_VERBS = Object.freeze({
-        run                : 'Run next step',
-        're-check'         : 'Check again',
-        'write again'      : 'Write again',
-        'start a fresh run': 'Start a fresh run',
-        retry              : 'Try again',
-        're-read'          : 'Read again',
-        'which plane?'     : 'Which plane?',
-        'open memories'    : 'Open memories'
-    })
-
-    /**
      * @summary Words a byte count as GiB with one decimal; a missing count reads as such.
      * @param {*} bytes
      * @returns {String}
@@ -292,22 +275,24 @@ class SetupAsks extends Base {
     }
 
     /**
-     * @summary Returns the operator-facing reason for one recipe step, translating Docker-stopped
-     * `compose-up` failures into plain words (`Docker isn't running`) while leaving every other
-     * step reason verbatim.
+     * @summary Translates a failure or refusal that means Docker isn't running into plain words, and leaves every
+     * other reason verbatim.
+     * @param {String} [reason='']
+     * @returns {String}
+     */
+    static formatReason(reason='') {
+        return SetupAsks.isDockerUnavailableReason(reason) ? dockerStoppedStepReason : reason
+    }
+
+    /**
+     * @summary Returns the operator-facing reason for one recipe step: only a failed `compose-up` is translated.
      * @param {Object|null} step
      * @returns {String}
      */
     static formatStepReason(step) {
-        if (!step) return '';
+        const reason = step?.reason ?? '';
 
-        const reason = step.reason ?? '';
-
-        if (step.id === 'compose-up' && step.status === 'failed' && SetupAsks.isDockerUnavailableReason(reason)) {
-            return dockerStoppedStepReason
-        }
-
-        return reason
+        return step?.id === 'compose-up' && step.status === 'failed' ? SetupAsks.formatReason(reason) : reason
     }
 
     /**
@@ -322,52 +307,6 @@ class SetupAsks extends Base {
         if (!docker || done?.status === 'ok') return null;
 
         return dockerGates[docker] ?? dockerGates.unreadable
-    }
-
-    /**
-     * @summary Derives the Start block's line, help text, and primary button label from the current step state.
-     * @param {Object} options
-     * @returns {{buttonText: String, help: String, line: String}}
-     */
-    static describeStart({action = null, confirmLines = {}, confirming = false, confirmingAction = null, done = null, progress, start, startRow}) {
-        const
-            line = done?.status === 'ok'
-                ? 'Your institution is running. Add your first agent.'
-                : startRow
-                    ? `${startRow.summary ?? startRow.id} · ${progress.ok} of ${progress.total}`
-                    : start === 'open'
-                        ? `${progress.ok} of ${progress.total} — waiting for the plane`
-                        : 'Two answers, then one action at a time.',
-            help = startRow
-                ? confirming
-                    ? confirmLines[confirmingAction] ?? confirmLines['write again']
-                    : `${startRow.status} · ${SetupAsks.formatStepReason(startRow)}`
-                : '';
-
-        return {
-            buttonText: SetupAsks.START_VERBS[action] ?? action ?? 'Run next step',
-            help,
-            line
-        }
-    }
-
-    /**
-     * @summary Derives the quiet first-persistence confirmation banner state from the `done` and `preset` rows.
-     * @param {Neo.data.Store|null} store
-     * @param {Object[]|null} presets
-     * @returns {{finished: Boolean, text: String}}
-     */
-    static describeQuiet(store, presets) {
-        const
-            done     = store?.get('done'),
-            preset   = store?.get('preset'),
-            table    = presets?.find(row => row.id === preset?.answer),
-            finished = done?.status === 'ok';
-
-        return {
-            finished,
-            text: finished ? `${done.reason}${table ? ` · ${table.id} · ${table.vectorDimension}-dim` : ''} · the set-up card stays in the rail` : ''
-        }
     }
 
     /**
@@ -395,9 +334,9 @@ class SetupAsks extends Base {
     }
 
     /**
-     * @summary The three question blocks' states, from the rows alone: **token** is the plane
-     * credential, **where** the preset with its provider key and desktop-wake consent when required,
-     * **start** the first row that is not ok and waits for nothing. A credential whose main-process
+     * @summary The three blocks' states, from the rows alone: **token** is the plane credential, **where** the preset
+     * with its provider key and desktop-wake consent when required, **start** opens once both are answered
+     * ({@link AgentOS.util.SetupRun} says what it then shows). A credential whose main-process
      * verification settled `invalid` keeps its own block open (`token` or `where`) and holds `start`
      * until replaced, while `unverified` (offline) stays answered. The blocks read in order — the
      * first one not answered is open, the ones before it answered, the ones after it next — and
@@ -405,9 +344,7 @@ class SetupAsks extends Base {
      * open block, and the blocks after it read next until it settles, so one progression is active at a time.
      * @param {Neo.data.Store|null} store The door's projection store
      * @param {String|null} [reopened=null] `token` | `where`
-     * @returns {{token: String, where: String, start: String, startRow: Object|null}} Each state is
-     * `open` · `answered` · `next`; `startRow` is the Start block's row, `null` while the questions
-     * are not done, while a question is being edited, or once nothing is left to run
+     * @returns {{token: String, where: String, start: String}} Each state is `open` · `answered` · `next`
      */
     static describeAsks(store, reopened = null) {
         const
@@ -429,11 +366,6 @@ class SetupAsks extends Base {
         order.forEach((id, index) => {
             states[id] = index < firstOpen ? 'answered' : index === firstOpen ? 'open' : 'next'
         });
-
-        // the Start block's row: not ok, waits for nothing, and not a question the blocks above own
-        states.startRow = states.start === 'open'
-            ? (store?.items ?? []).find(row => row.status !== 'ok' && !row.waitsFor && row.kind !== 'question') ?? null
-            : null;
 
         return states
     }

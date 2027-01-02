@@ -2170,7 +2170,7 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await expect(card.locator('.fm-setup-ask-token')).toHaveClass(/is-open/);
         await expect(card.locator('.fm-setup-ask-where')).toHaveClass(/is-next/);
         await expect(card.locator('.fm-setup-steps'), 'the ledger is folded').toHaveCount(0);
-        await expect(page.locator('.agent-setup-progress')).toHaveText(`${expected.filter(status => status === 'ok').length} of ${expected.length} observed ok · next: preset`);
+        await expect(page.locator('.agent-setup-progress'), 'the chrome says nothing before a step is done').toBeHidden();
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(300);
 
@@ -2272,6 +2272,65 @@ test.describe('FM cockpit — visual baselines (the design-gate scope floor)', (
         await page.waitForTimeout(300);
         expect(await fade(), 'the ledger ends inside the door, light skin: no fade').toEqual({overflows: false, atEnd: true, opacity: '0'});
         await expect(lastRow).toHaveScreenshot('setup-row-last-unfaded-light.png')
+    });
+
+    test('the setup card\'s Start block: what one press does stands beside the button; the running step with its bar, in one column at 720 px; the end in the signal; both skins', async ({page}) => {
+        const run = await pinnedSetupHost({machine: MACHINES.laptop});
+
+        await installPinnedSetupShell(page, run);
+        await bootSettledCockpit(page);
+
+        const
+            card   = page.locator('.agent-plane-setup'),
+            start  = card.locator('.fm-setup-ask-start'),
+            settle = async () => { await page.mouse.move(0, 0); await page.waitForTimeout(400) };
+
+        await expect(card.locator('.fm-setup-ask-token')).toHaveClass(/is-open/, {timeout: 15000});
+        await card.locator('.fm-setup-credential-button').click();
+        await expect(card.locator('.fm-setup-ask-where')).toHaveClass(/is-open/);
+        await card.locator('.fm-setup-use-button').click();
+        await card.locator('.fm-setup-key-button').click();
+        await card.locator('.fm-setup-wake-enable').click();
+        await expect(start).toHaveClass(/is-open/);
+        await page.evaluate(() => document.fonts.ready);
+        await settle();
+
+        // what shows: the sentence, the button and the whole list fit the card, and the list starts beside them
+        const geometry = await page.evaluate(() => {
+            const
+                door = document.querySelector('.fm-setup-create'),
+                line = document.querySelector('.fm-setup-ask-start .fm-setup-ask-line').getBoundingClientRect(),
+                list = document.querySelector('.fm-setup-run').getBoundingClientRect();
+
+            return {beside: list.left >= line.right, inside: list.bottom <= door.getBoundingClientRect().bottom}
+        });
+
+        expect(geometry).toEqual({beside: true, inside: true});
+        await expect(card).toHaveScreenshot('setup-card-start.png');
+
+        let release;
+
+        run.world.recallLands = true;
+        run.world.composeHold = new Promise(resolve => release = resolve);
+        await card.locator('.fm-setup-start-button').click();
+        await expect(start.locator('.fm-setup-run .is-running')).toHaveText(/Docker/);
+        await settle();
+        await expect(card).toHaveScreenshot('setup-card-running.png');
+
+        await page.setViewportSize({width: 720, height: 900});
+        await page.waitForTimeout(300);
+        expect(await page.evaluate(() => { const card = document.querySelector('.agent-plane-setup'); return card.scrollWidth <= card.clientWidth }), 'no horizontal overflow at 720 px').toBe(true);
+        await expect(card).toHaveScreenshot('setup-card-running-720.png');
+        await page.setViewportSize({width: 1280, height: 800});
+
+        await switchToLightSkin(page);
+        await settle();
+        await expect(card).toHaveScreenshot('setup-card-running-light.png');
+
+        release();
+        await expect(start).toHaveClass(/is-finished/, {timeout: 15000});
+        await settle();
+        await expect(card).toHaveScreenshot('setup-card-finished-light.png')
     });
 
     test('the witness row with two exits — re-check is the chip and write again a text link beside it; the first press of write again adds its line under the reason; both skins', async ({page}) => {

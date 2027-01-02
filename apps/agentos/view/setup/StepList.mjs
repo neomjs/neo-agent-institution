@@ -38,15 +38,6 @@ export const CONFIRM_LINES = Object.freeze({
 });
 
 /**
- * @summary The same lines for the door's Start block, naming the block's button instead of the chip.
- * @type {Object}
- */
-export const BLOCK_CONFIRM_LINES = Object.freeze({
-    'write again': 'a second row on the plane is possible · press Write again to write it',
-    [FRESH_RUN]  : 'a fresh run leaves this run\'s record on disk as history, nothing is deleted · press Start a fresh run to start it'
-});
-
-/**
  * @summary The row's actions, from the step's data alone: none while it waits for another step, the
  * exits it names in the recipe's order, otherwise the one its kind and status decide. An empty list
  * means no chip (the exception-only rule).

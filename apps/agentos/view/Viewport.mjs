@@ -128,7 +128,7 @@ class Viewport extends BaseViewport {
                 // Create door from its step rows alone (never from the record) and declared HERE so
                 // the chrome's progress line binds it; leaf-complete by construction, every leaf
                 // null until a recipe evaluation lands
-                setupProgress: {blocking: null, next: null, ok: null, total: null},
+                setupProgress: {blocking: null, next: null, ok: null, text: null, total: null},
                 setupRun     : {dataRoot: null, decisions: null, manualActions: null, planeId: null, preset: null, recipeVersion: null, runId: null},
                 // the Golden Path envelope, same shape of ownership: the cockpit's Golden Path read
                 // writes it, the cockpit's reading panes bind it
@@ -215,22 +215,14 @@ class Viewport extends BaseViewport {
                     switchinstance : 'onSwitchInstance'
                 }
             }, {
-                // the recipe's projected progress IS the shell spec's visible, honest progress line:
-                // `n of m observed ok · next: <step>`, from the step rows only; absent before a run
+                // the setup card's own line for the chrome, so the setup stays visible while the card is hidden;
+                // nothing stands here before a step is done or needs somebody
                 ntype    : 'component',
                 cls      : ['agent-setup-progress'],
                 reference: 'setup-progress',
                 bind     : {
-                    hidden: data => data.setupProgress.total === null,
-                    text  : data => {
-                        const {blocking, next, ok, total} = data.setupProgress;
-
-                        if (total === null) return '';
-
-                        const tail = blocking ? `${blocking} needs attention` : next ? `next: ${next}` : 'complete';
-
-                        return `${ok} of ${total} observed ok · ${tail}`
-                    }
+                    hidden: data => !data.setupProgress.text,
+                    text  : data => data.setupProgress.text ?? ''
                 }
             }, '->', {
                 module   : NightshiftButton,

@@ -58,9 +58,10 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
 
 /**
  * @summary A broker over the pinned Brain on a scripted host. `world` is the script and the log:
- * `commands` (asked for, never run), `rows` (the plane's witness rows), and three switches the plane
- * reads at every call — `recallLands`, `refuseWrite`, and `dropWrite` (the write's acknowledgement
- * never arrives and no row lands).
+ * `commands` (asked for, never run), `composeHold` (a promise `docker compose up` waits for), `rows`
+ * (the plane's witness rows), and four switches the plane
+ * reads at every call — `recallLands`, `refuseWrite`, `dropWrite` (the write's acknowledgement
+ * never arrives and no row lands), and `planeSilent` (the project is up and nothing answers yet).
  * @param {Object}       [options]
  * @param {String}       [options.setupRoot] The setup records' temp directory
  * @param {String}       [options.stateRoot] The host state root, a temp directory
@@ -77,7 +78,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
     const
         real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
         {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
-        world                   = {commands: [], dockerError, dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, openDockerCalls: [], openDockerResult: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
+        world                   = {commands: [], composeHold: null, dockerError, dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, openDockerCalls: [], openDockerResult: null, planeSilent: false, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
         layout                  = real.cli.hostLayout({stateRoot, homeDir}),
         wakeService             = {loaded: false, plistPath: null, running: false},
         envRecordsDir           = () => {
@@ -209,6 +210,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
 
             if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
                 world.commands.push([command, ...args].join(' '));
+                await world.composeHold;
 
                 if (world.failCompose) {
                     throw new Error('docker compose up exited 1: simulated compose failure')
@@ -275,7 +277,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                     // the profile pins its plane: what comes up is the one its layout declares, whatever the run named
                     const answering = served ?? (isUp() ? {id: layout.target.planeId, dataRoot: layout.target.dataRoot} : null);
 
-                    if (!answering) throw new Error(`connect ECONNREFUSED ${new URL(layout.target.endpoint).host}`);
+                    if (!answering || world.planeSilent) throw new Error(`connect ECONNREFUSED ${new URL(layout.target.endpoint).host}`);
 
                     return {status: 'healthy', plane: answering}
                 },

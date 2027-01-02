@@ -1,8 +1,8 @@
-import fs             from 'node:fs/promises';
-import os             from 'node:os';
-import path           from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {randomUUID}   from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import fs                       from 'node:fs/promises';
+import os                       from 'node:os';
+import path                     from 'node:path';
+import {pathToFileURL}          from 'node:url';
 import {
     VALID_VERIFICATION_STATUSES,
     VERIFY_MESSAGES,
@@ -342,6 +342,20 @@ export function validatePackagedSetupRuntime(runtime) {
 }
 
 /**
+ * @summary What a run's steps were shown with: the run, the recipe's version, the target, and every answer as it was
+ * given. Two evaluations with one fingerprint list the same steps over the same input, so a consent to the one holds
+ * for the other. It hashes choices and file paths, never a credential.
+ * @param {Object} evaluation
+ * @param {Object} record
+ * @returns {String}
+ */
+function runFingerprint(evaluation, record) {
+    const answers = record.consents.map(({answer, consentedAt, stepId}) => [stepId, answer, consentedAt]);
+
+    return createHash('sha256').update(JSON.stringify([record.runId, evaluation.recipeVersion, evaluation.target, answers])).digest('hex')
+}
+
+/**
  * @summary The main-process setup broker.
  * @param {Object} options
  * @param {Function} options.isTrustedSender `(event) => Boolean`, the §2.3.4 check.
@@ -642,7 +656,7 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
             evaluation             = await recipe.evaluateRecipe({target, record, observers, presets: presets.presets, now}),
             enriched               = await enrichCredentialSteps({evaluation, freshVerification, presets, record});
 
-        return {runId: record.runId, recordPath, ...enriched}
+        return {runId: record.runId, recordPath, fingerprint: runFingerprint(evaluation, record), ...enriched}
     }
 
     /**
@@ -841,9 +855,11 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
          * the next request and settled by observation, never run again; never a second
          * implementation of the effects here. `newAttempt: true` is the operator's consent to write
          * the witness again: it reaches the orchestration only when the effect's evaluated row lists
-         * a new attempt among its `exits`, and is refused by name anywhere else.
+         * a new attempt among its `exits`, and is refused by name anywhere else. `fingerprint` is the
+         * evaluation's the consent was given on: when an answer, the target or the recipe changed since,
+         * the effect is refused, whoever changed it.
          * @param {Electron.IpcMainInvokeEvent} event
-         * @param {{effectId: String, newAttempt: Boolean}} request
+         * @param {{effectId: String, fingerprint?: String, newAttempt?: Boolean}} request
          * @returns {Promise<Object>} `{ok: true, evaluation}`, or `{ok: false, reason, effectId}`
          */
         async effect(event, request = {}) {
@@ -875,6 +891,10 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         {host, record, recordPath, target} = resolved,
                         layout                             = layoutFor(cli),
                         reported                           = [];
+
+                    if (request.fingerprint !== undefined && request.fingerprint !== evaluation.fingerprint) {
+                        return refuse('steps-changed: an answer or the target changed since this step was shown, so nothing runs', {effectId})
+                    }
 
                     if (newAttempt && !evaluation.steps.find(step => step.effectId === effectId)?.exits?.includes(verify.VERIFY_EXITS.newAttempt)) {
                         const reason = `new-attempt: '${effectId}' does not name a new attempt as its exit, so nothing runs`;

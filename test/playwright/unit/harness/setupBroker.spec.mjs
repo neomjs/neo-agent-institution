@@ -1033,6 +1033,39 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         expect(world.rows.length, 'one witness row, never a second').toBe(1)
     });
 
+    test('an effect runs for what its consent was given on: once an answer changed, the older fingerprint is refused and nothing runs; the same answers keep it from step to step', async () => {
+        const
+            run          = await pinnedSetupHost(),
+            {broker}     = run,
+            recordPath   = await consented(run, null),
+            evaluate     = async () => (await broker.evaluate(trusted, {})).evaluation,
+            shown        = (await evaluate()).fingerprint,
+            afterSecrets = await broker.effect(trusted, {effectId: 'write-secrets', fingerprint: shown});
+
+        expect(shown).toMatch(/^[a-f0-9]{64}$/);
+        expect(rowOf(afterSecrets, 'write-secrets')).toMatchObject({status: 'ok'});
+        expect(afterSecrets.evaluation.fingerprint, 'a step that ran changes no answer').toBe(shown);
+
+        await broker.answer(trusted, {stepId: 'desktop-wake', answer: 'declined'});
+
+        const receipts = receiptsOnDisk(recordPath);
+
+        expect(await broker.effect(trusted, {effectId: 'write-env', fingerprint: shown})).toEqual({
+            effectId: 'write-env',
+            ok      : false,
+            reason  : 'steps-changed: an answer or the target changed since this step was shown, so nothing runs'
+        });
+        expect(receiptsOnDisk(recordPath), 'no receipt moved').toEqual(receipts);
+
+        const {fingerprint} = await evaluate();
+
+        expect(fingerprint).not.toBe(shown);
+        expect(rowOf(await broker.effect(trusted, {effectId: 'write-env', fingerprint}), 'write-env')).toMatchObject({status: 'ok'});
+
+        // another run over the same answers is another consent
+        expect((await broker.evaluate(trusted, {fresh: true})).evaluation.fingerprint).not.toBe(fingerprint)
+    });
+
     test('a report that moved nothing stays a refusal in the orchestration\'s words: a preset the config does not carry writes no file and no receipt', async () => {
         const emptyConfig = path.join(tempDir(), 'configBase.mjs');
 

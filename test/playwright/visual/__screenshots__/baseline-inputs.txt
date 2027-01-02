@@ -6,7 +6,7 @@
 # golden may have been captured at an earlier one.
 
 engine
-    979964b3c61388221df1587aa1671cbe7aaa739c
+    e73f24a6f3b679ab703a87de94f4b175baa3287b
 
 apps/agentos/CARD-CONTRACT.md
     f2c5b97a8a32db9a7180316c8483a7d6776caaf4
@@ -231,7 +231,7 @@ apps/agentos/store/SeatRepositories.mjs
     3bb2013ec2e8d4c58cf28b490d7a7dd1702bb4d3
 
 apps/agentos/store/SetupSteps.mjs
-    d69846fa4524f96008b95498cc29c45a979a9281
+    7dcbc984831774c7a3c45716562977a58d27d974
 
 apps/agentos/store/ViewerWakeFeed.mjs
     2416a3352de08dc4fa72d503913c6450a6f8dab6
@@ -420,7 +420,10 @@ apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
 
 apps/agentos/util/SetupAsks.mjs
-    15ffac2fb8775cb152438f67bd335ef98e42f253
+    d433cb6d21326735f004bb9db035807847c49854
+
+apps/agentos/util/SetupRun.mjs
+    c098f3470c43fe2364221d487b94502d4fe11f6c
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f
@@ -447,10 +450,10 @@ apps/agentos/view/NightshiftButton.mjs
     e2bd5960c49033959a3196712f5904bcdce3b832
 
 apps/agentos/view/Viewport.mjs
-    01117f44f592291970815bac2f365b16db088d13
+    3596e06b5273bfb6a70f9312fc982f85601044b8
 
 apps/agentos/view/ViewportController.mjs
-    ca43c4bce87639bafec025652ef2aff4dc32375f
+    a65af59279520d7a895d102d25f6923352bbe5f2
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -795,19 +798,22 @@ apps/agentos/view/setup/ConnectContainer.mjs
     c34f840252fbeccf3220951e71e1e58f97571e83
 
 apps/agentos/view/setup/CreateContainer.mjs
-    522a29ab9be48b253bcadb1e14b04d9ea37fec65
+    c91dc76eadb7a4c01f72051ee57e3cf0ad8a60b7
 
 apps/agentos/view/setup/CreateController.mjs
-    e1d05b407e2cc80d608a840eff4c87c742b39d64
+    0482dfc6ef5334c0e5581d89008d3b1fb3d6ed83
 
 apps/agentos/view/setup/Panel.mjs
-    cc93139f9e13dd29f9014e741fb6343af2d0cba7
+    9615814d3672cb56a1a64cbd609a4c6db683437c
 
 apps/agentos/view/setup/PresetCardsContainer.mjs
     62afe91df0e43ed0767364ba2e0acecc530005fb
 
+apps/agentos/view/setup/RunList.mjs
+    5f76a0a67e8d45ee3a652cc27931b1972ae42d69
+
 apps/agentos/view/setup/StepList.mjs
-    83c6a92895f14ce73083e1a5e750ce0f9489fae7
+    819bacf4bc2b5897b3c5cdf6feabfb15534a1e2e
 
 apps/agentos/view/system/Container.mjs
     aefa5f32b6526d663c59ed170574a5a038abcd9b
@@ -1008,10 +1014,13 @@ resources/css/src/apps/agentos/home/Container.css
     8cd342191539ac4796d0d4f5769e1a98e0ec79af
 
 resources/css/src/apps/agentos/setup/CreateContainer.css
-    f3cd0907303ae502cdb59b1d9ba269164c1b5a58
+    e79b34668b1ec96a1643fbb4a7aa4883cab1a9e7
 
 resources/css/src/apps/agentos/setup/Panel.css
     ca1ddfbb7207da541bcca10016cad921e90f60e4
+
+resources/css/src/apps/agentos/setup/RunList.css
+    e7cb046cd1a1b45919ff0b8bdc88547868c56268
 
 resources/css/src/apps/agentos/setup/StepList.css
     68faed959998f4ed49dc26ba712353b6eb3f57f9
@@ -1167,7 +1176,7 @@ test/playwright/e2e/agentos/FleetNavFamilyPin.spec.mjs-snapshots/nav-family-ligh
     c1f8b2a9d41c4e1e1d58763eabf5f9487516f379
 
 test/playwright/visual/FleetCockpitVisual.spec.mjs
-    0f373b73fc31ebffde08858e63ef3ced81f17646
+    b01bf1560ed901def973222a256afbf424205947
 
 test/playwright/visual/SystemViewVisual.spec.mjs
     6d5b0c177a1972280c545ecb6fa9cd08de844972
@@ -1608,16 +1617,19 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/seat-model-re
     2ce4444e125eea23fbafe655d2c01be40d850fa4
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-720.png
-    8bb89977c2bca3c010d9b570afef097b1058a959
+    ae50db0971e9511f42784f9bcd595cb114808c1f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-details.png
-    b6e3e8e5f4c3e24736a4c0a073991a73fdf10504
+    22fc8b9fc7a164ba3daf630b7e1cf7985547b39c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create-light.png
-    15b2115833ad2eaca0f737b6a8345b5a4588925c
+    608d65979a9de5b2b8b0e59a8daa1c3ccecd3b2c
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-create.png
-    64328f3c4f6fa641d78854a6a3d4476e20e447d5
+    91b8b9072d17b0809b3ad3c027328cd24339430e
+
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-finished-light.png
+    9b0a82b805a561f2d089204cea3068887cfa337e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer-light.png
     59fbc2ceb77dffafaebbd7953706a4827074ca2f
@@ -1625,14 +1637,26 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fr
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer.png
     423e0edfd39d1c2f2e54f5a02e1aa57b8b53d179
 
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-running-720.png
+    7fb3331264ef6be56382e1ed21ffea92327b3cbc
+
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-running-light.png
+    40f80f6c77eb267a8fd28dc9f2cb64df5fab70b4
+
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-running.png
+    0c6bc772f94fdd79da2298d63a75e721c589ca98
+
+test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-start.png
+    c71dc247ca200cb7706a79a7e1c05794b1c357c9
+
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-fresh-run-confirming.png
-    7c2e40995f6c1c70445493ca0572912abe2e2a16
+    624e7d79ec2bbdfe5fc03f599b84058c2aba06c9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-fresh-run-light.png
-    313d2ca91f95b6f9c4c9ecfd7142638cc943816b
+    e0a6d820514355cfa57004a3a8a61791b1139821
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-fresh-run.png
-    6593a08220b67088882ee7de03a1b065616c214b
+    133860fc2c92d8a1682eee7dc51719ba8de02c88
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-last-unfaded-light.png
     b466ca6063baac5ff955213f0c67d29140b57345
@@ -1641,13 +1665,13 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-las
     ffa1ac08248c75df0b270b8121a6040fd42bd9b9
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two-exits-confirming.png
-    757edbea1803fb16d287a05c5acb31a056d37b0f
+    3c54346d3248a663dcade513a3a8039b46ce5c4f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two-exits-light.png
-    41710fcfd246ea3d141f29baf8f3c523b18e71ed
+    6d3b72fadf8dcfae28a60fb3d843680f8c5a174f
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-row-two-exits.png
-    d54305661411d724679a5cdd612adbaa99bc1989
+    26bcea3dd77b176b444e4e9dd3a2df75592b86ef
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/tasks-pane-240-light.png
     060e7ba8f0189cdbbf4332cab16097ab5ccd138a

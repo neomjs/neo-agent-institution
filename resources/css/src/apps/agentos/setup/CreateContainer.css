@@ -1,10 +1,11 @@
-/* The Create door: three question blocks in one column, every line of a block on one left edge —
-   the title, one sentence, the control row, the help under the control — with a 4 px rhythm inside
-   a block and 16 px between blocks. One block is open; an answered one reads as its one line with a
-   Change link; a next one shows its title and sentence in the dim ink and nothing else. The recipe's
-   ledger and the preset choices are folds. The served path (no vessel) shows the CLI's command in
-   the mono detail role over a field for its JSON. Column widths never come from a stylesheet `flex`
-   on a layout child: the engine writes `flex` inline on every one of them. */
+/* The Create door: two question blocks and the Start block in one column, every line of a block on one
+   left edge — the title, one sentence, the control row, the help under the control — with a 4 px rhythm
+   inside a block and 16 px between blocks. One block is open; an answered one reads as its one line with
+   a Change link; a next one shows its title and sentence in the dim ink and nothing else. The Start
+   block's steps are RunList.css's. The recipe's ledger and the preset choices are folds. The served path
+   (no vessel) shows the CLI's command in the mono detail role over a field for its JSON. Column widths
+   never come from a stylesheet `flex` on a layout child: the engine writes `flex` inline on every one of
+   them. */
 
 /* scroll-fade: begin. The foot fade of a bounded scroll surface: a sticky gradient over its last pixels
    that says the rows continue — only while they do. The surface becomes a scroll-state container, so its
@@ -66,6 +67,8 @@
     }
 
     .fm-setup-ask-controls {
+        --neo-button-margin: 0;
+
         gap       : var(--fm-space-2);
         flex-wrap : wrap;
         margin-top: var(--fm-space-1);
@@ -110,6 +113,10 @@
             color     : var(--fm-ink);
         }
 
+        &[disabled] {
+            opacity: .5;
+        }
+
         .neo-button-glyph,
         .neo-button-text {
             color: inherit;
@@ -119,6 +126,45 @@
     .neo-button.fm-setup-details-toggle {
         align-self: start;
         margin    : var(--fm-space-3) var(--fm-space-3) 0;
+    }
+
+    /* the Start block: what one press does stands beside the sentence and the button, so both fit the card.
+       The last row takes the rest of the list's height, and the lines above keep their rhythm */
+    .fm-setup-ask-start.is-open {
+        display              : grid;
+        grid-template-columns: minmax(0, 46ch) minmax(0, 1fr);
+        grid-template-rows   : repeat(4, auto) 1fr;
+        column-gap           : calc(2 * var(--fm-space-4));
+
+        .fm-setup-run {
+            grid-area: 1 / 2 / -1;
+        }
+
+        @media (max-width: 760px) {
+            display: flex;
+        }
+    }
+
+    /* while the steps run: the bar takes the button's place, and the button that stops it stands at its end */
+    .fm-setup-run-progress {
+        width: 100%;
+    }
+
+    /* the end of the way, in the signal */
+    .fm-setup-ask-start.is-finished .fm-setup-ask-title {
+        color: var(--fm-signal);
+    }
+
+    .neo-button.fm-setup-stop-button {
+        border     : 1px solid var(--fm-line);
+        background : var(--fm-panel-2);
+        color      : var(--fm-ink);
+        font-weight: 500;
+
+        .neo-button-glyph,
+        .neo-button-text {
+            color: inherit;
+        }
     }
 
     /* the preset choices: one grid, as many columns as the width holds, one at the vessel's */
@@ -187,16 +233,6 @@
         .neo-button-text {
             color: inherit;
         }
-    }
-
-    .fm-setup-quiet {
-        margin       : var(--fm-space-3) var(--fm-space-3) 0;
-        padding      : var(--fm-space-2) var(--fm-space-3);
-        border       : 1px solid var(--fm-line-soft);
-        border-radius: 6px;
-        background   : var(--fm-panel-2);
-        font         : var(--fm-text-body);
-        color        : var(--fm-ink);
     }
 
     /* the card-level exit once a read refused and no live row is left: the consent line, then its one button */
