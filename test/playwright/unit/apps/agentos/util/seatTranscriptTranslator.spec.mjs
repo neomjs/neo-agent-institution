@@ -762,6 +762,66 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
         for (const inst of [liveReducer, liveStore, liveTranslator, histReducer, histStore, histTranslator]) inst.destroy()
     });
 
+    test('partial live stream reconciled with a truncated commit keeps the longer text and appends the truncation notice', () => {
+        const
+            fullAnswer  = 'A'.repeat(10009) + 'B'.repeat(10009),
+            halfAnswer  = fullAnswer.slice(0, 10009),
+            preview     = fullAnswer.slice(0, 1024),
+            spilledText = {artifact: '0002-text.txt', bytes: 20018, preview, truncated: true},
+            fullThought = 'T'.repeat(18500),
+            tinyThought = fullThought.slice(0, 120),
+            thoughtPrev = fullThought.slice(0, 512),
+            thoughtObj  = {artifact: '0001-thought.txt', bytes: 18500, preview: thoughtPrev, truncated: true},
+            translator  = Neo.create(SeatTranscriptTranslator, {seatId}),
+            store       = Neo.create(MessagesStore, {}),
+            reducer     = Neo.create(SeatEventReducer, {store});
+
+        // 1. Thought receives only 120 chars (< 512 stored preview) before truncated commit arrives
+        reducer.apply(translator.translateStreamFrame({
+            data : {baseSeq: 0, kind: 'thought', offset: 0, role: null, seatId, sessionId, text: tinyThought, totalLen: tinyThought.length, turn: 1},
+            event: 'chunk', kind: 'seat-stream', seatId
+        }).events);
+        reducer.apply(translator.translateStreamFrame({
+            data : {entries: [{agentId: seatId, kind: 'thought', seq: 1, sessionId, text: thoughtObj, ts: '2027-01-01T12:00:01.000Z', turn: 1}], fromSeq: 1, seatId, sessionId, toSeq: 1},
+            event: 'entries', kind: 'seat-stream', seatId
+        }).events);
+
+        // 2. Answer receives half the chunks (10,009 of 20,018 bytes), stream drops, then truncated commit arrives
+        reducer.apply(translator.translateStreamFrame({
+            data : {baseSeq: 1, kind: 'message', offset: 0, role: 'agent', seatId, sessionId, text: halfAnswer, totalLen: halfAnswer.length, turn: 1},
+            event: 'chunk', kind: 'seat-stream', seatId
+        }).events);
+        reducer.apply(translator.translateStreamFrame({
+            data : {
+                entries  : [
+                    {agentId: seatId, kind: 'message', role: 'agent', seq: 2, sessionId, text: spilledText, ts: '2027-01-01T12:00:02.000Z', turn: 1},
+                    {agentId: seatId, kind: 'turn_end', seq: 3, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:03.000Z', turn: 1}
+                ],
+                fromSeq  : 2,
+                seatId,
+                sessionId,
+                toSeq    : 3
+            },
+            event: 'entries', kind: 'seat-stream', seatId
+        }).events);
+
+        const
+            reconciledThought = store.getAt(0).parts[0].text,
+            reconciledAnswer  = store.getAt(0).parts[1].text;
+
+        // Thought kept longer stored preview (512 > 120) + truncation notice
+        expect(reconciledThought.startsWith(thoughtPrev)).toBe(true);
+        expect(reconciledThought).toContain('Truncated in transcript history');
+        expect(reconciledThought).toContain('18,500 bytes');
+
+        // Answer kept longer live prefix (10,009 > 1,024) + truncation notice
+        expect(reconciledAnswer.startsWith(halfAnswer)).toBe(true);
+        expect(reconciledAnswer).toContain('Truncated in transcript history');
+        expect(reconciledAnswer).toContain('20,018 bytes (19.5 KB)');
+
+        for (const inst of [reducer, store, translator]) inst.destroy()
+    });
+
     test('failed turns always record failed status and concrete reason whether or not the agent already spoke', () => {
         const
             translator = Neo.create(SeatTranscriptTranslator, {seatId}),

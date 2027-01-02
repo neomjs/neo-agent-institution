@@ -135,6 +135,32 @@ class SeatStreamReconciler extends Base {
     }
 
     /**
+     * @summary Resolves the final committed text for a message or thought entry. When the durable
+     * record was truncated, keeps the live stream buffer verbatim only if its UTF-8 byte length
+     * reaches the recorded full size (`bytes`); otherwise shows the longer of live vs stored preview
+     * followed by the plain-word truncation notice.
+     * @param {{bytes: Number|null, text: String, truncated: Boolean}} extracted
+     * @param {{buffer: String}|null}                                  stream
+     * @returns {String}
+     * @protected
+     */
+    resolveCommittedText(extracted, stream) {
+        if (!extracted.truncated) return extracted.text;
+
+        let live = stream?.buffer ?? '';
+
+        if (live.length > 0 && Number.isFinite(extracted.bytes) && extracted.bytes > 0) {
+            let liveBytes = new TextEncoder().encode(live).byteLength;
+
+            if (liveBytes >= extracted.bytes) return live
+        }
+
+        let bestText = live.length >= extracted.text.length ? live : extracted.text;
+
+        return SeatTranscriptFormat.formatTruncatedText({bytes: extracted.bytes, text: bestText})
+    }
+
+    /**
      * @summary Builds the stable lookup key for an open live text/thought stream buffer.
      * @param {Object} criteria
      * @returns {String}
@@ -164,13 +190,11 @@ class SeatStreamReconciler extends Base {
                 turn      : turnState.turn
             }),
             extracted = SeatTranscriptFormat.extractEntryText(entry),
-            finalText = extracted.truncated
-                ? SeatTranscriptFormat.formatTruncatedText({bytes: extracted.bytes, text: extracted.text})
-                : extracted.text,
+            finalText = me.resolveCommittedText(extracted, stream),
             metadata  = SeatTranscriptFormat.buildMessageMetadata(entry);
 
         if (stream) {
-            if (!(extracted.truncated && stream.buffer.length > 0) && finalText !== stream.buffer) {
+            if (finalText !== stream.buffer) {
                 let deltaSpec = me.computeChunkDelta(stream, {incoming: finalText, isReset: true, offset: 0});
 
                 if (deltaSpec) {
@@ -231,12 +255,10 @@ class SeatStreamReconciler extends Base {
                 turn      : turnState.turn
             }),
             extracted = SeatTranscriptFormat.extractEntryText(entry),
-            finalText = extracted.truncated
-                ? SeatTranscriptFormat.formatTruncatedText({bytes: extracted.bytes, text: extracted.text})
-                : extracted.text;
+            finalText = me.resolveCommittedText(extracted, stream);
 
         if (stream) {
-            if (!(extracted.truncated && stream.buffer.length > 0) && finalText !== stream.buffer) {
+            if (finalText !== stream.buffer) {
                 let deltaSpec = me.computeChunkDelta(stream, {incoming: finalText, isReset: true, offset: 0});
 
                 if (deltaSpec) {
