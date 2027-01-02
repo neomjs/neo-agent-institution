@@ -50,11 +50,16 @@ class SeatConversationHistory extends Base {
                 headline: 'Select a seated agent',
                 nextStep: 'Next step: click any agent card in the Fleet panel to open its conversation.'
             },
-            'no-session': {
+            'no-session': extra.needsLogin ? {
+                badge   : 'Sign-in required',
+                detail  : `${displayName} is waiting for authentication before it can accept prompts or start a session. Any draft you type below stays saved.`,
+                headline: `${displayName} is waiting for sign-in`,
+                nextStep: `Next step: sign in to ${displayName} from Agent detail, then send your saved draft.`
+            } : {
                 badge   : 'Waiting for session',
                 detail  : 'The seat is running and connected, with no recorded or active conversation session yet.',
                 headline: `${displayName} has no session yet`,
-                nextStep: 'Next step: start a turn or wait for mail to wake this seat — live messages will appear here automatically.'
+                nextStep: 'Next step: write a message below to start a turn, or wait for mail to wake this seat.'
             },
             stopped: SeatStoppedStatus.buildEmptyCardCopy(record, stoppedOptions),
             'unsupported-protocol': {
@@ -153,9 +158,16 @@ class SeatConversationHistory extends Base {
         provider?.setData({
             ...controller.clearStoppedPatch(),
             ...controller.seatIdentityPatch(record),
-            liveStatus  : typeof bridge?.openSeatStream === 'function' ? 'connecting' : 'idle',
-            loadingOlder: false,
-            streamError : null
+            cancellingTurn        : false,
+            composerNoticeKind    : null,
+            composerNoticeText    : '',
+            liveStatus            : typeof bridge?.openSeatStream === 'function' ? 'connecting' : 'idle',
+            loadingOlder          : false,
+            needsLogin            : controller.isLoginSeat(record),
+            pendingPermissionCount: 0,
+            queuedCount           : 0,
+            streamError           : null,
+            turnRunning           : false
         });
         controller.refreshMessageChrome();
 
@@ -206,6 +218,9 @@ class SeatConversationHistory extends Base {
         if (typeof bridge?.openSeatStream === 'function') {
             controller.openLiveStream({gen, seatId: agentId, sessionId})
         }
+
+        void controller.actions?.refreshPendingPermissions({gen, seatId: agentId});
+        void controller.actions?.checkSeatRuntimeAuth({gen, seatId: agentId})
     }
 }
 

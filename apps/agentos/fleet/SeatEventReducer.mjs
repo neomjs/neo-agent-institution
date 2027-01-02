@@ -128,6 +128,51 @@ class SeatEventReducer extends EventReducer {
     }
 
     /**
+     * @summary Locates an existing `interrupt` part matching `requestId` or `partId` across open
+     * batch drafts and committed store records.
+     * @param {Object}      data
+     * @param {Object}      data.ctx
+     * @param {String|null} [data.partId=null]
+     * @param {String|null} [data.requestId=null]
+     * @returns {{draft: Object, index: Number}|null}
+     * @protected
+     */
+    findInterruptPart({ctx, partId=null, requestId=null}) {
+        let me      = this,
+            {store} = me,
+            matches = part => part?.type === 'interrupt' && (
+                (requestId && part.metadata?.requestId === requestId) ||
+                (partId && part.id === partId)
+            );
+
+        for (const draft of ctx.drafts.values()) {
+            let idx = draft.parts.findIndex(matches);
+
+            if (idx !== -1) return {draft, index: idx}
+        }
+
+        if (!store) return null;
+
+        for (let i = store.count - 1; i >= 0; i--) {
+            let rec   = store.getAt(i),
+                parts = Array.isArray(rec?.parts) ? rec.parts : null,
+                idx   = parts ? parts.findIndex(matches) : -1;
+
+            if (idx !== -1) {
+                let draft = me.getDraft(rec.id, ctx);
+
+                if (draft) {
+                    let draftIdx = draft.parts.findIndex(matches);
+
+                    if (draftIdx !== -1) return {draft, index: draftIdx}
+                }
+            }
+        }
+
+        return null
+    }
+
+    /**
      * @summary Finds the earliest index in {@link #store} holding an assistant record for `prefix`.
      * @param {String} prefix Turn prefix (`${sessionKey}:t${turn}`)
      * @returns {Number}
@@ -148,10 +193,10 @@ class SeatEventReducer extends EventReducer {
     }
 
     /**
-     * @summary Finalizes every still-streaming message and open tool/reasoning part (including
-     * `'waiting'` permission tool calls) in {@link #store} as `'stopped'` when the live seat stops
-     * mid-answer before a durable `turn_end` arrives, matching on-disk `turn_end interrupted`
-     * semantics.
+     * @summary Finalizes every still-streaming message, open tool/reasoning part (including
+     * `'waiting'` permission tool calls), and unresolved permission interrupt in {@link #store} as
+     * `'stopped'` / `'cancelled'` when the live seat stops mid-answer before a durable `turn_end`
+     * arrives, matching on-disk `turn_end interrupted` semantics.
      * @param {Object}      [options={}]
      * @param {String}      [options.stopReason='interrupted'] Recorded stop reason metadata
      * @param {String|null} [options.timestamp=null]           Optional ISO instant for open part end times
@@ -182,6 +227,19 @@ class SeatEventReducer extends EventReducer {
                             ...part,
                             ...(endedAt && part.endedAt == null ? {endedAt} : {}),
                             status: 'stopped'
+                        }
+                    }
+
+                    if (part.type === 'interrupt' && part.resolution == null) {
+                        partsChanged = true;
+                        return {
+                            ...part,
+                            resolution: {
+                                outcome: 'cancelled',
+                                reason : 'seat stopped',
+                                ...(endedAt ? {resolvedAt: endedAt} : {}),
+                                status : 'cancelled'
+                            }
                         }
                     }
 
@@ -329,17 +387,71 @@ class SeatEventReducer extends EventReducer {
     }
 
     /**
-     * @summary Writes or updates a `{type: 'plan', ...}` part on the target assistant message when
-     * an AG-UI `ACTIVITY_SNAPSHOT` with `activityType === 'plan'` arrives.
+     * @summary Merges incoming permission interrupt fields into an existing `interrupt` part in place,
+     * preserving structured `asked` details if the settled entry omitted them.
+     * @param {Object} existing
+     * @param {Object} incoming
+     * @returns {Object}
+     * @protected
+     */
+    mergePermissionPart(existing, incoming) {
+        let prevMeta  = existing?.metadata && typeof existing.metadata === 'object' ? existing.metadata : {},
+            nextMeta  = incoming?.metadata && typeof incoming.metadata === 'object' ? incoming.metadata : {},
+            prevAsked = prevMeta.asked && typeof prevMeta.asked === 'object' ? prevMeta.asked : null,
+            nextAsked = nextMeta.asked && typeof nextMeta.asked === 'object' ? nextMeta.asked : null,
+            mergedAsk = prevAsked || nextAsked
+                ? {
+                    ...(prevAsked || {}),
+                    ...(nextAsked || {}),
+                    command : nextAsked?.command ?? prevAsked?.command ?? null,
+                    details : nextAsked?.details ?? prevAsked?.details ?? null,
+                    paths   : Array.isArray(nextAsked?.paths) && nextAsked.paths.length > 0
+                        ? nextAsked.paths
+                        : (prevAsked?.paths ?? [])
+                }
+                : null;
+
+        return {
+            ...existing,
+            ...incoming,
+            id        : existing.id ?? incoming.id,
+            message   : incoming.message || existing.message,
+            metadata  : {
+                ...prevMeta,
+                ...nextMeta,
+                asked  : mergedAsk,
+                options: Array.isArray(nextMeta.options) && nextMeta.options.length > 0
+                    ? nextMeta.options
+                    : (prevMeta.options ?? [])
+            },
+            resolution: incoming.resolution ?? existing.resolution ?? null,
+            type      : 'interrupt'
+        }
+    }
+
+    /**
+     * @summary Handles AG-UI `ACTIVITY_SNAPSHOT` events for `plan`, live `permission`, and
+     * `permission_resolved` updates without creating duplicate interrupt cards.
      * @param {Object} event AG-UI `ACTIVITY_SNAPSHOT` event
      * @param {Object} ctx   Active batch context
      * @protected
      */
     onActivitySnapshot(event, ctx) {
+        let me = this;
+
+        if (event?.activityType === 'permission') {
+            me.upsertPermissionSnapshot(event, ctx);
+            return
+        }
+
+        if (event?.activityType === 'permission_resolved') {
+            me.resolvePermissionSnapshot(event, ctx);
+            return
+        }
+
         if (event?.activityType !== 'plan') return;
 
-        let me        = this,
-            run       = me.ensureActiveRun(event),
+        let run       = me.ensureActiveRun(event),
             content   = event.content && typeof event.content === 'object' ? event.content : {},
             timestamp = me.formatTimestamp(event.timestamp),
             messageId = event.messageId ?? run.lastAssistantMessageId ?? me.nextId('msg', ctx);
@@ -445,17 +557,65 @@ class SeatEventReducer extends EventReducer {
     }
 
     /**
-     * @summary Adopts any reasoning carrier onto `event.messageId`, marks cancelled turns
-     * `'stopped'`, and reconciles terminal metadata and timestamps.
+     * @summary Adopts any reasoning carrier onto `event.messageId`, reconciles settled permission
+     * interrupts against already-open live interrupt parts in place, marks cancelled turns `'stopped'`,
+     * and reconciles terminal metadata and timestamps.
      * @param {Object} event AG-UI `RUN_FINISHED` event
      * @param {Object} ctx   Active batch context
      * @protected
      */
     onRunFinished(event, ctx) {
-        let me = this;
+        let me        = this,
+            forwarded = event;
 
         me.adoptCarrierForMessage(event, ctx);
-        super.onRunFinished(event, ctx);
+
+        if (event?.outcome?.type === 'interrupt' && Array.isArray(event.outcome.interrupts)) {
+            let remaining = [];
+
+            for (const rawInterrupt of event.outcome.interrupts) {
+                let requestId = rawInterrupt?.metadata?.requestId ?? null,
+                    existing  = me.findInterruptPart({ctx, partId: rawInterrupt?.id ?? null, requestId});
+
+                if (existing) {
+                    let normalized = me.createInterruptPart({ctx, item: rawInterrupt}),
+                        merged     = me.mergePermissionPart(existing.draft.parts[existing.index], normalized);
+
+                    Object.assign(me.clonePartAt(existing.draft, existing.index), merged);
+                    me.backfillCreatedAt(existing.draft, me.formatTimestamp(event?.timestamp))
+                } else if (event.messageId && rawInterrupt?.toolCallId) {
+                    let toolOwner = me.findToolCall(rawInterrupt.toolCallId, ctx);
+
+                    if (toolOwner && toolOwner.draft.id !== event.messageId) {
+                        let target     = me.ensureMessageDraft({
+                                ctx,
+                                defaults : {createdAt: me.formatTimestamp(event?.timestamp), role: 'assistant', status: 'complete'},
+                                messageId: event.messageId
+                            }),
+                            normalized = me.createInterruptPart({ctx, item: rawInterrupt});
+
+                        target.clonedParts.add(normalized);
+                        me.cloneDraftParts(target).push(normalized);
+                        me.backfillCreatedAt(target, me.formatTimestamp(event?.timestamp))
+                    } else {
+                        remaining.push(rawInterrupt)
+                    }
+                } else {
+                    remaining.push(rawInterrupt)
+                }
+            }
+
+            if (remaining.length !== event.outcome.interrupts.length) {
+                forwarded = {
+                    ...event,
+                    outcome: remaining.length > 0
+                        ? {...event.outcome, interrupts: remaining}
+                        : {type: 'success'}
+                }
+            }
+        }
+
+        super.onRunFinished(forwarded, ctx);
 
         let targetDraft = event?.messageId ? me.getDraft(event.messageId, ctx) : null;
 
@@ -481,10 +641,19 @@ class SeatEventReducer extends EventReducer {
                     target        = me.clonePartAt(targetDraft, i);
                     target.status = 'stopped';
                     if (endedAt && target.endedAt == null) target.endedAt = endedAt
+                } else if (part?.type === 'interrupt' && part.resolution == null) {
+                    target            = me.clonePartAt(targetDraft, i);
+                    target.resolution = {
+                        outcome: 'cancelled',
+                        reason : event.outcome.stopReason ?? 'cancelled',
+                        ...(endedAt ? {resolvedAt: endedAt} : {}),
+                        status : 'cancelled'
+                    }
                 }
             }
 
             me.mergeMetadata(targetDraft, {
+                ...(event?.metadata?.cancelledBy ? {cancelledBy: event.metadata.cancelledBy} : {}),
                 interrupted: true,
                 stopReason : event.outcome.stopReason ?? 'cancelled'
             })
@@ -564,6 +733,85 @@ class SeatEventReducer extends EventReducer {
         }
 
         this.backfillCreatedAt(existing.draft, this.formatTimestamp(event.timestamp))
+    }
+
+    /**
+     * @summary Resolves an existing open permission interrupt in place when `permission_resolved`
+     * or an `answerPermission` response arrives ahead of the durable transcript commit.
+     * @param {Object} event AG-UI `ACTIVITY_SNAPSHOT` (`permission_resolved`) event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    resolvePermissionSnapshot(event, ctx) {
+        let me        = this,
+            content   = event?.content,
+            requestId = content?.requestId ?? null;
+
+        if (!requestId || !content?.resolution) return;
+
+        let existing = me.findInterruptPart({ctx, requestId});
+
+        if (!existing) return;
+
+        let merged = me.mergePermissionPart(existing.draft.parts[existing.index], {
+            metadata  : content.asked ? {asked: content.asked, requestId} : {requestId},
+            resolution: content.resolution
+        });
+
+        Object.assign(me.clonePartAt(existing.draft, existing.index), merged)
+    }
+
+    /**
+     * @summary Inserts or updates a live pending permission interrupt on the target assistant message
+     * without duplicating an interrupt that already exists for the same `requestId`.
+     * @param {Object} event AG-UI `ACTIVITY_SNAPSHOT` (`permission`) event
+     * @param {Object} ctx   Active batch context
+     * @protected
+     */
+    upsertPermissionSnapshot(event, ctx) {
+        let me        = this,
+            rawPart   = event?.content;
+
+        if (!rawPart || typeof rawPart !== 'object') return;
+
+        let requestId = rawPart.metadata?.requestId ?? null,
+            partId    = rawPart.id ?? null,
+            existing  = me.findInterruptPart({ctx, partId, requestId}),
+            timestamp = me.formatTimestamp(event.timestamp);
+
+        if (existing) {
+            let current = existing.draft.parts[existing.index];
+
+            // Never regress an already-resolved interrupt back to active from a stale poll
+            if (current.resolution != null && rawPart.resolution == null) return;
+
+            let normalized = me.createInterruptPart({ctx, item: rawPart}),
+                merged     = me.mergePermissionPart(current, normalized);
+
+            Object.assign(me.clonePartAt(existing.draft, existing.index), merged);
+            return
+        }
+
+        let run       = me.ensureActiveRun(event),
+            messageId = event.messageId ?? run.lastAssistantMessageId ?? me.nextId('msg', ctx);
+
+        me.adoptCarrierForMessage({messageId, runId: event.runId}, ctx);
+
+        let draft = me.ensureMessageDraft({
+            ctx,
+            defaults: {createdAt: timestamp, role: 'assistant', status: 'streaming'},
+            messageId
+        });
+
+        run.touchedMessageIds.add(draft.id);
+        if (draft.status === 'streaming') run.openMessageIds.add(draft.id);
+        if (draft.role === 'assistant')   run.lastAssistantMessageId = draft.id;
+        me.backfillCreatedAt(draft, timestamp);
+
+        let part = me.createInterruptPart({ctx, item: rawPart});
+
+        draft.clonedParts.add(part);
+        me.cloneDraftParts(draft).push(part)
     }
 }
 

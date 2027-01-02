@@ -64,6 +64,15 @@ class FleetAgent extends Model {
             name        : 'authMode',
             defaultValue: null
         }, {
+            // true when a running ACP seat is currently waiting for login/authentication; null = unknown
+            name        : 'authRequired',
+            defaultValue: null
+        }, {
+            // count of open ACP permission questions waiting for a person's decision; null/0 hides the card chip
+            name        : 'pendingPermissionCount',
+            type        : 'Integer',
+            defaultValue: null
+        }, {
             name: 'displayName',
             type: 'String'
         }, {

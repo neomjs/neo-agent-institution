@@ -83,6 +83,12 @@ class StateProvider extends Provider {
              */
             activityObservation: {clamped: false, policy: null, reason: null, state: null},
             /**
+             * Per-seat unsent conversation composer drafts (`Map<String, String>`), hosted on the
+             * cockpit provider so drafts survive dock perspective switches and pane rematerialization.
+             * @member {Map<String, String>|null} conversationDrafts=null
+             */
+            conversationDrafts: null,
+            /**
              * The lifecycle owner's cause code while the Brain is not running (`organism-beside-plane`,
              * `plane-refused` or the kind the shell's plane probe told apart — `plane-unreachable`,
              * `plane-credential-refused`, `plane-not-a-plane`, `plane-identity-changed` —, `boot-not-ready`, …),

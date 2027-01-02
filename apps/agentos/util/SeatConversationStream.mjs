@@ -75,7 +75,8 @@ class SeatConversationStream extends Base {
                     liveStatus : 'live',
                     sessionId  : controller.activeSessionId ?? control.sessionId ?? null,
                     streamError: null
-                })
+                });
+                void controller.actions?.refreshPendingPermissions({gen, seatId: expectedSeatId})
             } else if (control.type === 'replaced') {
                 controller.teardownStream();
                 controller.reconnectAttempts = 0;
@@ -109,7 +110,7 @@ class SeatConversationStream extends Base {
 
             store     = controller.getMessageStore();
             cursor    = controller.translator.getCursor();
-            nextPatch = {};
+            nextPatch = controller.actions?.reconcileLiveEvents({control, events, gen, seatId: expectedSeatId}) ?? {};
 
             if (cursor.sessionId && cursor.sessionId !== controller.activeSessionId) {
                 controller.activeSessionId = cursor.sessionId;
@@ -204,6 +205,8 @@ class SeatConversationStream extends Base {
      */
     static teardown(controller) {
         let handle;
+
+        controller.actions?.stopPermissionPoll();
 
         if (controller.reconnectTimer !== null) {
             clearTimeout(controller.reconnectTimer);

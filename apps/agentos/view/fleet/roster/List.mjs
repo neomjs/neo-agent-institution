@@ -134,7 +134,10 @@ class List extends ComponentList {
                 bind     : {rosterState: data => data.gridAdapterState},
                 id       : me.getCardId(record),
                 module   : AgentCard,
-                listeners: {lifecycleIntent: 'onAgentLifecycleIntent'},
+                listeners: {
+                    lifecycleIntent : 'onAgentLifecycleIntent',
+                    openConversation: 'onAgentOpenConversation'
+                },
                 parentId : me.id,
                 record,
                 windowId : me.windowId

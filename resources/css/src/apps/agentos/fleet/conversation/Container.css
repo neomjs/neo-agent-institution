@@ -5,7 +5,7 @@
 .fm-conversation-pane {
     container-name: fm-conversation-pane;
     container-type: inline-size;
-    gap           : var(--fm-space-2);
+    gap           : var(--fm-space-1);
     min-height    : 0;
     min-width     : 0;
     overflow      : hidden;
@@ -28,6 +28,46 @@
     --neo-chat-jump-button-border-color         : var(--fm-line);
     --neo-chat-jump-button-color                : var(--fm-ink);
     --neo-chat-jump-button-shadow               : var(--fm-shadow-overlay);
+    --neo-chat-composer-background-color        : var(--fm-panel);
+    --neo-chat-composer-border                  : 1px solid var(--fm-line);
+    --neo-chat-composer-border-color-focus      : var(--fm-signal);
+    --neo-chat-composer-border-radius           : var(--fm-space-2);
+    --neo-chat-composer-color                   : var(--fm-ink);
+    --neo-chat-composer-field-min-height        : 30px;
+    --neo-chat-composer-field-padding           : 5px 8px;
+    --neo-chat-composer-font-size               : 13px;
+    --neo-chat-composer-gap                     : 6px;
+    --neo-chat-composer-line-height             : 1.4;
+    --neo-chat-composer-max-height              : 136px;
+    --neo-chat-composer-outline-focus           : 2px solid color-mix(in srgb, var(--fm-signal) 35%, transparent);
+    --neo-chat-composer-outline-offset          : 0;
+    --neo-chat-composer-padding                 : 6px 8px;
+    --neo-chat-composer-placeholder-color       : var(--fm-ink-dim);
+    --neo-chat-part-interrupt-accent-color             : var(--fm-state-starting);
+    --neo-chat-part-interrupt-accent-width             : 3px;
+    --neo-chat-part-interrupt-actions-gap              : 6px;
+    --neo-chat-part-interrupt-background-color         : color-mix(in srgb, var(--fm-state-starting) 8%, var(--fm-panel));
+    --neo-chat-part-interrupt-border                   : 1px solid color-mix(in srgb, var(--fm-state-starting) 42%, var(--fm-line));
+    --neo-chat-part-interrupt-border-radius            : var(--fm-space-2);
+    --neo-chat-part-interrupt-code-font-family         : var(--fm-font-mono);
+    --neo-chat-part-interrupt-code-font-size           : 12px;
+    --neo-chat-part-interrupt-color                    : var(--fm-ink);
+    --neo-chat-part-interrupt-details-gap              : 6px;
+    --neo-chat-part-interrupt-gap                      : 6px;
+    --neo-chat-part-interrupt-heading-color            : var(--fm-ink);
+    --neo-chat-part-interrupt-heading-font-size        : 13px;
+    --neo-chat-part-interrupt-heading-font-weight      : 600;
+    --neo-chat-part-interrupt-padding                  : var(--fm-space-2) var(--fm-space-3);
+    --neo-chat-part-interrupt-resolution-background-color: var(--fm-panel-2);
+    --neo-chat-part-interrupt-resolution-border        : 1px solid var(--fm-line-soft);
+    --neo-chat-part-interrupt-resolution-border-radius : var(--fm-chip-radius, 4px);
+    --neo-chat-part-interrupt-resolution-font-size     : 12px;
+    --neo-chat-part-interrupt-resolution-gap           : var(--fm-space-2);
+    --neo-chat-part-interrupt-resolution-label-color   : var(--fm-ink);
+    --neo-chat-part-interrupt-resolution-label-font-weight: 600;
+    --neo-chat-part-interrupt-resolution-padding       : var(--fm-space-2) var(--fm-space-3);
+    --neo-chat-part-interrupt-resolution-time-color    : var(--fm-ink-dim);
+    --neo-chat-part-interrupt-resolution-time-font-size: 11px;
     --neo-chat-part-interrupt-resolved-background-color: var(--fm-panel-2);
     --neo-chat-part-interrupt-resolved-border-color    : var(--fm-line);
     --neo-chat-part-interrupt-resolved-accent-color    : var(--fm-state-ok);
@@ -134,6 +174,27 @@
 
             &::before {
                 background: var(--fm-state-wedged);
+            }
+        }
+
+        &.is-asking,
+        &.is-login {
+            background  : color-mix(in srgb, var(--fm-state-starting) 18%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-starting) 55%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-starting);
+            }
+        }
+
+        &.is-queued {
+            background  : color-mix(in srgb, var(--fm-signal) 15%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-signal) 48%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-signal);
             }
         }
     }
@@ -333,7 +394,7 @@
         background   : var(--fm-ground);
         border       : 1px solid var(--fm-line-soft);
         border-radius: var(--fm-space-2);
-        min-height   : 0;
+        min-height   : 80px;
         min-width    : 0;
         overflow     : hidden;
 
@@ -343,8 +404,10 @@
         }
 
         .neo-chat-message-row {
-            min-width: 0;
-            padding  : var(--fm-space-1) var(--fm-space-2);
+            display       : flex;
+            flex-direction: column;
+            min-width     : 0;
+            padding       : var(--fm-space-1) var(--fm-space-2);
         }
 
         .neo-chat-message-view {
@@ -403,13 +466,283 @@
             }
         }
     }
+
+    .fm-conversation-interrupt {
+        .fm-permission-details {
+            display       : flex;
+            flex-direction: column;
+            gap           : var(--fm-space-2);
+            min-width     : 0;
+        }
+
+        .fm-permission-kind-row {
+            align-items: center;
+            display    : flex;
+            flex-wrap  : wrap;
+            gap        : var(--fm-space-2);
+        }
+
+        .fm-permission-kind-label {
+            color         : var(--fm-ink-dim);
+            font          : var(--fm-text-chrome);
+            letter-spacing: var(--fm-text-chrome-tracking, .08em);
+            text-transform: uppercase;
+        }
+
+        .fm-permission-waiting-since {
+            color      : var(--fm-ink-dim);
+            font       : var(--fm-text-meta);
+            margin-left: auto;
+        }
+
+        .fm-permission-kind-badge {
+            background   : var(--fm-panel-2);
+            border       : 1px solid var(--fm-line);
+            border-radius: var(--fm-chip-radius, 4px);
+            color        : var(--fm-ink);
+            font-family  : var(--fm-font-mono);
+            font-size    : 11px;
+            font-weight  : 600;
+            padding      : 2px 7px;
+        }
+
+        .fm-permission-hidden-warning {
+            background   : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border       : 1px solid color-mix(in srgb, var(--fm-state-wedged) 52%, var(--fm-line));
+            border-left  : 3px solid var(--fm-state-wedged);
+            border-radius: var(--fm-chip-radius, 4px);
+            color        : var(--fm-ink);
+            font         : var(--fm-text-micro);
+            font-weight  : 600;
+            line-height  : 1.4;
+            overflow-wrap: anywhere;
+            padding      : var(--fm-space-2) var(--fm-space-3);
+        }
+
+        .fm-permission-section {
+            display       : flex;
+            flex-direction: column;
+            gap           : var(--fm-space-1);
+            min-width     : 0;
+        }
+
+        .fm-permission-section-head {
+            align-items    : center;
+            display        : flex;
+            flex-wrap      : wrap;
+            gap            : var(--fm-space-2);
+            justify-content: space-between;
+        }
+
+        .fm-permission-section-label {
+            color         : var(--fm-ink-dim);
+            font          : var(--fm-text-chrome);
+            letter-spacing: var(--fm-text-chrome-tracking, .06em);
+            text-transform: uppercase;
+        }
+
+        .fm-permission-expand-btn {
+            background   : var(--fm-panel-2);
+            border       : 1px solid var(--fm-line);
+            border-radius: var(--fm-chip-radius, 4px);
+            color        : var(--fm-ink);
+            cursor       : pointer;
+            font         : var(--fm-text-micro);
+            padding      : 2px 8px;
+
+            &:hover {
+                border-color: var(--fm-signal);
+            }
+
+            &:focus-visible {
+                outline       : 2px solid var(--fm-signal);
+                outline-offset: 1px;
+            }
+        }
+
+        .fm-permission-code {
+            background   : var(--fm-ground);
+            border       : 1px solid var(--fm-line);
+            border-radius: var(--fm-chip-radius, 4px);
+            box-sizing   : border-box;
+            color        : var(--fm-ink);
+            font-family  : var(--fm-font-mono);
+            font-size    : 12px;
+            line-height  : 1.45;
+            margin       : 0;
+            max-height   : 140px;
+            max-width    : 100%;
+            overflow     : auto;
+            overflow-wrap: anywhere;
+            padding      : var(--fm-space-2) var(--fm-space-3);
+            white-space  : pre-wrap;
+            word-break   : break-word;
+
+            &.is-expanded {
+                max-height: none;
+            }
+
+            &:focus-visible {
+                outline       : 2px solid var(--fm-signal);
+                outline-offset: 1px;
+            }
+
+            > code {
+                background: transparent;
+                border    : 0;
+                color     : inherit;
+                padding   : 0;
+            }
+        }
+
+        .fm-permission-paths {
+            background   : var(--fm-ground);
+            border       : 1px solid var(--fm-line);
+            border-radius: var(--fm-chip-radius, 4px);
+            box-sizing   : border-box;
+            color        : var(--fm-ink);
+            font-family  : var(--fm-font-mono);
+            font-size    : 12px;
+            line-height  : 1.45;
+            list-style   : none;
+            margin       : 0;
+            max-height   : 140px;
+            max-width    : 100%;
+            overflow     : auto;
+            padding      : var(--fm-space-2) var(--fm-space-3);
+
+            &.is-expanded {
+                max-height: none;
+            }
+
+            &:focus-visible {
+                outline       : 2px solid var(--fm-signal);
+                outline-offset: 1px;
+            }
+        }
+
+        .fm-permission-path-item {
+            overflow-wrap: anywhere;
+            padding      : 1px 0;
+            word-break   : break-word;
+
+            & + .fm-permission-path-item {
+                border-top : 1px solid var(--fm-line-soft);
+                margin-top : 2px;
+                padding-top: 3px;
+            }
+        }
+
+        .fm-permission-summary-fallback {
+            color        : var(--fm-ink);
+            font         : var(--fm-text-body);
+            margin       : 0;
+            overflow-wrap: anywhere;
+        }
+
+        .fm-permission-feedback {
+            background   : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border       : 1px solid color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line));
+            border-radius: var(--fm-chip-radius, 4px);
+            color        : var(--fm-ink);
+            font         : var(--fm-text-micro);
+            margin       : 0;
+            padding      : var(--fm-space-2);
+        }
+
+        .fm-permission-option-allow_always {
+            background  : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-wedged) 55%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            .neo-button-text {
+                color: var(--fm-ink);
+            }
+        }
+    }
+
+    .fm-conversation-composer-status {
+        align-items  : center;
+        background   : var(--fm-panel-2);
+        border       : 1px solid var(--fm-line-soft);
+        border-left  : 3px solid var(--fm-line);
+        border-radius: var(--fm-chip-radius, 4px);
+        color        : var(--fm-ink);
+        font         : var(--fm-text-micro);
+        gap          : var(--fm-space-2);
+        min-width    : 0;
+        padding      : 4px var(--fm-space-2);
+
+        &.is-kind-warning {
+            background       : color-mix(in srgb, var(--fm-state-starting) 12%, var(--fm-panel));
+            border-color     : color-mix(in srgb, var(--fm-state-starting) 45%, var(--fm-line));
+            border-left-color: var(--fm-state-starting);
+        }
+
+        &.is-kind-asking {
+            background       : color-mix(in srgb, var(--fm-state-starting) 14%, var(--fm-panel));
+            border-color     : color-mix(in srgb, var(--fm-state-starting) 52%, var(--fm-line));
+            border-left-color: var(--fm-state-starting);
+        }
+
+        &.is-kind-queued {
+            background       : color-mix(in srgb, var(--fm-signal) 12%, var(--fm-panel));
+            border-color     : color-mix(in srgb, var(--fm-signal) 45%, var(--fm-line));
+            border-left-color: var(--fm-signal);
+        }
+
+        &.is-kind-error {
+            background       : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border-color     : color-mix(in srgb, var(--fm-state-wedged) 48%, var(--fm-line));
+            border-left-color: var(--fm-state-wedged);
+        }
+
+        .fm-conversation-composer-status-text {
+            color        : var(--fm-ink);
+            min-width    : 0;
+            overflow-wrap: anywhere;
+        }
+
+        .fm-conversation-jump-question {
+            font-size : 11px;
+            margin    : 0;
+            min-height: 24px;
+            padding   : 2px 8px;
+        }
+    }
+
+    .fm-conversation-composer {
+        align-items          : end;
+        grid-template-areas  : "field stop send";
+        grid-template-columns: minmax(0, 1fr) auto auto;
+
+        &.is-blocked {
+            border-style: dashed;
+        }
+
+        .fm-conversation-composer-stop {
+            align-self  : end;
+            background  : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-wedged) 52%, var(--fm-line));
+            color       : var(--fm-ink);
+            flex-shrink : 0;
+            grid-area   : stop;
+            margin      : 0;
+
+            .neo-button-glyph,
+            .neo-button-text {
+                color: var(--fm-ink);
+            }
+        }
+    }
 }
 
 /* Narrow-width regime (360px side-by-side or compact vessel): tighten insets and allow wide user
-   bubbles so every message, tool call, plan, and state card reads cleanly without horizontal scroll. */
+   bubbles so every message, tool call, plan, permission card, composer, and state card reads cleanly
+   without horizontal scroll. */
 @container fm-conversation-pane (max-width: 420px) {
     .fm-conversation-pane {
-        --neo-chat-message-padding      : var(--fm-space-2) var(--fm-space-3);
+        --neo-chat-message-padding       : var(--fm-space-2) var(--fm-space-3);
         --neo-chat-message-user-max-width: 96%;
 
         .fm-conversation-head {
@@ -439,6 +772,23 @@
 
         .fm-conversation-messages .neo-chat-message-row {
             padding: var(--fm-space-1);
+        }
+
+        .fm-conversation-interrupt .neo-chat-part-interrupt-actions {
+            justify-content: stretch;
+
+            .neo-chat-part-interrupt-action {
+                flex: 1 1 auto;
+            }
+        }
+
+        .fm-conversation-composer {
+            gap                  : var(--fm-space-1);
+            grid-template-areas  :
+                "field field field"
+                "files stop send";
+            grid-template-columns: minmax(0, 1fr) auto auto;
+            padding              : 6px;
         }
     }
 }

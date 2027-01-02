@@ -58,8 +58,11 @@ class ConversationMessageView extends MessageView {
          * @reactive
          */
         partModules: {
-            interrupt: {module: ConversationInterrupt},
-            plan     : {module: PlanPartComponent}
+            interrupt: {
+                listeners: {resolve: 'onPermissionResolve'},
+                module   : ConversationInterrupt
+            },
+            plan: {module: PlanPartComponent}
         }
     }
 

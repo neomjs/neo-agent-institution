@@ -1,5 +1,20 @@
 import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 
+const
+    commandKeys              = Object.freeze(['command', 'cmd', 'script']),
+    explicitInvisiblePoints  = new Set([
+        0x00A0, 0x00AD, 0x034F, 0x061C, 0x115F, 0x1160, 0x1680, 0x17B4,
+        0x17B5, 0x180B, 0x180C, 0x180D, 0x180E, 0x2800, 0x3000, 0x3164,
+        0xFEFF, 0xFFA0, 0x1D159
+    ]),
+    pathArrayKeys            = Object.freeze(['paths', 'files', 'targets']),
+    pathScalarKeys           = Object.freeze([
+        'path', 'filePath', 'file_path', 'filepath',
+        'target', 'targetPath', 'source', 'sourcePath',
+        'destination', 'dest', 'cwd', 'dir', 'directory'
+    ]),
+    unicodeHiddenRe          = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+
 /**
  * @summary Pure, stateless normalization and formatting helpers translating Brain ACP transcript
  * fields and stream frames into canonical payloads for {@link AgentOS.util.SeatTranscriptTranslator}
@@ -19,6 +34,38 @@ class SeatTranscriptFormat extends Base {
          * @protected
          */
         className: 'AgentOS.util.SeatTranscriptFormat'
+    }
+
+    /**
+     * @summary Builds the canonical AG-UI interrupt object for one live pending permission request
+     * returned by `listPermissionRequests` or a live `permission_request` stream event.
+     * @param {Object} request
+     * @param {Object} options
+     * @param {String} options.interruptId
+     * @returns {Object}
+     * @static
+     */
+    static buildLivePermissionInterrupt(request, {interruptId}) {
+        let details = SeatTranscriptFormat.normalizePermissionDetails(request),
+            options = SeatTranscriptFormat.normalizePermissionOptions(request?.options);
+
+        return {
+            id        : interruptId,
+            message   : details.summary,
+            metadata  : {
+                asked    : details,
+                options,
+                requestId: SeatTranscriptFormat.nonEmptyString(request?.requestId),
+                seatId   : SeatTranscriptFormat.nonEmptyString(request?.seatId),
+                sessionId: SeatTranscriptFormat.nonEmptyString(request?.sessionId),
+                since    : SeatTranscriptFormat.nonEmptyString(request?.since),
+                timeoutMs: Number.isFinite(request?.timeoutMs) ? request.timeoutMs : null,
+                toolCall : request?.toolCall && typeof request.toolCall === 'object' ? {...request.toolCall} : null
+            },
+            reason    : 'permission',
+            resolution: null,
+            toolCallId: SeatTranscriptFormat.nonEmptyString(request?.toolCallId ?? request?.toolCall?.toolCallId)
+        }
     }
 
     /**
@@ -49,48 +96,65 @@ class SeatTranscriptFormat extends Base {
      * @static
      */
     static buildPermissionInterrupt(entry, {interruptId, toolCall=null, toolCallId=null}) {
+        let details = SeatTranscriptFormat.normalizePermissionDetails(entry);
+
         return {
             id        : interruptId,
-            message   : SeatTranscriptFormat.formatPermissionQuestion(entry),
+            message   : details.summary,
             metadata  : {
-                asked    : entry.asked ?? null,
-                options  : Array.isArray(entry.options)
-                    ? entry.options.map(opt => (opt && typeof opt === 'object' ? {...opt} : opt))
-                    : [],
-                requestId: entry.requestId ?? null,
+                asked    : details,
+                options  : SeatTranscriptFormat.normalizePermissionOptions(entry.options),
+                requestId: SeatTranscriptFormat.nonEmptyString(entry.requestId),
+                seatId   : SeatTranscriptFormat.nonEmptyString(entry.seatId ?? entry.agentId),
+                sessionId: SeatTranscriptFormat.nonEmptyString(entry.sessionId),
+                since    : SeatTranscriptFormat.nonEmptyString(entry.since),
                 toolCall : toolCall ? {...toolCall} : null
             },
-            reason    : entry.reason ?? null,
+            reason    : entry.reason ?? 'permission',
             resolution: SeatTranscriptFormat.buildPermissionResolution(entry),
-            toolCallId: toolCallId ?? null
+            toolCallId: toolCallId ?? SeatTranscriptFormat.nonEmptyString(entry.toolCallId)
         }
     }
 
     /**
-     * @summary Builds a structured resolution payload when a permission entry carries a recorded answer.
+     * @summary Builds a structured resolution payload when a permission entry or answer carries a recorded decision.
      * @param {Object} entry
      * @returns {Object|null}
      * @static
      */
     static buildPermissionResolution(entry) {
-        if (!(entry.outcome || entry.optionId || entry.option || entry.decidedAt || entry.decidedBy)) {
-            return null
-        }
+        if (!entry || typeof entry !== 'object') return null;
+
+        let hasDecision = Boolean(
+            entry.outcome || entry.optionId || entry.option || entry.decidedAt || entry.decidedBy ||
+            (entry.status && ['already-answered', 'answered', 'cancelled', 'gone', 'timed-out'].includes(entry.status))
+        );
+
+        if (!hasDecision) return null;
+
+        let rawOpt     = entry.option && typeof entry.option === 'object' ? entry.option : null,
+            optionId   = SeatTranscriptFormat.nonEmptyString(entry.optionId ?? rawOpt?.optionId),
+            optionName = rawOpt
+                ? SeatTranscriptFormat.revealInvisibleChars(typeof rawOpt.name === 'string' && rawOpt.name.length > 0 ? rawOpt.name : (rawOpt.optionId ?? '')).text
+                : null,
+            outcome    = entry.outcome
+                ?? (entry.status === 'cancelled' || entry.status === 'gone' ? 'cancelled' : (optionId ? 'selected' : 'cancelled'));
 
         return {
             decidedAt : entry.decidedAt ?? null,
-            decidedBy : entry.decidedBy ?? null,
-            option    : entry.option && typeof entry.option === 'object'
+            decidedBy : entry.decidedBy ? SeatTranscriptFormat.revealInvisibleChars(String(entry.decidedBy)).text : null,
+            option    : rawOpt
                 ? {
-                    kind    : entry.option.kind ?? null,
-                    name    : entry.option.name ?? entry.option.optionId ?? null,
-                    optionId: entry.option.optionId ?? null
+                    kind    : SeatTranscriptFormat.trimmedString(rawOpt.kind),
+                    name    : optionName || optionId,
+                    optionId: rawOpt.optionId ?? optionId
                 }
                 : null,
-            optionId  : entry.optionId ?? entry.option?.optionId ?? null,
-            outcome   : entry.outcome ?? null,
-            reason    : entry.reason ?? null,
-            resolvedAt: entry.decidedAt ?? null
+            optionId,
+            outcome,
+            reason    : entry.reason ? SeatTranscriptFormat.revealInvisibleChars(String(entry.reason)).text : null,
+            resolvedAt: entry.resolvedAt ?? entry.decidedAt ?? null,
+            status    : entry.status ?? null
         }
     }
 
@@ -261,16 +325,107 @@ class SeatTranscriptFormat extends Base {
     }
 
     /**
-     * @summary Builds the human-facing question summary for a Brain `permission` transcript entry.
+     * @summary Extracts a command string strictly from structured toolCall fields, never from `title`.
+     * @param {Object|null} toolCall
+     * @returns {String|null}
+     * @static
+     */
+    static extractStructuredCommand(toolCall) {
+        if (!toolCall || typeof toolCall !== 'object') return null;
+
+        let rawInput = toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput)
+                ? toolCall.rawInput
+                : null,
+            sources  = [toolCall, rawInput].filter(Boolean);
+
+        for (const source of sources) {
+            if (Array.isArray(source.argv) && source.argv.length > 0) {
+                let tokens = source.argv.filter(item => typeof item === 'string' && item.length > 0);
+
+                if (tokens.length > 0) return tokens.join(' ')
+            }
+
+            for (const key of commandKeys) {
+                let value = source[key];
+
+                if (typeof value === 'string' && value.length > 0) {
+                    if (Array.isArray(source.args) && source.args.length > 0) {
+                        let args = source.args.filter(item => typeof item === 'string' && item.length > 0);
+
+                        if (args.length > 0) return `${value} ${args.join(' ')}`
+                    }
+
+                    return value
+                }
+
+                if (Array.isArray(value) && value.length > 0) {
+                    let tokens = value.filter(item => typeof item === 'string' && item.length > 0);
+
+                    if (tokens.length > 0) return tokens.join(' ')
+                }
+            }
+        }
+
+        return null
+    }
+
+    /**
+     * @summary Extracts deduplicated target paths strictly from structured `locations` and `rawInput`, never from `title`.
+     * @param {Object|null} toolCall
+     * @returns {String[]}
+     * @static
+     */
+    static extractStructuredPaths(toolCall) {
+        if (!toolCall || typeof toolCall !== 'object') return [];
+
+        let seen   = new Set(),
+            result = [],
+            add    = value => {
+                if (typeof value === 'string' && value.length > 0 && !seen.has(value)) {
+                    seen.add(value);
+                    result.push(value)
+                }
+            };
+
+        if (Array.isArray(toolCall.locations)) {
+            for (const loc of toolCall.locations) {
+                if (typeof loc === 'string') add(loc);
+                else if (loc && typeof loc === 'object') add(loc.path)
+            }
+        }
+
+        let rawInput = toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput)
+                ? toolCall.rawInput
+                : null,
+            sources  = [toolCall, rawInput].filter(Boolean);
+
+        for (const source of sources) {
+            for (const key of pathScalarKeys) {
+                if (typeof source[key] === 'string') add(source[key])
+            }
+
+            for (const key of pathArrayKeys) {
+                if (Array.isArray(source[key])) {
+                    for (const item of source[key]) {
+                        if (typeof item === 'string') add(item);
+                        else if (item && typeof item === 'object') add(item.path)
+                    }
+                }
+            }
+        }
+
+        return result
+    }
+
+    /**
+     * @summary Builds the human-facing question summary for a Brain `permission` transcript entry
+     * strictly from structured `kind`, `command`, `paths`, and `details` (never the agent's `title`).
      * @param {Object} entry
      * @returns {String}
      * @static
      */
     static formatPermissionQuestion(entry) {
-        return SeatTranscriptFormat.trimmedString(entry.asked)
-            ?? SeatTranscriptFormat.trimmedString(entry.asked?.summary)
-            ?? SeatTranscriptFormat.trimmedString(entry.toolCall?.title)
-            ?? 'Permission requested'
+        return SeatTranscriptFormat.normalizePermissionDetails(entry).summary
     }
 
     /**
@@ -323,6 +478,29 @@ class SeatTranscriptFormat extends Base {
     }
 
     /**
+     * @summary Reports whether one Unicode character is an invisible, control, format, bidi-override,
+     * or non-ASCII whitespace code point that must be revealed visibly as `[U+XXXX]`.
+     * @param {String} char Single Unicode scalar
+     * @param {Number} [cp=char.codePointAt(0)] Numeric code point
+     * @returns {Boolean}
+     * @static
+     */
+    static isHiddenCodePoint(char, cp=char.codePointAt(0)) {
+        if (cp === 0x20) return false;
+        if (cp <= 0x1F || (cp >= 0x7F && cp <= 0x9F)) return true;
+        if (cp >= 0x2000 && cp <= 0x200F) return true;
+        if (cp >= 0x2028 && cp <= 0x202F) return true;
+        if (cp >= 0x205F && cp <= 0x206F) return true;
+        if (cp >= 0xFE00 && cp <= 0xFE0F) return true;
+        if (cp >= 0xFFF0 && cp <= 0xFFFF) return true;
+        if (cp >= 0x1D173 && cp <= 0x1D17A) return true;
+        if (cp >= 0xE0000 && cp <= 0xE01EF) return true;
+        if (explicitInvisiblePoints.has(cp)) return true;
+
+        return unicodeHiddenRe.test(char)
+    }
+
+    /**
      * @summary Returns a non-empty string value, or `null` otherwise.
      * @param {*} value
      * @returns {String|null}
@@ -330,6 +508,154 @@ class SeatTranscriptFormat extends Base {
      */
     static nonEmptyString(value) {
         return typeof value === 'string' && value.length > 0 ? value : null
+    }
+
+    /**
+     * @summary Builds normalized structured permission details strictly from `kind`, `command`,
+     * `paths`, and `details` (never consulting untrusted agent `title` or `agentTitle`), revealing
+     * any raw invisible/bidi characters as `[U+XXXX]` without double-escaping existing markers.
+     * @param {Object|null} source Permission entry, request, or interrupt metadata bag
+     * @returns {{command: String|null, details: String|null, hasHiddenCharacters: Boolean, hiddenCodePoints: String[], kind: String, paths: String[], summary: String}}
+     * @static
+     */
+    static normalizePermissionDetails(source) {
+        let asked    = source?.asked && typeof source.asked === 'object' ? source.asked : null,
+            toolCall = source?.toolCall && typeof source.toolCall === 'object' ? source.toolCall : null,
+            hidden   = new Set(),
+            collect  = list => {
+                if (Array.isArray(list)) {
+                    for (const code of list) {
+                        if (typeof code === 'string' && code.trim()) hidden.add(code.trim())
+                    }
+                }
+            },
+            reveal   = text => {
+                let res = SeatTranscriptFormat.revealInvisibleChars(text);
+
+                collect(res.hiddenCodePoints);
+                return res.text
+            };
+
+        collect(asked?.hiddenCodePoints);
+        collect(source?.hiddenCodePoints);
+
+        let rawKind = SeatTranscriptFormat.trimmedString(asked?.kind)
+                ?? SeatTranscriptFormat.trimmedString(source?.kind !== 'permission' ? source?.kind : null)
+                ?? SeatTranscriptFormat.trimmedString(toolCall?.kind)
+                ?? 'action',
+            kind    = reveal(rawKind),
+            rawCmd  = SeatTranscriptFormat.nonEmptyString(asked?.command)
+                ?? SeatTranscriptFormat.nonEmptyString(source?.command)
+                ?? SeatTranscriptFormat.extractStructuredCommand(toolCall),
+            command = rawCmd !== null ? reveal(rawCmd) : null,
+            rawPath = Array.isArray(asked?.paths) && asked.paths.length > 0
+                ? asked.paths
+                : (Array.isArray(source?.paths) && source.paths.length > 0
+                    ? source.paths
+                    : SeatTranscriptFormat.extractStructuredPaths(toolCall)),
+            paths   = rawPath
+                .filter(item => typeof item === 'string' && item.length > 0)
+                .map(item => reveal(item)),
+            rawDet  = SeatTranscriptFormat.nonEmptyString(asked?.details)
+                ?? SeatTranscriptFormat.nonEmptyString(source?.details),
+            details = rawDet !== null ? reveal(rawDet) : null,
+            summary;
+
+        if (command !== null || paths.length > 0) {
+            if (command !== null && paths.length > 0) {
+                summary = `${kind}: ${command} [${paths.join(', ')}]`
+            } else if (command !== null) {
+                summary = `${kind}: ${command}`
+            } else {
+                summary = `${kind}: ${paths.join(', ')}`
+            }
+        } else if (details !== null) {
+            summary = `${kind}: ${details}`
+        } else if (typeof source?.asked === 'string' && source.asked.trim().length > 0) {
+            summary = reveal(source.asked.trim())
+        } else if (typeof asked?.summary === 'string' && asked.summary.trim().length > 0) {
+            summary = reveal(asked.summary.trim())
+        } else {
+            summary = `${kind} (no command or paths provided)`
+        }
+
+        let hiddenCodePoints = [...hidden].sort();
+
+        return {
+            command,
+            details,
+            hasHiddenCharacters: Boolean(asked?.hasHiddenCharacters || source?.hasHiddenCharacters || hiddenCodePoints.length > 0),
+            hiddenCodePoints,
+            kind,
+            paths,
+            summary
+        }
+    }
+
+    /**
+     * @summary Normalizes offered permission options preserving verbatim `optionId`, `kind`, and
+     * revealed `name` (falling back to `optionId` when unnamed).
+     * @param {Object[]|null|undefined} options
+     * @returns {Array<{kind: String|null, name: String, optionId: String}>}
+     * @static
+     */
+    static normalizePermissionOptions(options) {
+        if (!Array.isArray(options)) return [];
+
+        let normalized = [];
+
+        for (const option of options) {
+            if (!option || typeof option !== 'object') continue;
+
+            let optionId = SeatTranscriptFormat.nonEmptyString(option.optionId);
+
+            if (!optionId) continue;
+
+            let rawLabel = SeatTranscriptFormat.nonEmptyString(option.name) ?? SeatTranscriptFormat.nonEmptyString(option.label) ?? optionId;
+
+            normalized.push({
+                kind    : SeatTranscriptFormat.trimmedString(option.kind),
+                name    : SeatTranscriptFormat.revealInvisibleChars(rawLabel).text,
+                optionId
+            })
+        }
+
+        return normalized
+    }
+
+    /**
+     * @summary Replaces every invisible, control, format, bidi-override, and non-ASCII whitespace
+     * character with an explicit `[U+XXXX]` marker while passing printable ASCII (including already
+     * formatted `[U+XXXX]` markers) through untouched so values are never double-escaped.
+     * @param {*} input
+     * @returns {{hiddenCodePoints: String[], text: String}}
+     * @static
+     */
+    static revealInvisibleChars(input) {
+        if (typeof input !== 'string' || input.length === 0) {
+            return {hiddenCodePoints: [], text: ''}
+        }
+
+        let found = new Set(),
+            parts = [];
+
+        for (const char of input) {
+            let cp = char.codePointAt(0);
+
+            if (SeatTranscriptFormat.isHiddenCodePoint(char, cp)) {
+                let label = `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
+
+                found.add(label);
+                parts.push(`[${label}]`)
+            } else {
+                parts.push(char)
+            }
+        }
+
+        return {
+            hiddenCodePoints: [...found].sort(),
+            text            : parts.join('')
+        }
     }
 
     /**

@@ -1,5 +1,6 @@
 import Controller               from '../../../../../node_modules/neo.mjs/src/controller/Component.mjs';
 import HarnessChoice            from '../../../util/HarnessChoice.mjs';
+import SeatConversationActions  from '../../../util/SeatConversationActions.mjs';
 import SeatConversationHistory  from '../../../util/SeatConversationHistory.mjs';
 import SeatConversationStream   from '../../../util/SeatConversationStream.mjs';
 import SeatEventReducer         from '../../../fleet/SeatEventReducer.mjs';
@@ -37,6 +38,12 @@ class ConversationController extends Controller {
         ntype: 'fm-seat-conversation-controller'
     }
 
+    /**
+     * Interactive prompt/cancel/permission coordinator owned by this controller.
+     * @member {AgentOS.util.SeatConversationActions|null} actions=null
+     * @protected
+     */
+    actions = null
     /**
      * @member {String|null} activeSeatId=null
      * @protected
@@ -149,19 +156,27 @@ class ConversationController extends Controller {
         provider.setData({
             ...stoppedState,
             ...me.seatIdentityPatch(record),
-            agentId       : record?.agentId ?? null,
-            canLoadOlder  : false,
-            hasMoreHistory: false,
-            liveStatus    : extra.liveStatus ?? 'idle',
-            loadingHistory: false,
-            loadingOlder  : false,
-            sessionId     : extra.sessionId ?? null,
-            sessionTitle  : null,
-            statusBadge   : copy.badge,
-            statusDetail  : copy.detail,
-            statusHeadline: copy.headline,
-            statusNextStep: copy.nextStep,
-            streamError   : extra.streamError ?? null,
+            agentId               : record?.agentId ?? null,
+            canLoadOlder          : false,
+            cancellingTurn        : false,
+            composerNoticeKind    : extra.composerNoticeKind ?? null,
+            composerNoticeText    : extra.composerNoticeText ?? '',
+            draftText             : record?.agentId ? provider.getDraft(record.agentId) : '',
+            hasMoreHistory        : false,
+            liveStatus            : extra.liveStatus ?? 'idle',
+            loadingHistory        : false,
+            loadingOlder          : false,
+            needsLogin            : viewState !== 'stopped' && Boolean(extra.needsLogin),
+            pendingPermissionCount: 0,
+            queuedCount           : 0,
+            sessionId             : extra.sessionId ?? null,
+            sessionTitle          : null,
+            statusBadge           : copy.badge,
+            statusDetail          : copy.detail,
+            statusHeadline        : copy.headline,
+            statusNextStep        : copy.nextStep,
+            streamError           : extra.streamError ?? null,
+            turnRunning           : false,
             viewState
         })
     }
@@ -215,7 +230,7 @@ class ConversationController extends Controller {
     }
 
     /**
-     * @summary Tears down any active seat stream, timers, translator, and reducer on destroy.
+     * @summary Tears down any active seat stream, timers, actions coordinator, translator, and reducer on destroy.
      * @param {...*} args
      */
     destroy(...args) {
@@ -224,6 +239,8 @@ class ConversationController extends Controller {
         me.generation++;
         me.teardownStream();
         me.observedStoppedAt = null;
+        me.actions?.destroy();
+        me.actions = null;
         me.reducer?.destroy();
         me.reducer = null;
         me.translator?.destroy();
@@ -232,7 +249,7 @@ class ConversationController extends Controller {
     }
 
     /**
-     * @summary Lazily constructs the primary translator and reducer bound to `stores.messages`.
+     * @summary Lazily constructs the primary translator, reducer, and actions coordinator bound to `stores.messages`.
      * @protected
      */
     ensureCollaborators() {
@@ -240,7 +257,8 @@ class ConversationController extends Controller {
             store = me.getMessageStore();
 
         if (!me.translator) me.translator = Neo.create(SeatTranscriptTranslator, {});
-        if (!me.reducer && store) me.reducer = Neo.create(SeatEventReducer, {store})
+        if (!me.reducer && store) me.reducer = Neo.create(SeatEventReducer, {store});
+        if (!me.actions) me.actions = Neo.create(SeatConversationActions, {controller: me})
     }
 
     /**
@@ -312,6 +330,22 @@ class ConversationController extends Controller {
     }
 
     /**
+     * @summary Reports whether `record` indicates the seat is waiting for authentication/login.
+     * @param {Object|null} record
+     * @returns {Boolean}
+     * @protected
+     */
+    isLoginSeat(record) {
+        return Boolean(
+            record && (
+                record.authRequired === true ||
+                record.state === 'login' ||
+                record.loginState?.state === 'login'
+            )
+        )
+    }
+
+    /**
      * @summary Reports whether an HTTP status code is a permanent client refusal rather than a
      * transient disconnect or restart.
      * @param {Number|null|undefined} status
@@ -340,11 +374,19 @@ class ConversationController extends Controller {
      * @returns {Promise<void>}
      */
     async loadSeat(record) {
-        let me    = this,
-            gen   = me.advanceGeneration(),
-            store = me.getMessageStore();
+        let me       = this,
+            gen      = me.advanceGeneration(),
+            store    = me.getMessageStore(),
+            provider = me.getStateProvider(),
+            prevSeat = me.activeSeatId,
+            composer = me.getReference('composer');
 
         me.ensureCollaborators();
+
+        if (prevSeat && composer) {
+            provider?.setDraft(prevSeat, composer.getText())
+        }
+
         me.teardownStream();
 
         me.set({
@@ -368,17 +410,22 @@ class ConversationController extends Controller {
             list.set({followEnd: true, unseenCount: 0})
         }
 
+        let restoredDraft = record?.agentId ? (provider?.getDraft(record.agentId) ?? '') : '';
+
+        me.syncComposerDraft(restoredDraft);
+
         if (!record) return me.applyNonActiveState('no-selection', null);
         if (!me.isAcpSeat(record)) return me.applyNonActiveState('unsupported-protocol', record);
 
-        let provider  = me.getStateProvider(),
-            agentId   = record.agentId,
-            bridge    = me.getBridge(),
-            pageLimit = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
-            stopped   = me.isStoppedSeat(record);
+        let agentId    = record.agentId,
+            bridge     = me.getBridge(),
+            pageLimit  = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
+            stopped    = me.isStoppedSeat(record),
+            needsLogin = !stopped && me.isLoginSeat(record);
 
         if (!bridge || (typeof bridge.readTranscript !== 'function' && typeof bridge.openSeatStream !== 'function')) {
             return me.applyNonActiveState('error', record, {
+                needsLogin,
                 reason: 'The Fleet bridge does not expose seat transcripts or live streams yet.'
             })
         }
@@ -391,14 +438,22 @@ class ConversationController extends Controller {
             ...(stopped ? me.buildStoppedPatch(record) : me.clearStoppedPatch()),
             ...me.seatIdentityPatch(record),
             agentId,
-            canLoadOlder  : false,
-            hasMoreHistory: false,
-            liveStatus    : stopped ? 'idle' : 'connecting',
-            loadingHistory: true,
-            loadingOlder  : false,
-            sessionId     : null,
-            sessionTitle  : null,
-            streamError   : null
+            canLoadOlder          : false,
+            cancellingTurn        : false,
+            composerNoticeKind    : null,
+            composerNoticeText    : '',
+            draftText             : restoredDraft,
+            hasMoreHistory        : false,
+            liveStatus            : stopped ? 'idle' : 'connecting',
+            loadingHistory        : true,
+            loadingOlder          : false,
+            needsLogin,
+            pendingPermissionCount: !stopped && Number.isInteger(record.pendingPermissionCount) ? record.pendingPermissionCount : 0,
+            queuedCount           : 0,
+            sessionId             : null,
+            sessionTitle          : null,
+            streamError           : null,
+            turnRunning           : false
         });
 
         let sessionId    = null,
@@ -438,6 +493,7 @@ class ConversationController extends Controller {
 
             return me.applyNonActiveState('error', record, {
                 liveStatus : 'error',
+                needsLogin,
                 reason     : error?.message || 'Reading the seat transcript failed.',
                 streamError: error?.message || 'Transcript read failed'
             })
@@ -445,20 +501,27 @@ class ConversationController extends Controller {
 
         if (gen !== me.generation || me.isDestroyed) return;
 
-        let currentRecord = me.component?.record?.agentId === agentId ? me.component.record : record;
+        let currentRecord = me.component?.record?.agentId === agentId ? me.component.record : record,
+            lastRecord    = me.getMessageStore()?.last?.() ?? null,
+            turnRunning;
 
-        stopped = me.isStoppedSeat(currentRecord);
+        stopped     = me.isStoppedSeat(currentRecord);
+        needsLogin  = !stopped && me.isLoginSeat(currentRecord);
+        turnRunning = !stopped && lastRecord?.status === 'streaming';
 
         if ((me.getMessageStore()?.count ?? 0) > 0) {
             if (stopped) me.reducer?.interruptOpenMessages({timestamp: me.observedStoppedAt});
 
             provider?.setData({
                 ...(stopped ? me.buildStoppedPatch(currentRecord) : me.clearStoppedPatch()),
+                ...(stopped ? {cancellingTurn: false, pendingPermissionCount: 0, queuedCount: 0} : {}),
                 hasMoreHistory: me.hasMoreHistory,
                 liveStatus    : stopped ? 'idle' : (typeof bridge.openSeatStream === 'function' ? 'connecting' : 'idle'),
                 loadingHistory: false,
+                needsLogin,
                 sessionId     : me.activeSessionId,
                 sessionTitle  : me.translator.sessionTitle ?? sessionTitle,
+                turnRunning,
                 viewState     : 'active'
             })
         } else if (stopped) {
@@ -466,13 +529,83 @@ class ConversationController extends Controller {
         } else {
             me.applyNonActiveState('no-session', currentRecord, {
                 liveStatus: typeof bridge.openSeatStream === 'function' ? 'connecting' : 'idle',
+                needsLogin,
                 sessionId : me.activeSessionId
             })
         }
 
-        if (!stopped && typeof bridge.openSeatStream === 'function') {
-            me.openLiveStream({gen, seatId: agentId, sessionId: me.activeSessionId})
+        if (!stopped) {
+            if (typeof bridge.openSeatStream === 'function') {
+                me.openLiveStream({gen, seatId: agentId, sessionId: me.activeSessionId})
+            }
+
+            void me.actions?.refreshPendingPermissions({gen, seatId: agentId});
+            void me.actions?.checkSeatRuntimeAuth({gen, seatId: agentId})
         }
+    }
+
+    /**
+     * @summary Announces the current blocked-send notice when the user presses Enter on a stopped
+     * or login-waiting seat without discarding their typed draft.
+     */
+    onComposerBlockedSubmit() {
+        let provider = this.getStateProvider();
+
+        if (!provider) return;
+
+        if (!provider.getData('composerStatusText')) {
+            let name = provider.getData('displayName') || this.activeSeatId || 'This seat';
+
+            provider.setData({
+                composerNoticeKind: 'warning',
+                composerNoticeText: `${name} cannot accept prompts right now. Your draft is saved.`
+            })
+        }
+    }
+
+    /**
+     * @summary Persists every composer draft edit into `StateProvider` keyed by the active `agentId`.
+     * @param {Object} data `draftChange` event payload from {@link AgentOS.view.fleet.conversation.Composer}
+     */
+    onComposerDraftChange(data) {
+        if (!this.activeSeatId) return;
+
+        this.getStateProvider()?.setDraft(this.activeSeatId, data?.draft?.text ?? '')
+    }
+
+    /**
+     * @summary Submits the composed text through {@link AgentOS.util.SeatConversationActions#sendPrompt}.
+     * @param {Object} data `send` event payload from {@link AgentOS.view.fleet.conversation.Composer}
+     * @returns {Promise<Object|null>}
+     */
+    onComposerSend(data) {
+        return this.actions?.sendPrompt(data?.text ?? '')
+    }
+
+    /**
+     * @summary Cancels the active turn through {@link AgentOS.util.SeatConversationActions#cancelTurn}.
+     * @returns {Promise<Object|null>}
+     */
+    onComposerStop() {
+        return this.actions?.cancelTurn()
+    }
+
+    /**
+     * @summary Scrolls the message list to the latest turn so an open permission question is visible,
+     * keeping focus off approval buttons.
+     */
+    onJumpToQuestionClick() {
+        this.getReference('message-list')?.scrollToEnd?.()
+    }
+
+    /**
+     * @summary Routes explicit permission option activations from {@link AgentOS.view.fleet.conversation.Interrupt}
+     * to {@link AgentOS.util.SeatConversationActions#answerPermission}.
+     * @param {Object} data `resolve` event payload
+     * @returns {Promise<Object|null>}
+     */
+    onPermissionResolve(data) {
+        return this.actions?.answerPermission(data)
     }
 
     /**
@@ -617,7 +750,16 @@ class ConversationController extends Controller {
             }
 
             if (loading) {
-                provider.setData({...me.buildStoppedPatch(record), ...me.seatIdentityPatch(record), liveStatus: 'idle'});
+                provider.setData({
+                    ...me.buildStoppedPatch(record),
+                    ...me.seatIdentityPatch(record),
+                    cancellingTurn        : false,
+                    liveStatus            : 'idle',
+                    needsLogin            : false,
+                    pendingPermissionCount: 0,
+                    queuedCount           : 0,
+                    turnRunning           : false
+                });
                 return
             }
 
@@ -628,15 +770,21 @@ class ConversationController extends Controller {
                     me.reconnectAttempts = 0;
                     me.reducer?.interruptOpenMessages({
                         timestamp: me.observedStoppedAt
-                    })
+                    });
+                    me.actions?.syncRosterPendingCount(agentId, 0)
                 }
 
                 provider.setData({
                     ...me.buildStoppedPatch(record),
                     ...me.seatIdentityPatch(record),
-                    liveStatus  : 'idle',
-                    loadingOlder: false,
-                    streamError : null
+                    cancellingTurn        : false,
+                    liveStatus            : 'idle',
+                    loadingOlder          : false,
+                    needsLogin            : false,
+                    pendingPermissionCount: 0,
+                    queuedCount           : 0,
+                    streamError           : null,
+                    turnRunning           : false
                 });
                 me.refreshMessageChrome();
                 return
@@ -670,7 +818,10 @@ class ConversationController extends Controller {
             return
         }
 
-        provider.setData(me.seatIdentityPatch(record));
+        provider.setData({
+            ...me.seatIdentityPatch(record),
+            ...(record.authRequired === true ? {needsLogin: true} : record.authRequired === false ? {needsLogin: false} : {})
+        });
         me.refreshMessageChrome()
     }
 
@@ -800,7 +951,21 @@ class ConversationController extends Controller {
     }
 
     /**
-     * @summary Closes any open live stream handle and cancels pending reconnect timers.
+     * @summary Applies `text` to the mounted composer without losing focus or emitting spurious
+     * draft-change loops during seat switches or restored drafts.
+     * @param {String} text
+     */
+    syncComposerDraft(text) {
+        let composer = this.getReference('composer'),
+            nextText = typeof text === 'string' ? text : '';
+
+        if (composer && composer.getText() !== nextText) {
+            composer.draft = {files: [], text: nextText}
+        }
+    }
+
+    /**
+     * @summary Closes any open live stream handle and cancels pending reconnect and permission timers.
      * @protected
      */
     teardownStream() {

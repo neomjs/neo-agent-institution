@@ -199,6 +199,46 @@
     margin-inline-start: 3px; /* keep the 3px halo clear of .fm-card-identity's inline-start clip */
 }
 
+.fm-agent-card .fm-card-asking {
+    align-items   : center;
+    background    : color-mix(in srgb, var(--fm-state-starting) 18%, var(--fm-panel));
+    border        : 1px solid color-mix(in srgb, var(--fm-state-starting) 58%, var(--fm-line));
+    border-radius : 999px;
+    color         : var(--fm-ink);
+    cursor        : pointer;
+    flex          : none;
+    font          : var(--fm-text-micro);
+    font-weight   : 600;
+    gap           : 4px;
+    height        : var(--fm-state-line-row, 16px);
+    line-height   : 1;
+    margin        : 0;
+    min-height    : 0;
+    padding       : 0 7px;
+    white-space   : nowrap;
+
+    .neo-button-glyph {
+        color    : var(--fm-state-starting);
+        font-size: 10px;
+        margin   : 0;
+    }
+
+    .neo-button-text {
+        color    : var(--fm-ink);
+        font-size: 10px;
+        padding  : 0;
+    }
+
+    &:hover {
+        border-color: var(--fm-signal);
+    }
+
+    &:focus-visible {
+        outline       : 2px solid var(--fm-signal);
+        outline-offset: 1px;
+    }
+}
+
 .fm-agent-card {
     /* the visible State line (WCAG 1.4.1). --fm-ink-dim, NEVER a --fm-state-* hue (dot-tuned to the
        3:1 non-text floor). Severity adds WEIGHT + full ink via fm-state-hot — never a hue on the

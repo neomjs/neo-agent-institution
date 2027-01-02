@@ -146,7 +146,7 @@ class SeatTranscriptTranslator extends Base {
         if (!state) {
             me.ensureRunOpen(turnState, events);
             turnState.hasAssistantMessage = true;
-            state = {argsSent: '', ended: false, name, toolCallId};
+            state = {argsSent: '', ended: false, name, toolCallId, turnKey: turnState.key};
             me.openTools.set(toolCallId, state);
 
             events.push({
@@ -172,6 +172,28 @@ class SeatTranscriptTranslator extends Base {
         }
 
         return state
+    }
+
+    /**
+     * @summary Returns the active turn state for `sessionKey`, advancing to `maxTurn + 1` when the
+     * highest previously seen turn has already ended so a live permission arriving before the next
+     * user prompt's SSE frame attaches to the incoming turn instead of a completed one.
+     * @param {String|null} [sessionId=null]
+     * @returns {Object}
+     */
+    getCurrentTurnState(sessionId=null) {
+        let sessionKey = this.resolveSessionKey(sessionId),
+            latest     = null;
+
+        for (const state of this.turnStates.values()) {
+            if (state.sessionKey === sessionKey && (!latest || state.turn > latest.turn)) {
+                latest = state
+            }
+        }
+
+        if (!latest) return this.getTurnState(sessionKey, 1);
+
+        return latest.ended ? this.getTurnState(sessionKey, latest.turn + 1) : latest
     }
 
     /**
@@ -201,6 +223,7 @@ class SeatTranscriptTranslator extends Base {
         if (!state) {
             state = {
                 assistantId        : `${key}:assistant`,
+                ended              : false,
                 hasAssistantMessage: false,
                 key,
                 runId              : key,
@@ -339,6 +362,7 @@ class SeatTranscriptTranslator extends Base {
             case 'plan':         me.translatePlanPayload(entry, turnState, events, {removed: false, timestamp: entry.ts ?? null}); break;
             case 'plan_removed': me.translatePlanPayload(entry, turnState, events, {removed: true, timestamp: entry.ts ?? null}); break;
             case 'turn_end':     me.translateTurnEnd(entry, turnState, events); break;
+            case 'undelivered':  me.translateUndeliveredEntry(entry, sessionKey, events); break;
             case 'session_info':
                 if (typeof entry.title === 'string' && entry.title.trim()) me.sessionTitle = entry.title.trim();
                 break;
@@ -356,6 +380,64 @@ class SeatTranscriptTranslator extends Base {
      */
     translateHistory(entries) {
         return this.translateEntries(entries)
+    }
+
+    /**
+     * @summary Translates one live `permission_request` stream payload or `listPermissionRequests` item
+     * into an AG-UI `ACTIVITY_SNAPSHOT` (`activityType: 'permission'`) event.
+     * @param {Object|null} request
+     * @returns {Object[]}
+     */
+    translateLivePermissionRequest(request) {
+        if (!request || typeof request !== 'object') return [];
+
+        let me          = this,
+            turnState   = Number.isInteger(request.turn) && request.turn >= 0
+                ? me.getTurnState(me.resolveSessionKey(request.sessionId), request.turn)
+                : me.getCurrentTurnState(request.sessionId),
+            requestId   = SeatTranscriptFormat.nonEmptyString(request.requestId),
+            interruptId = `${turnState.key}:permission:${requestId ?? `live-${Date.now()}`}`,
+            events      = [];
+
+        me.ensureRunOpen(turnState, events);
+        turnState.hasAssistantMessage = true;
+
+        events.push({
+            activityType: 'permission',
+            content     : SeatTranscriptFormat.buildLivePermissionInterrupt(request, {interruptId}),
+            messageId   : turnState.assistantId,
+            runId       : turnState.runId,
+            timestamp   : request.since ?? null,
+            type        : 'ACTIVITY_SNAPSHOT'
+        });
+
+        return events
+    }
+
+    /**
+     * @summary Translates one live `permission_resolved` stream payload into an AG-UI
+     * `ACTIVITY_SNAPSHOT` (`activityType: 'permission_resolved'`) event.
+     * @param {Object|null} data
+     * @returns {Object[]}
+     */
+    translateLivePermissionResolved(data) {
+        if (!data || typeof data !== 'object') return [];
+
+        let requestId  = SeatTranscriptFormat.nonEmptyString(data.requestId),
+            resolution = SeatTranscriptFormat.buildPermissionResolution(data);
+
+        if (!requestId || !resolution) return [];
+
+        return [{
+            activityType: 'permission_resolved',
+            content     : {
+                asked    : data.asked ? SeatTranscriptFormat.normalizePermissionDetails(data) : null,
+                requestId,
+                resolution
+            },
+            timestamp   : data.decidedAt ?? null,
+            type        : 'ACTIVITY_SNAPSHOT'
+        }]
     }
 
     /**
@@ -506,6 +588,18 @@ class SeatTranscriptTranslator extends Base {
             case 'plan':
                 return {control: null, events: me.translateLivePlan(data)};
 
+            case 'permission_request':
+                return {
+                    control: {request: data ?? null, type: 'permission_request'},
+                    events : me.translateLivePermissionRequest(data)
+                };
+
+            case 'permission_resolved':
+                return {
+                    control: {resolution: data ?? null, type: 'permission_resolved'},
+                    events : me.translateLivePermissionResolved(data)
+                };
+
             case 'gap':
                 return {control: {from: Number.isInteger(data?.from) ? data.from : me.getCursor().lastSeq + 1, gap: true, type: 'gap'}, events: []};
 
@@ -562,9 +656,17 @@ class SeatTranscriptTranslator extends Base {
             metadata    = {stopReason};
 
         if (entry.interrupted === true || isCancelled) metadata.interrupted = true;
+        if (SeatTranscriptFormat.trimmedString(entry.cancelledBy)) metadata.cancelledBy = SeatTranscriptFormat.trimmedString(entry.cancelledBy);
         if (entry.usage && typeof entry.usage === 'object') metadata.usage = entry.usage;
 
+        turnState.ended   = true;
         turnState.runOpen = false;
+
+        for (const [toolId, toolState] of [...this.openTools.entries()]) {
+            if (toolState.turnKey === turnState.key) {
+                this.openTools.delete(toolId)
+            }
+        }
 
         if (hasError) {
             events.push({
@@ -586,6 +688,34 @@ class SeatTranscriptTranslator extends Base {
             runId    : turnState.runId,
             timestamp: entry.ts ?? null,
             type     : 'RUN_FINISHED'
+        })
+    }
+
+    /**
+     * @summary Translates one durable `kind: 'undelivered'` entry into a `CUSTOM` event so the
+     * live conversation controller can return queued prompt text to the seat's draft.
+     * @param {Object}   entry
+     * @param {String}   sessionKey
+     * @param {Object[]} events
+     * @protected
+     */
+    translateUndeliveredEntry(entry, sessionKey, events) {
+        let extracted = SeatTranscriptFormat.extractEntryText(entry);
+
+        if (!extracted.text) return;
+
+        events.push({
+            name     : 'seat_undelivered_prompt',
+            timestamp: entry.ts ?? null,
+            type     : 'CUSTOM',
+            value    : {
+                author   : SeatTranscriptFormat.trimmedString(entry.author),
+                reason   : SeatTranscriptFormat.trimmedString(entry.reason),
+                seq      : Number.isInteger(entry.seq) ? entry.seq : null,
+                sessionId: sessionKey,
+                source   : SeatTranscriptFormat.trimmedString(entry.source),
+                text     : extracted.text
+            }
         })
     }
 }

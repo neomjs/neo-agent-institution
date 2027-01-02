@@ -38,11 +38,21 @@ class RosterRow extends Base {
                 : row.lifecycle,
             sessionHealth     = SourceHealth.mapFleetSessionHealth(lifecycle, row.sources);
 
+        const
+            authRequired           = typeof row.authRequired === 'boolean'
+                ? row.authRequired
+                : (row.lifecycle?.authRequired === true || row.lifecycle?.state === 'login' ? true : undefined),
+            pendingPermissionCount = Number.isInteger(row.pendingPermissionCount)
+                ? row.pendingPermissionCount
+                : (Number.isInteger(row.pendingPermissions) ? row.pendingPermissions : undefined);
+
         return {
             agentId    : row.id,
             authMode   : row.authMode ?? null,
+            ...(authRequired !== undefined ? {authRequired} : {}),
             avatarUrl  : row.avatarUrl ?? null,
             displayName: row.displayName ?? null,
+            ...(pendingPermissionCount !== undefined ? {pendingPermissionCount} : {}),
             // the resident's MAILBOX identity authority, preserved from the DTO — the registry id
             // is a Fleet key (`vega`), a mailbox subject is an AgentIdentity node id
             // (`@neo-opus-vega`); comparing the wrong kind would never match, or match the wrong

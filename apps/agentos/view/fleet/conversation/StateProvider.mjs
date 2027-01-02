@@ -6,7 +6,9 @@ import Provider      from '../../../../../node_modules/neo.mjs/src/state/Provide
  *
  * Hosts the single authoritative {@link Neo.chat.store.Messages} store (`stores.messages`) bound
  * directly by {@link Neo.chat.MessageList}, alongside reactive view state (selected seat metadata,
- * non-active state copy, stream connection status, and history pagination flags).
+ * per-seat unsent composer drafts, turn/queue/permission/login states, stream connection status,
+ * and history pagination flags). When mounted inside the Fleet cockpit, per-seat drafts also mirror
+ * onto the cockpit provider's `conversationDrafts` map so drafts survive dock perspective switches.
  *
  * @class AgentOS.view.fleet.conversation.StateProvider
  * @extends Neo.state.Provider
@@ -27,8 +29,18 @@ class StateProvider extends Provider {
             agentId: null,
             /** @member {Boolean} canLoadOlder=false */
             canLoadOlder: false,
+            /** @member {Boolean} cancellingTurn=false */
+            cancellingTurn: false,
+            /** @member {String|null} composerNoticeKind=null */
+            composerNoticeKind: null,
+            /** @member {String} composerNoticeText='' */
+            composerNoticeText: '',
             /** @member {String|null} displayName=null */
             displayName: null,
+            /** @member {String} draftText='' */
+            draftText: '',
+            /** @member {Map<String, String>|null} drafts=null */
+            drafts: null,
             /** @member {String|null} harnessLabel=null */
             harnessLabel: null,
             /** @member {String|null} harnessType=null */
@@ -41,6 +53,12 @@ class StateProvider extends Provider {
             loadingHistory: false,
             /** @member {Boolean} loadingOlder=false */
             loadingOlder: false,
+            /** @member {Boolean} needsLogin=false */
+            needsLogin: false,
+            /** @member {Number} pendingPermissionCount=0 */
+            pendingPermissionCount: 0,
+            /** @member {Number} queuedCount=0 */
+            queuedCount: 0,
             /** @member {Boolean} seatStopped=false */
             seatStopped: false,
             /** @member {String|null} sessionId=null */
@@ -73,15 +91,24 @@ class StateProvider extends Provider {
             stoppedSinceTitle: null,
             /** @member {String|null} streamError=null */
             streamError: null,
+            /** @member {Boolean} turnRunning=false */
+            turnRunning: false,
             /** @member {String} viewState='no-selection' */
             viewState: 'no-selection',
             /* Leaf defaults for formula-owned values */
+            canSubmitComposer   : false,
+            composerPlaceholder : 'Write a message…',
+            composerStatusKind  : 'none',
+            composerStatusText  : '',
             headerBadgeLabel    : 'Select agent',
             headerSubtitle      : 'Select an agent in the Fleet roster to view its conversation.',
             headerTitle         : 'Conversation',
             isActive            : false,
             isStopped           : false,
+            showComposer        : false,
+            showComposerStatus  : false,
             showEmptyState      : true,
+            showJumpToQuestion  : false,
             showLoadOlderBtn    : false,
             showOlderIndicator  : false,
             showStartError      : false,
@@ -97,6 +124,92 @@ class StateProvider extends Provider {
          */
         formulas: {
             /**
+             * True when the selected ACP seat is running, authenticated, and ready to accept prompts.
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            canSubmitComposer: data => Boolean(
+                data.agentId &&
+                !data.isStopped &&
+                !data.needsLogin &&
+                (data.viewState === 'active' || data.viewState === 'no-session')
+            ),
+            /**
+             * Contextual placeholder naming the selected seat or explaining why sending waits.
+             * @param {Object} data
+             * @returns {String}
+             */
+            composerPlaceholder: data => {
+                let name = data.displayName || data.agentId || 'this agent';
+
+                if (data.isStopped)   return `Draft saved — start ${name} to send…`;
+                if (data.needsLogin)  return `Draft saved — sign in to ${name} to send…`;
+                if (data.turnRunning) return `Queue a follow-up for ${name}…`;
+                return `Write a message to ${name}…`
+            },
+            /**
+             * Visual tone for the composer status strip (`none` | `info` | `queued` | `asking` | `warning` | `error`).
+             * @param {Object} data
+             * @returns {String}
+             */
+            composerStatusKind: data => {
+                if (data.composerNoticeText)         return data.composerNoticeKind || 'info';
+                if (data.isStopped)                  return 'warning';
+                if (data.needsLogin)                 return 'warning';
+                if (data.cancellingTurn)             return 'info';
+                if (data.pendingPermissionCount > 0) return 'asking';
+                if (data.queuedCount > 0)            return 'queued';
+                if (data.turnRunning)                return 'info';
+                return 'none'
+            },
+            /**
+             * Plain-word guidance or turn/queue/permission status rendered directly above the composer.
+             * @param {Object} data
+             * @returns {String}
+             */
+            composerStatusText: data => {
+                let name = data.displayName || data.agentId || 'This seat';
+
+                if (data.composerNoticeText) return data.composerNoticeText;
+
+                if (data.isStopped) {
+                    return data.showStoppedBar
+                        ? `${name} is stopped — start ${name} above to send. Your draft is saved.`
+                        : `${name} is stopped — start ${name} from the Fleet roster to send. Your draft is saved.`
+                }
+
+                if (data.needsLogin) {
+                    return `${name} is waiting for sign-in — sign in to ${name} before sending. Your draft is saved.`
+                }
+
+                if (data.cancellingTurn) return 'Stopping current turn…';
+
+                if (data.pendingPermissionCount > 0) {
+                    let count  = data.pendingPermissionCount,
+                        queued = data.queuedCount > 0
+                            ? ` (${data.queuedCount} queued)`
+                            : '';
+
+                    return count === 1
+                        ? `Permission question waiting${queued} — review the details above before answering.`
+                        : `${count} permission questions waiting${queued} — review the details above before answering.`
+                }
+
+                if (data.queuedCount > 0) {
+                    let ahead = data.queuedCount;
+
+                    return ahead === 1
+                        ? '1 prompt queued — it will run automatically when the current turn ends.'
+                        : `${ahead} prompts queued — they will run in order when the current turn ends.`
+                }
+
+                if (data.turnRunning) {
+                    return 'Turn in progress — press Stop to cancel it, or write a follow-up to queue.'
+                }
+
+                return ''
+            },
+            /**
              * Concise live/state pill text in the pane header.
              * @param {Object} data
              * @returns {String}
@@ -106,8 +219,23 @@ class StateProvider extends Provider {
                     return data.stoppedEndedByItself ? 'Ended by itself' : 'Stopped'
                 }
 
+                if (data.pendingPermissionCount > 0 && (data.viewState === 'active' || data.viewState === 'no-session')) {
+                    let asking = data.pendingPermissionCount === 1 ? 'Asking' : `Asking (${data.pendingPermissionCount})`;
+
+                    return data.queuedCount > 0 ? `${asking} · ${data.queuedCount} queued` : asking
+                }
+
+                if (data.needsLogin && (data.viewState === 'active' || data.viewState === 'no-session')) {
+                    return 'Sign-in needed'
+                }
+
+                if (data.cancellingTurn && (data.viewState === 'active' || data.viewState === 'no-session')) {
+                    return 'Stopping…'
+                }
+
                 switch (data.viewState) {
                     case 'active':
+                        if (data.queuedCount > 0)               return `Queued (${data.queuedCount})`;
                         if (data.liveStatus === 'live')         return 'Live';
                         if (data.liveStatus === 'reconnecting') return 'Reconnecting';
                         if (data.liveStatus === 'connecting')   return 'Connecting';
@@ -167,11 +295,38 @@ class StateProvider extends Provider {
              */
             isStopped: data => data.viewState === 'stopped' || Boolean(data.seatStopped),
             /**
+             * True when the composer should render (active, no-session, stopped, or error ACP seat).
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            showComposer: data => Boolean(
+                data.agentId &&
+                data.viewState !== 'no-selection' &&
+                data.viewState !== 'unsupported-protocol'
+            ),
+            /**
+             * True when the composer status / guidance banner has content to display.
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            showComposerStatus: data => Boolean(
+                data.agentId &&
+                data.viewState !== 'no-selection' &&
+                data.viewState !== 'unsupported-protocol' &&
+                data.composerStatusText
+            ),
+            /**
              * True when the honest non-active state panel should be visible.
              * @param {Object} data
              * @returns {Boolean}
              */
             showEmptyState: data => data.viewState !== 'active',
+            /**
+             * True when a quick "Jump to question" button should show alongside the status bar.
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            showJumpToQuestion: data => Boolean(data.viewState === 'active' && !data.isStopped && data.pendingPermissionCount > 0),
             /**
              * True when an explicit load-earlier action should surface above a multi-page split turn.
              * @param {Object} data
@@ -242,6 +397,95 @@ class StateProvider extends Provider {
                 module: MessagesStore
             }
         }
+    }
+
+    /**
+     * @summary Clears the saved unsent draft for `seatId`.
+     * @param {String|null} seatId
+     */
+    clearDraft(seatId) {
+        this.setDraft(seatId, '')
+    }
+
+    /**
+     * @summary Returns the saved unsent draft text for `seatId` (empty string when none).
+     * @param {String|null} seatId
+     * @returns {String}
+     */
+    getDraft(seatId) {
+        if (!seatId) return '';
+
+        let map = this.resolveDraftsMap(false);
+
+        return map?.get(seatId) ?? ''
+    }
+
+    /**
+     * @summary Resolves the backing per-seat draft `Map`, preferring the cockpit provider's shared
+     * `conversationDrafts` map when mounted inside the cockpit so drafts survive dock rematerialization.
+     * @param {Boolean} [create=false]
+     * @returns {Map<String, String>|null}
+     * @protected
+     */
+    resolveDraftsMap(create=false) {
+        let me     = this,
+            parent = me.getParent?.();
+
+        for (let current = parent; current; current = current.getParent?.()) {
+            if (current.hasDataProperty?.('conversationDrafts') || current.getData?.('conversationDrafts') !== undefined) {
+                let shared = current.getData('conversationDrafts');
+
+                if (shared instanceof Map) return shared;
+
+                if (create) {
+                    shared = new Map();
+                    current.setData('conversationDrafts', shared);
+                    return shared
+                }
+
+                return null
+            }
+        }
+
+        let local = me.getData('drafts');
+
+        if (local instanceof Map) return local;
+
+        if (create) {
+            local = new Map();
+            me.setData('drafts', local);
+            return local
+        }
+
+        return null
+    }
+
+    /**
+     * @summary Saves or clears the unsent composer draft for `seatId` inside `StateProvider` and
+     * keeps the reactive `draftText` leaf synchronized when `seatId` is the active seat.
+     * @param {String|null} seatId
+     * @param {String}      text
+     */
+    setDraft(seatId, text) {
+        if (!seatId) return;
+
+        let me      = this,
+            nextVal = typeof text === 'string' ? text : '',
+            map     = me.resolveDraftsMap(true);
+
+        if (nextVal.length > 0) {
+            map.set(seatId, nextVal)
+        } else {
+            map.delete(seatId)
+        }
+
+        let patch = {drafts: new Map(map)};
+
+        if (me.getData('agentId') === seatId) {
+            patch.draftText = nextVal
+        }
+
+        me.setData(patch)
     }
 }
 

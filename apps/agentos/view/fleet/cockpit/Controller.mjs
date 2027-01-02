@@ -235,6 +235,28 @@ class Controller extends FleetBatchController {
     }
 
     /**
+     * @summary Selects `agentId` in the roster and switches directly to the Conversation dock tab
+     * (without covering the layout with the detail rail) when clicking a card's Asking indicator.
+     * @param {Object} data `{agentId}`
+     */
+    onAgentOpenConversation(data) {
+        let agentId = data?.agentId ?? null,
+            record  = agentId ? this.resolveFleetRosterStore()?.get(agentId) : null;
+
+        if (!record) return;
+
+        let list   = this.getReference('fleet-grid')?.getReference('roster-list'),
+            itemId = list?.getItemId?.(list.getRecordId?.(record));
+
+        if (itemId) {
+            list.selectionModel?.select?.(itemId)
+        }
+
+        this.applySelection(record, {syncDock: false});
+        CockpitPerspectives.activatePane(this.component, 'conversation')
+    }
+
+    /**
      * @summary Drill into a resident (or clear when `agentId` is null): resolve the record from the
      * provider-owned store and seat it through the view's ONE selection-write site.
      * @param {Object} data The `agentSelect` payload `{agentId}`.
