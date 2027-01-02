@@ -1,7 +1,7 @@
 import {readFileSync, rmSync, writeFileSync}                             from 'node:fs';
 import path                                                              from 'node:path';
 import {expect, readSetupRun, test}                                      from '../../fixtures.mjs';
-import {MACHINES, hostChanges, installPinnedSetupShell, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
+import {MACHINES, TRUSTED, hostChanges, installPinnedSetupShell, pinnedSetupHost} from '../../fixture/pinnedSetupHost.mjs';
 import {RECIPE_STEPS}                                                    from '../../../../node_modules/neo-agent-brain/ai/services/fleet/firstRunRecipe.mjs';
 
 // the rows are the recipe's own: how many there are and where one stands is the Brain's to state
@@ -23,11 +23,15 @@ const
 test.describe('AgentOS first run — the setup card projects the recipe inline, never as a gate', () => {
     test.setTimeout(120000);
 
-    let run;
+    // what the plane broker answers when the finished setup connects this app, and what it was handed
+    let connectReply, connects, run;
 
     test.beforeEach(async ({page}) => {
+        connectReply = {ok: true, reason: null, relaunching: false};
+        connects     = [];
+
         // a 32 GiB laptop under other use: the hosted preset is recommended, the two local ones are refused
-        run = await pinnedSetupHost({machine: MACHINES.laptop});
+        run = await pinnedSetupHost({connectPlane: async request => { connects.push(request); return connectReply }, machine: MACHINES.laptop});
         await installPinnedSetupShell(page, run)
     });
 
@@ -162,7 +166,8 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(row('write-secrets').locator('.fm-setup-step-reason'), 'the ledger agrees').toHaveText('observed; matches the accepted receipt');
         release();
 
-        // the end stays until the person leaves it, and its one button opens the cockpit's Add Agent pane
+        // the end stays until the person leaves it. Its one button connects this app, with the token the sentence names, and
+        // opens the cockpit's Add Agent pane
         await expect(start.locator('.fm-setup-ask-title')).toHaveText('Your institution is running');
         await expect(start.locator('.fm-setup-run .is-done')).toHaveCount(STEPS);
         await expect(progress).toHaveText(`Setup · ${STEPS} of ${STEPS} steps done`);
@@ -170,9 +175,12 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(row('served-plane'), 'the plane that came up is the run\'s own').toHaveClass(/is-ok/);
         expect(await page.evaluate(() => /ghp_|glpat-|fixture-key/.test(document.body.innerHTML)), 'no credential string in the DOM').toBe(false);
 
+        await expect(start.locator('.fm-setup-ask-line')).toContainText('It uses the GitHub token you gave the setup');
+        expect(connects, 'nothing connects by itself').toEqual([]);
         await card.locator('.fm-setup-start-button').press('Enter');
         await expect(card).toBeHidden();
         await expect(page.locator('.fm-add-agent-form, .agent-add-agent-form').first()).toBeVisible();
+        expect(connects.map(({planeBase, route}) => ({planeBase, route}))).toEqual([{planeBase: run.profile.endpoint, route: '/fleet/add-agent'}]);
 
         const calls = await page.evaluate(() => window.__neoShellCalls);
 
@@ -185,6 +193,34 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
 
         // the completed run's density on the mounted provider: four non-optional answered questions and six consented effects
         expect(await readSetupRun(page)).toMatchObject({decisions: 4 + RECIPE_STEPS.filter(step => step.kind === 'effect').length, manualActions: 0, preset: 'hosted', planeId: run.profile.planeId, dataRoot: run.profile.dataRoot})
+    });
+
+    test('a finished setup that can\'t connect this app says why, keeps the keyboard, and its next press leads to Connect', async ({page}) => {
+        connectReply = {ok: false, reason: 'unreachable', relaunching: false};
+        run.world.recallLands = true;
+
+        await run.broker.credential(TRUSTED, {stepId: 'plane-credential'});
+        await run.broker.answer(TRUSTED, {stepId: 'preset', answer: 'hosted'});
+        await run.broker.credential(TRUSTED, {stepId: 'provider-key'});
+        await run.broker.answer(TRUSTED, {stepId: 'desktop-wake', answer: 'enabled'});
+        await page.goto('/apps/agentos/index.html');
+
+        const card = page.locator('.agent-plane-setup'), button = card.locator('.fm-setup-start-button');
+
+        await button.press('Enter', {timeout: 60000});
+        await expect(button).toHaveText('Connect and add your first agent', {timeout: 30000});
+        await button.press('Enter');
+        await expect(card.locator('.fm-setup-ask-start .fm-setup-ask-line')).toHaveText('This app is not connected to it yet. It did not answer.');
+        await expect(button).toBeFocused();
+        await button.press('Enter');
+        await expect(card.locator('.fm-setup-connect')).toBeVisible();
+        expect(connects, 'one press, one try').toHaveLength(1)
+    });
+
+    test('a shell that started again after it connected opens on the cockpit\'s Add Agent pane', async ({page}) => {
+        await page.goto('/apps/agentos/index.html#/fleet/add-agent');
+        await expect(page.locator('.fm-add-agent-form, .agent-add-agent-form').first()).toBeVisible({timeout: 60000});
+        await expect(page.locator('.agent-shell a[href="#/fleet"]')).toHaveAttribute('aria-selected', 'true')
     });
 
     test('a witness that does not land has a way out through the card: a waiting row says what it waits for, re-check searches and writes nothing, write again asks once where a second row is possible, and the run reaches done over one row', async ({page}) => {

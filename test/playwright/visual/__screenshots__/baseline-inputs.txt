@@ -423,7 +423,7 @@ apps/agentos/util/SetupAsks.mjs
     d433cb6d21326735f004bb9db035807847c49854
 
 apps/agentos/util/SetupRun.mjs
-    c098f3470c43fe2364221d487b94502d4fe11f6c
+    8273f24f3beed618026b0b62113b4df8b3208bea
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f
@@ -453,7 +453,7 @@ apps/agentos/view/Viewport.mjs
     3596e06b5273bfb6a70f9312fc982f85601044b8
 
 apps/agentos/view/ViewportController.mjs
-    a65af59279520d7a895d102d25f6923352bbe5f2
+    3dd5031028af44701f1426bd1b635589b690123a
 
 apps/agentos/view/accounts/Controller.mjs
     05c14bcda560d8f32b9495556ff99f8f3e4842bc
@@ -798,13 +798,13 @@ apps/agentos/view/setup/ConnectContainer.mjs
     c34f840252fbeccf3220951e71e1e58f97571e83
 
 apps/agentos/view/setup/CreateContainer.mjs
-    c91dc76eadb7a4c01f72051ee57e3cf0ad8a60b7
+    00877579a60fe8e89727fe878d39c939a49668e5
 
 apps/agentos/view/setup/CreateController.mjs
-    0482dfc6ef5334c0e5581d89008d3b1fb3d6ed83
+    257f4da9d905599c0ef8c314a8e7202e64801d97
 
 apps/agentos/view/setup/Panel.mjs
-    9615814d3672cb56a1a64cbd609a4c6db683437c
+    129eab67729baf0251b6f445871cd68c1be56e28
 
 apps/agentos/view/setup/PresetCardsContainer.mjs
     62afe91df0e43ed0767364ba2e0acecc530005fb
@@ -1629,7 +1629,7 @@ test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-cr
     91b8b9072d17b0809b3ad3c027328cd24339430e
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-finished-light.png
-    9b0a82b805a561f2d089204cea3068887cfa337e
+    e0a591b1c0c690c5f80ad32b2255ab42bcad4f85
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/setup-card-fresh-run-offer-light.png
     59fbc2ceb77dffafaebbd7953706a4827074ca2f

@@ -4,6 +4,37 @@
 
 export const BRAIN_STATES = Object.freeze(['running', 'degraded', 'stopped']);
 
+/**
+ * The start argument that names the cockpit's first route. Only a relaunch of this shell sets it.
+ * @type {String}
+ */
+const START_ROUTE_ARGUMENT = '--cockpit-route=';
+
+/**
+ * @summary The arguments a relaunch starts the shell with: the ones it runs with, without the route of an earlier
+ * relaunch, and the route this one names.
+ * @param {String[]} argv `process.argv`
+ * @param {String|null} [route=null]
+ * @returns {String[]}
+ */
+export function relaunchArguments(argv, route = null) {
+    return [
+        ...argv.slice(1).filter(argument => !argument.startsWith(START_ROUTE_ARGUMENT)),
+        ...(route ? [START_ROUTE_ARGUMENT + route] : [])
+    ]
+}
+
+/**
+ * @summary The URL hash the first cockpit window opens with, or an empty string for its first page.
+ * @param {String[]} argv `process.argv`
+ * @returns {String}
+ */
+export function startRouteHash(argv) {
+    const route = argv.find(argument => argument.startsWith(START_ROUTE_ARGUMENT))?.slice(START_ROUTE_ARGUMENT.length) ?? '';
+
+    return /^(\/[a-z-]+)+$/.test(route) ? `#${route}` : ''
+}
+
 const brainStates = new Set(BRAIN_STATES);
 
 // Severity encodes the supersession rule: an owned-child fault outranks every window-scoped or

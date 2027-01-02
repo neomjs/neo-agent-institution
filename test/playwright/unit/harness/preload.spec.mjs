@@ -149,7 +149,7 @@ test.describe('Electron harness preload capability', () => {
         const
             {exposed, invokes} = await loadPreload(),
             request            = {method: 'listAgents', params: {}},
-            expectedShellKeys  = ['attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
+            expectedShellKeys  = ['attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane', 'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus', 'setupAnswer', 'setupConnect', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe', 'shellVersion', 'subscribeFleetEvents', 'verifyPlane'],
             mainSource         = await readFile(mainPath, 'utf8'),
             smokeKeys          = mainSource.match(/expectedShellKeys\s*=\s*\[([^\]]+)\]/);
 

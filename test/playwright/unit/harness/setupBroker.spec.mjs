@@ -195,8 +195,8 @@ function createBroker({modules, packaged = true, prompt = async () => null, open
 }
 
 test.describe('harness/setupBroker — the main-process handlers behind the setup card', () => {
-    test('the channel table and the module table are the preload\'s seven keys and the CLI\'s modules', () => {
-        expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'credential', 'effect', 'evaluate', 'openDocker', 'presets', 'probe']);
+    test('the channel table and the module table are the preload\'s keys and the CLI\'s modules', () => {
+        expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'connect', 'credential', 'effect', 'evaluate', 'openDocker', 'presets', 'probe']);
         expect(Object.values(SETUP_CHANNELS).every(channel => channel.startsWith('shell-setup-'))).toBe(true);
         expect(SETUP_MODULE_PATHS).toEqual({
             cli          : 'ai/scripts/setup/firstRun.mjs',
@@ -903,7 +903,7 @@ test.describe('harness/setupBroker over the Brain\'s own modules — every opera
 const rowOf = (reply, id) => reply.evaluation?.steps.find(step => step.id === id) ?? null;
 
 /**
- * Runs the three host effects, so the witness row is the next to act on.
+ * Runs the host effects, so the witness row is the next to act on.
  * @param {Object} run
  * @returns {Promise<void>}
  */
@@ -949,6 +949,35 @@ test.describe('harness/setupBroker over the pinned recipe — the run to done, w
         await broker.effect(trusted, {effectId: 'verify'});
 
         expect(world.rows.length, 'one witness write').toBe(1)
+    });
+
+    test('connect hands the kept token and the run\'s address to the plane broker, only once the closing row is ok, and no reply carries the token (#1452 AC-2, AC-4)', async () => {
+        const
+            handed                   = [],
+            run                      = await pinnedSetupHost({connectPlane: async request => { handed.push(request); return {ok: true, reason: null, relaunching: true} }}),
+            {broker, profile, world} = run;
+
+        await consented(run, null);
+        expect(await broker.connect(trusted), 'nothing has run').toEqual({ok: false, reason: 'not-finished', relaunching: false});
+
+        await toTheWitness(run);
+        await broker.effect(trusted, {effectId: 'verify'});
+        expect(await broker.connect(trusted), 'the first memory has not turned up').toEqual({ok: false, reason: 'not-finished', relaunching: false});
+        expect(handed, 'the token stayed where it was').toEqual([]);
+
+        world.recallLands = true;
+
+        const
+            landed = await broker.effect(trusted, {effectId: 'verify'}),
+            reply  = await broker.connect(trusted, {bearer: 'ghp_fromTheCard', planeBase: 'https://elsewhere.example'});
+
+        expect(rowOf(landed, 'done').status).toBe('ok');
+        expect(reply).toEqual({ok: true, reason: null, relaunching: true});
+        expect(handed, 'main\'s own answers, whatever the card sends').toEqual([{bearer: 'ghp_fixtureValueNeverReal0123456789', planeBase: profile.endpoint, route: '/fleet/add-agent'}]);
+
+        rmSync(rowOf(landed, 'plane-credential').answer);
+        expect((await broker.connect(trusted)).ok, 'the token\'s file is gone').toBe(false);
+        expect(handed).toHaveLength(1)
     });
 
     test('a refused witness write: the row fails in the plane\'s words and names a new attempt; a plain run writes nothing, the new attempt writes once under its own marker and keeps the old one', async () => {

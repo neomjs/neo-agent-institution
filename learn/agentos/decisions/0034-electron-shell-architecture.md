@@ -307,9 +307,9 @@ adoption.
     neomjs/neo-agent-institution#384; 2026-10-03, #19377 — the effect channel is wired,
     neomjs/neo-agent-institution#440; 2026-10-17, #19382 — a fresh run can be requested,
     neomjs/neo-agent-institution#475; 2027-01-02 — `setupOpenDocker` added for
-    neomjs/neo-agent-institution#1441)*: the cockpit's setup card projects the first-run recipe
+    neomjs/neo-agent-institution#1441, `setupConnect` for neomjs/neo-agent-institution#1452)*: the cockpit's setup card projects the first-run recipe
     (ADR 0041) inline, and only the shell's main process has host authority to evaluate it, record
-    a consent, keep a credential and run a host effect. The preload exposes seven capabilities, each
+    a consent, keep a credential and run a host effect. The preload exposes eight capabilities, each
     `ipcRenderer.invoke('shell-setup-<name>')`. Every handler validates the sender per §2.3.4 — an
     untrusted sender rejects the invoke — and answers one envelope shape: `{ok: true, …}` with the
     named result, or a named refusal `{ok: false, reason, …}`; a browser boot refuses
@@ -338,6 +338,13 @@ adoption.
       owner-only file under the host setup root's `credentials/` and records the file's PATH as the
       consent (ADR 0041: the record holds references, never secrets). The reply names the path. A
       canceled window refuses `canceled`.
+    - `setupConnect()` → `{ok, reason, relaunching}`: connects this shell to the institution the run
+      has started. The press is its own consent, to one use of the token the setup keeps. Main takes
+      the address from the run's target and the token from the file that answers `plane-credential`,
+      once the recipe's closing row is ok (`not-finished` before), and puts both through what follows
+      the window of `attachPlane` (item 8). It never replaces the record of another institution
+      (`another-institution`). A shell that has to relaunch for it opens the cockpit on
+      `#/fleet/add-agent`. Nothing crosses in the request, and no reply carries the token.
     - `setupEffect({effectId, newAttempt})` → `{ok: true, evaluation}`: the shell runs the one
       consented host effect through the Brain's shared effect orchestration (the CLI's own
       module) — its settle pass first, then the named effect in the recipe's order rules, where an

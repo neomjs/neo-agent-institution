@@ -1,7 +1,7 @@
 import {expect, test}       from '@playwright/test';
 import {EventEmitter}       from 'node:events';
 import {readFileSync}       from 'node:fs';
-import {createAppLifecycle} from '../../../../harness/appLifecycle.mjs';
+import {createAppLifecycle, relaunchArguments, startRouteHash} from '../../../../harness/appLifecycle.mjs';
 
 /**
  * @summary Creates the Electron App event surface consumed by the pure lifecycle owner.
@@ -933,5 +933,25 @@ test.describe('harness app lifecycle', () => {
             expect(lifecycleBody).toContain('recoverCockpit(');
             expect(lifecycleBody).toContain('win.loadURL(APP_URL)')
         })
+    })
+});
+
+test.describe('harness/appLifecycle — where the cockpit opens after a relaunch', () => {
+    const started = ['/Applications/Fleet Manager.app/Contents/MacOS/Fleet Manager', '--some-switch'];
+
+    test('a relaunch keeps the shell\'s arguments and adds its route; the next one drops it', () => {
+        const routed = relaunchArguments(started, '/fleet/add-agent');
+
+        expect(routed).toEqual(['--some-switch', '--cockpit-route=/fleet/add-agent']);
+        expect(startRouteHash([started[0], ...routed])).toBe('#/fleet/add-agent');
+        expect(relaunchArguments([started[0], ...routed]), 'a later Connect opens the first page').toEqual(['--some-switch'])
+    });
+
+    test('a start without a route, or with anything that is none, opens the first page', () => {
+        expect(startRouteHash(started)).toBe('');
+
+        for (const route of ['', 'https://elsewhere.example', '/fleet?x=1', '/fleet#x', '//elsewhere']) {
+            expect(startRouteHash([...started, `--cockpit-route=${route}`]), route).toBe('')
+        }
     })
 });

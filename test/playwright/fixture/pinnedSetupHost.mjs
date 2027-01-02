@@ -72,9 +72,10 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
  * @param {String}       [options.platform='darwin'] Scripted host OS platform (`'darwin'` | `'linux'`)
  * @param {Boolean|null} [options.running=null] The compose project's state; `null` follows the recorded `up`
  * @param {Object|null}  [options.served=null] A plane that answers whatever the run did; `null` follows the run: nothing answers until the project is up, then the profile's plane
+ * @param {Function}     [options.connectPlane] The plane broker's `connect`; without one this app is connected by a restart
  * @returns {Promise<{broker: Object, homeDir: String, profile: Object, setupRoot: String, stateRoot: String, world: Object}>} `profile` is the target the pinned Brain's layout declares
  */
-export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, dockerError = null, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null} = {}) {
+export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, dockerError = null, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null, connectPlane = async () => ({ok: true, reason: null, relaunching: true})} = {}) {
     const
         real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
         {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
@@ -302,6 +303,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
         },
         broker  = createSetupBroker({
             configSourcePath,
+            connectPlane,
             homeDir,
             isTrustedSender : event => event === TRUSTED,
             loadModules     : async () => modules,
@@ -323,7 +325,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
  * The preload key of each broker channel the page-side shell forwards.
  * @type {Object}
  */
-const PAGE_CHANNELS = Object.freeze({setupAnswer: 'answer', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupOpenDocker: 'openDocker', setupPresets: 'presets', setupProbe: 'probe'});
+const PAGE_CHANNELS = Object.freeze({setupAnswer: 'answer', setupConnect: 'connect', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupOpenDocker: 'openDocker', setupPresets: 'presets', setupProbe: 'probe'});
 
 /**
  * @summary Installs `window.neoShell` in a page before the app boots: a packaged, unconfigured shell

@@ -462,7 +462,7 @@ test.describe('harness/planeConfig — the plane broker behind planeStatus() and
             dir         = tempDir(),
             keychain    = fakeSafeStorage({available}),
             safeStorage = decrypts ? keychain : {...keychain, decryptString: () => { throw new Error('decrypt failed') }},
-            calls       = {prompts: [], reboots: [], relaunches: 0, rotations: []};
+            calls       = {prompts: [], reboots: [], relaunches: 0, rotations: [], routes: []};
 
         const broker = createPlaneBroker({
             dir,
@@ -472,7 +472,7 @@ test.describe('harness/planeConfig — the plane broker behind planeStatus() and
             isTrustedSender : () => trusted,
             packaged,
             promptCredential: async ({method}) => { calls.prompts.push(method); return prompt },
-            relaunch        : () => { calls.relaunches++ },
+            relaunch        : route => { calls.relaunches++; calls.routes.push(route) },
             retryBoot       : options => { calls.reboots.push(options); return {ok: reboots, reason: reboots ? null : 'boot-up'} },
             rotateBearer    : async options => {
                 // what the store held while the child was asked: the record is written only after it answers
@@ -527,7 +527,7 @@ test.describe('harness/planeConfig — the plane broker behind planeStatus() and
 
         expect(reply).toEqual({ok: true, reason: null, relaunching: true});
         expect(JSON.stringify(reply)).not.toContain(BEARER);
-        expect(calls).toMatchObject({prompts: ['plane-attach'], reboots: [{renewed: true}], relaunches: 1});
+        expect(calls).toMatchObject({prompts: ['plane-attach'], reboots: [{renewed: true}], relaunches: 1, routes: [null]});
         expect(readPlaneConfig({dir, safeStorage})).toEqual({planeBase: PLANE, bearer: BEARER, identity: IDENTITY, authSource: 'github-pat'});
         expect(broker.status({})).toEqual({attached: false, configured: true, packaged: true, planeBase: PLANE})
     });
@@ -646,6 +646,45 @@ test.describe('harness/planeConfig — the plane broker behind planeStatus() and
             expect(calls.relaunches, reason).toBe(0);
             expect(readPlaneConfig({dir, safeStorage: fakeSafeStorage()}), reason).toEqual({planeBase: null, bearer: null, identity: null, authSource: null});
             expect(options.host?.requests.some(request => request?.url?.endsWith('/fleet/probe')) ?? false, `${reason}: the fleet surface is asked only after the plane admitted the PAT`).toBe(false)
+        }
+    });
+
+    test('the setup\'s token connects with no prompt: checked and stored as Connect does it, and the relaunch knows where the cockpit opens (#1452 AC-1, AC-2)', async () => {
+        const {broker, calls, dir, safeStorage} = makeBroker();
+        const reply                             = await broker.connect({bearer: BEARER, planeBase: PLANE, route: '/fleet/add-agent'});
+
+        expect(reply).toEqual({ok: true, reason: null, relaunching: true});
+        expect(JSON.stringify(reply)).not.toContain(BEARER);
+        expect(calls).toMatchObject({prompts: [], relaunches: 1, routes: ['/fleet/add-agent']});
+        expect(readPlaneConfig({dir, safeStorage})).toEqual({planeBase: PLANE, bearer: BEARER, identity: IDENTITY, authSource: 'github-pat'})
+    });
+
+    test('the setup\'s token never takes the place of another institution\'s record, and that plane never sees it (#1452 AC-4)', async () => {
+        const
+            other                            = {authSource: null, bearer: 'ghp_otherBearerNeverReal0000000000', identity: IDENTITY, planeBase: 'https://other-plane.example'},
+            host                             = fakePlane(),
+            {broker, calls, dir, safeStorage} = makeBroker({host});
+
+        writePlaneConfig({...other, dir, safeStorage});
+
+        expect(await broker.connect({bearer: BEARER, planeBase: PLANE, route: '/fleet/add-agent'})).toEqual({ok: false, reason: 'another-institution', relaunching: false});
+        expect(host.requests).toEqual([]);
+        expect(calls.relaunches).toBe(0);
+        expect(readPlaneConfig({dir, safeStorage})).toEqual(other)
+    });
+
+    test('the setup\'s token: every other refusal is Connect\'s own, and stores and relaunches nothing (#1452 AC-3)', async () => {
+        for (const [options, reason] of [
+            [{packaged: false},                                                          'not-packaged'],
+            [{available: false},                                                         'encryption-unavailable'],
+            [{host: fakePlane({admits: false})},                                         'rejected'],
+            [{host: {fetchFn: async () => { throw new Error('connection refused') }}},   'unreachable']
+        ]) {
+            const {broker, calls, dir} = makeBroker(options);
+
+            expect(await broker.connect({bearer: BEARER, planeBase: PLANE, route: '/fleet/add-agent'}), reason).toEqual({ok: false, reason, relaunching: false});
+            expect(calls, reason).toMatchObject({prompts: [], relaunches: 0});
+            expect(readPlaneConfig({dir, safeStorage: fakeSafeStorage()}).planeBase, reason).toBeNull()
         }
     });
 

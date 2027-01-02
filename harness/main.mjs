@@ -27,7 +27,7 @@ import {
     ROSTER_CROSSING_WINDOW_MS,
     computeFirstPaintVerdict
 } from './adapterWitness.mjs';
-import {createAppLifecycle}                                                                              from './appLifecycle.mjs';
+import {createAppLifecycle, relaunchArguments, startRouteHash}                                           from './appLifecycle.mjs';
 import {loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, loadRuntimeMaintenanceContracts} from './runtimeGeneration.mjs';
 import {retireRuntimeGenerations, runtimeMaintenanceReporter, startRuntimeMaintenance}                   from './runtimeMaintenance.mjs';
 import {createConsentPrompt}                                                                             from './consentPrompt.mjs';
@@ -1709,6 +1709,17 @@ async function rotatePlaneBearer({frame, planeBase}) {
 }
 
 /**
+ * @summary Restarts the shell once the reply that announces it is sent.
+ * @param {String|null} [route=null] Where the cockpit opens then, its first page without one
+ */
+function relaunchShell(route = null) {
+    setTimeout(() => {
+        app.relaunch({args: relaunchArguments(process.argv, route)});
+        app.quit()
+    }, 250)
+}
+
+/**
  * @summary Logs the fleet child's answer to a credential frame. The answer never carries a bearer.
  * @param {String} frame `boot` or `rotation`
  * @param {Object} answer
@@ -2483,7 +2494,7 @@ app.whenReady().then(async () => {
         isTrustedSender : isTrustedIpcSender,
         packaged        : packagedMode,
         promptCredential: promptFleetCredential,
-        relaunch        : () => setTimeout(() => { app.relaunch(); app.quit() }, 250),
+        relaunch        : relaunchShell,
         retryBoot,
         rotateBearer    : rotatePlaneBearer,
         safeStorage     : planeSafeStorage
@@ -2522,6 +2533,7 @@ app.whenReady().then(async () => {
         : Promise.resolve(null)
     ).then(runtimeError => createSetupBroker({
         configSourcePath: agentosRuntimeRoot ? path.join(agentosRuntimeRoot, CONFIG_SOURCE_PATH) : null,
+        connectPlane    : planeBroker.connect,
         isTrustedSender : isTrustedIpcSender,
         loadModules     : agentosRuntimeRoot ? () => loadSetupModules({runtimeRoot: agentosRuntimeRoot}) : null,
         now             : launchClock.now,
@@ -2598,7 +2610,7 @@ app.whenReady().then(async () => {
         getOutcome     : () => seatMoveOutcome,
         isTrustedSender: isTrustedIpcSender,
         packaged       : packagedMode,
-        relaunch       : () => setTimeout(() => { app.relaunch(); app.quit() }, 250)
+        relaunch       : () => relaunchShell()
     });
 
     for (const [name, channel] of Object.entries(SEAT_ROOT_CHANNELS)) {
@@ -2655,7 +2667,7 @@ app.whenReady().then(async () => {
 
     finishCockpitMounted = bootTimer.span('cockpit-mounted');
 
-    const win1 = createHarnessWindow(APP_URL);
+    const win1 = createHarnessWindow(APP_URL + startRouteHash(process.argv));
 
     primaryWebContentsId = win1.webContents.id;
     bootTimer.step('window-created');
@@ -2868,7 +2880,7 @@ app.whenReady().then(async () => {
                 expectedShellKeys = [
                     'attachPlane', 'brainHealth', 'externalPeers', 'fleetRequest', 'planeStatus', 'probePlane', 'retryPlane',
                     'seatRenameApply', 'seatRenamePlan', 'seatRootConsent', 'seatRootPlan', 'seatRootStatus',
-                    'setupAnswer', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe',
+                    'setupAnswer', 'setupConnect', 'setupCredential', 'setupEffect', 'setupEvaluate', 'setupOpenDocker', 'setupPresets', 'setupProbe',
                     'shellVersion', 'subscribeFleetEvents', 'verifyPlane'
                 ],
                 probes            = [primary, popup, primaryAfterPopup, forgedSender],

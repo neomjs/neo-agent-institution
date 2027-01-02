@@ -54,12 +54,25 @@ test.describe('AgentOS.view.ViewportController — route → keeper-view tab', (
 
     test('declares routes for each left-rail keeper-view', () => {
         expect(ViewportController.config.routes).toEqual({
-            '/accounts'   : 'onAccountsRoute',
-            '/fleet'      : 'onFleetRoute',
-            '/home'       : 'onHomeRoute',
-            '/observatory': 'onObservatoryRoute',
-            '/system'     : 'onSystemRoute'
+            '/accounts'       : 'onAccountsRoute',
+            '/fleet'          : 'onFleetRoute',
+            '/fleet/add-agent': 'onAddAgentRoute',
+            '/home'           : 'onHomeRoute',
+            '/observatory'    : 'onObservatoryRoute',
+            '/system'         : 'onSystemRoute'
         })
+    });
+
+    test('the route the shell starts on after the setup connected it opens the cockpit\'s Add Agent pane (#1452 AC-1)', () => {
+        const {controller, shell} = createController(), {getReference} = controller, opened = [];
+
+        controller.getReference = reference => reference === 'fleet-cockpit'
+            ? {getController: () => ({onAddAgentRequest: () => opened.push(shell.activeIndex)})}
+            : getReference(reference);
+
+        controller.onAddAgentRoute();
+
+        expect(opened, 'once, in the Fleet view').toEqual([1])
     });
 
     test('activates the Fleet keeper-view from the fleet route without a hardcoded array lookup', () => {
@@ -145,7 +158,7 @@ test.describe('AgentOS.view.ViewportController — route → keeper-view tab', (
               routes      = shellConfig.items.map(item => item.header.route);
 
         expect(routes).toEqual(['/home', '/fleet', '/observatory', '/system', '/accounts']);
-        expect(routes.sort()).toEqual(Object.keys(ViewportController.config.routes).sort())
+        expect(routes.sort(), 'a route below a view has no header').toEqual(Object.keys(ViewportController.config.routes).filter(route => route.lastIndexOf('/') === 0).sort())
     })
 });
 
@@ -812,7 +825,7 @@ test.describe('AgentOS.view.Viewport — accepted-definition composition boundar
 
         expect(calls).toEqual(['reconnectFleet']);
         expect(card.hidden).toBe(true);
-        expect(writes).toEqual([]);
+        expect(writes, 'the shell holds a record now').toEqual([{shellPlaneConfigured: true}]);
 
         controller.getReference = baseGetRef;
         controller.onSetupConnected();

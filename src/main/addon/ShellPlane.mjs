@@ -51,6 +51,7 @@ class ShellPlane extends Base {
                 'seatRootPlan',
                 'seatRootStatus',
                 'setupAnswer',
+                'setupConnect',
                 'setupCredential',
                 'setupEffect',
                 'setupEvaluate',
@@ -195,6 +196,15 @@ class ShellPlane extends Base {
      */
     setupAnswer({answer, stepId}) {
         return forwardSetup('setupAnswer', {answer, stepId})
+    }
+
+    /**
+     * @summary Connects this app to the institution the finished setup has started. Main knows its address and keeps the
+     * token, so nothing crosses in either direction.
+     * @returns {Promise<{ok: Boolean, reason: String|null, relaunching: Boolean}>}
+     */
+    setupConnect() {
+        return forwardSetup('setupConnect', {})
     }
 
     /**
