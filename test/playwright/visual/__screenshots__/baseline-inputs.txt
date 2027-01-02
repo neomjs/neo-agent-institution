@@ -327,7 +327,7 @@ apps/agentos/util/MailboxSnapshot.mjs
     e2cab584cd100590386e88d498028a9efcb3289e
 
 apps/agentos/util/ModelLanes.mjs
-    7fc3aaac4d1e28e5e03b37e8a08959f0c37ff5f5
+    fe0757fb59cb74fafd4efbdfd982bcfbf3cdc121
 
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
@@ -816,7 +816,7 @@ apps/agentos/view/system/List.mjs
     3534524b3f9a9824b78f24e45f15db0718464cd2
 
 apps/agentos/view/system/LocalModelsContainer.mjs
-    350e82fafa126d358d09896c952275ba236ec87e
+    0ca3c2b8aadc0fb0050ec8bdb87bf8062fcb17cb
 
 apps/agentos/view/system/SeatMoveList.mjs
     574c19d20ef49a42d8f07ac3ffa0bbd3e0865efd
@@ -1023,7 +1023,7 @@ resources/css/src/apps/agentos/system/List.css
     24d70777abce5a74e5ae0e8ec66df75f7ffe16bb
 
 resources/css/src/apps/agentos/system/LocalModelsContainer.css
-    bda9e15a95a829990a5b6a9ab21c2858b156064c
+    fc2555fcf8c6b93b42e0954f9f66d6d31673f937
 
 resources/css/src/apps/agentos/system/SeatRootContainer.css
     d0d5ec939a1e4024fadaeea71b8d7b6932e463a8
