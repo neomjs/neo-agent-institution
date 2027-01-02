@@ -96,9 +96,10 @@ test.describe('AgentOS.util.CockpitPaneCatalog', () => {
         expect(panesA.detail.autoHidden).toBe(true);
         expect(panesA.detail.module.config?.className).toBe('AgentOS.view.fleet.detail.Container');
         expect(panesA.detail.listeners).toEqual({
-            lifecycleIntent : 'onAgentLifecycleIntent',
-            seatRenamed     : 'onSeatRenamed',
-            seatSleepChanged: 'loadRoster'
+            lifecycleIntent        : 'onAgentLifecycleIntent',
+            seatRenamed            : 'onSeatRenamed',
+            seatSleepChanged       : 'loadRoster',
+            seatWindowTargetChanged: 'loadRoster'
         });
 
         expect('closable' in panesA.stream).toBe(false);

@@ -237,6 +237,16 @@ class FleetAgent extends Model {
             type        : 'Boolean',
             defaultValue: false
         }, {
+            // Monitor-anchored explicit window place (`{displayUuid, rect, setAt}`), projected by the
+            // Fleet roster for managed desktop-harness seats; null when unset or omitted by older Brains.
+            name        : 'windowTarget',
+            defaultValue: null
+        }, {
+            // Latest observed native window placement outcome (`{state, reason, source, rect, at, displayUuid}`),
+            // projected by the Fleet roster; null when none has settled or omitted by older Brains.
+            name        : 'windowPlacement',
+            defaultValue: null
+        }, {
             // Current public MCP intent from the same roster DTO; null means not read, while
             // mcpServers:null inside a present snapshot follows the canonical catalog defaults.
             name        : 'mcpSettings',

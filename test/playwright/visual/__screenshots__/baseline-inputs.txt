@@ -84,7 +84,7 @@ apps/agentos/model/FleetActivityEvent.mjs
     9d66453c5b93d8228c9fc9c650a4e8ce58fa6236
 
 apps/agentos/model/FleetAgent.mjs
-    70fa2837b5a9091e4136fa940b92572f11e3cfcd
+    3c102923729667f17caeda9271b7bb71d421136b
 
 apps/agentos/model/FleetInstance.mjs
     a08a3ff947a378f717a41275464ce8526f6ae9d8
@@ -258,7 +258,7 @@ apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
 
 apps/agentos/util/CockpitPaneCatalog.mjs
-    a2cea04b51d35857009d1c1a198161e81fb4d074
+    897374a9996c81614084f42a6d868c0eb1645088
 
 apps/agentos/util/CockpitPerspectives.mjs
     3ed04a7ad2f738a1c382921a51a807516d906e7a
@@ -363,7 +363,7 @@ apps/agentos/util/RecentTurnsRead.mjs
     7b85fc2aa5be9a86ca898dda6dbc5ed8b18de2c4
 
 apps/agentos/util/RosterRow.mjs
-    a158ebf555683ddf09740b1389c45ab5f077a806
+    4c989bd0cadd8d5abbc8e5a1789abbe9a4e107dc
 
 apps/agentos/util/SeatCredential.mjs
     06b5df76fe54a915182c0baf763ce1486f006add
@@ -388,6 +388,9 @@ apps/agentos/util/SeatSessionFolder.mjs
 
 apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
+
+apps/agentos/util/SeatWindowTarget.mjs
+    cb447a739eab89efa61d652f0d794acc463cde5f
 
 apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
@@ -489,7 +492,7 @@ apps/agentos/view/fleet/detail/AgentReposContainer.mjs
     21b3a2175506acd766eecabc433efdbffd7ec71c
 
 apps/agentos/view/fleet/detail/Container.mjs
-    9950a088d1ce072aac7c67db64d6f2a2a6f96c71
+    bd1472d589aa106bf0f2b74f7ac3713b671babdd
 
 apps/agentos/view/fleet/detail/Controller.mjs
     7a5a0008a691091c76b15b279fa2c797ca54e059
@@ -533,8 +536,11 @@ apps/agentos/view/fleet/detail/SeatSettingsController.mjs
 apps/agentos/view/fleet/detail/SeatSleepContainer.mjs
     b2e2de7a94f0e537ff7d36d4414687cbc20a4304
 
+apps/agentos/view/fleet/detail/SeatWindowTargetContainer.mjs
+    284ab5d2a6d8f2e9d30ad733395d78ecffc52bf5
+
 apps/agentos/view/fleet/detail/StatusPanesContainer.mjs
-    eeb85c3d01d22b7445df1d2a9f53ce104183526a
+    1cd35297f5a1ddf3b1a6cb368752436219d4417b
 
 apps/agentos/view/fleet/detail/ThoughtStreamBodyContainer.mjs
     dd4154d69698f389093890b20967879c97ecbcc4
@@ -844,6 +850,9 @@ resources/css/src/apps/agentos/fleet/detail/SeatRuntimeContainer.css
 
 resources/css/src/apps/agentos/fleet/detail/SeatSleepContainer.css
     8001fbae3d46fd54ee7cf1f4d4619d967fa67b2e
+
+resources/css/src/apps/agentos/fleet/detail/SeatWindowTargetContainer.css
+    0a7559130ab1ed7687c74f942c42735f78024c9e
 
 resources/css/src/apps/agentos/fleet/goldenpath/Container.css
     dfa7158c05ade82f8e247e77eb1f1ed720e51695

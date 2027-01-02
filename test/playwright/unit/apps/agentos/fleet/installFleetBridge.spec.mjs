@@ -905,4 +905,53 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
         expect(capturedSignal.aborted).toBe(true);
         expect(closedIds).toEqual(['1'])
     });
+
+    test('exposes the four seat window-target verbs across direct-browser and shell transports while preserving FLEET_WIRE_METHODS key parity', async () => {
+        const
+            sent   = [],
+            bridge = installFleetBridge({
+                bearerToken: testBearer,
+                fetchImpl  : async (_url, init) => {
+                    const body = JSON.parse(init.body);
+                    sent.push(body);
+
+                    if (body.method === 'applySeatWindowTarget') {
+                        return {
+                            json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.unsupportedMethod, {
+                                error: "fleet: method 'applySeatWindowTarget' is not on the control surface"
+                            })
+                        }
+                    }
+
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            result: {echo: body.method, params: body.params}
+                        })
+                    }
+                },
+                target: {},
+                url   : fleetUrl
+            });
+
+        expect(Object.keys(bridge).sort()).toEqual([...FLEET_WIRE_METHODS].sort());
+
+        await expect(bridge.getSeatWindowState({agentId: 'ada'})).resolves.toEqual({echo: 'getSeatWindowState', params: {agentId: 'ada'}});
+        await expect(bridge.adoptSeatWindowTarget({agentId: 'ada'})).resolves.toEqual({echo: 'adoptSeatWindowTarget', params: {agentId: 'ada'}});
+        await expect(bridge.setSeatWindowTarget({agentId: 'ada', target: null})).resolves.toEqual({echo: 'setSeatWindowTarget', params: {agentId: 'ada', target: null}});
+
+        let unsupportedError = null;
+        try {
+            await bridge.applySeatWindowTarget({agentId: 'ada'})
+        } catch (error) {
+            unsupportedError = error
+        }
+
+        expect(unsupportedError?.fleetWireState).toBe(FLEET_WIRE_RESPONSE_STATES.unsupportedMethod);
+        expect(sent.map(entry => entry.method)).toEqual([
+            'getSeatWindowState',
+            'adoptSeatWindowTarget',
+            'setSeatWindowTarget',
+            'applySeatWindowTarget'
+        ])
+    });
 });

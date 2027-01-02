@@ -8,6 +8,7 @@ import PullRequestList           from './PullRequestList.mjs';
 import RepositoryBodyContainer   from './RepositoryBodyContainer.mjs';
 import SeatRuntimeContainer      from './SeatRuntimeContainer.mjs';
 import SeatSleepContainer        from './SeatSleepContainer.mjs';
+import SeatWindowTargetContainer from './SeatWindowTargetContainer.mjs';
 import SourceHealth              from '../../../util/SourceHealth.mjs';
 import ThoughtStreamBodyContainer from './ThoughtStreamBodyContainer.mjs';
 
@@ -55,13 +56,14 @@ const PANES = Object.freeze([
  * @summary Agent Detail's Status tab container hosting runtime, sleep, and the four SSOT drill-in panes.
  *
  * Renders the seat's runtime section ({@link AgentOS.view.fleet.detail.SeatRuntimeContainer}),
- * intentional sleep section ({@link AgentOS.view.fleet.detail.SeatSleepContainer}), and the four
+ * intentional sleep section ({@link AgentOS.view.fleet.detail.SeatSleepContainer}), window-place
+ * section ({@link AgentOS.view.fleet.detail.SeatWindowTargetContainer}), and the four
  * freshness-labeled SSOT panes (thought-stream · current lane · repository · pull requests) with
  * their headers, provenance pills, and record-driven bodies.
  *
  * Exposes declarative keyed `items` and `[mergeFrom]` child hooks (`seatRuntimeConfig`,
- * `seatSleepConfig`) so subclasses and consumers can customize child sections without copying
- * layout or rendering methods.
+ * `seatSleepConfig`, `seatWindowTargetConfig`) so subclasses and consumers can customize child
+ * sections without copying layout or rendering methods.
  *
  * @class AgentOS.view.fleet.detail.StatusPanesContainer
  * @extends Neo.container.Base
@@ -116,6 +118,12 @@ class StatusPanesContainer extends Container {
                     [mergeFrom]: 'seatSleepConfig',
                     flex       : 'none',
                     weight     : 20
+                },
+                'seat-window-target': {
+                    module     : SeatWindowTargetContainer,
+                    [mergeFrom]: 'seatWindowTargetConfig',
+                    flex       : 'none',
+                    weight     : 25
                 },
                 ...StatusPanesContainer.buildPaneItems()
             }
@@ -172,6 +180,16 @@ class StatusPanesContainer extends Container {
          * @reactive
          */
         seatSleepConfig_: {
+            [isDescriptor]: true,
+            merge         : 'deep',
+            value         : null
+        },
+        /**
+         * Optional config overrides merged into the `seat-window-target` child container.
+         * @member {Object|null} seatWindowTargetConfig_=null
+         * @reactive
+         */
+        seatWindowTargetConfig_: {
             [isDescriptor]: true,
             merge         : 'deep',
             value         : null
@@ -335,8 +353,9 @@ class StatusPanesContainer extends Container {
         let me = this;
 
         if (oldValue !== undefined && me.isConstructed) {
-            me.getReference('seat-runtime').rosterState = value;
-            me.getReference('seat-sleep').rosterState   = value
+            me.getReference('seat-runtime').rosterState       = value;
+            me.getReference('seat-sleep').rosterState         = value;
+            me.getReference('seat-window-target').rosterState = value
         }
     }
 
@@ -400,6 +419,7 @@ class StatusPanesContainer extends Container {
 
         me.getReference('seat-runtime').updateRecord(record, me.now, me.rosterState);
         me.getReference('seat-sleep').updateRecord(record, me.now, me.rosterState);
+        me.getReference('seat-window-target').updateRecord(record, me.rosterState);
 
         record && me.applyPaneFreshness()
     }

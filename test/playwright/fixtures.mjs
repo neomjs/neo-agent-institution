@@ -285,6 +285,42 @@ export async function readAcpGalleryBridgeCalls(page) {
 }
 
 /**
+ * @summary Installs the stateful Brain window-placement wire fixture via `installFleetBridge`
+ * and loads the cockpit roster against it.
+ * @param {Object} page   The Playwright page.
+ * @param {Object} config Fixture state (`rows`, `displays`, `seatTargets`, `adoptPlan`, `applyPlan`, `unsupported`).
+ * @returns {Promise<void>}
+ */
+export async function landSeatWindowBridge(page, config) {
+    await landFleet(page, {seatWindow: config})
+}
+
+/**
+ * @summary Updates live host display or refusal state on the active `seatWindow` fixture without
+ * resetting persisted targets.
+ * @param {Object} page  The Playwright page.
+ * @param {Object} patch `{displays?, adoptPlan?, applyPlan?, supported?, degraded?, reason?}`
+ * @returns {Promise<void>}
+ */
+export async function updateSeatWindowHost(page, patch) {
+    await landFleet(page, {seatWindowHost: patch})
+}
+
+/**
+ * @summary Reads recorded window-target Fleet wire calls and persisted targets/placements from `FleetLanding`.
+ * @param {Object} page The Playwright page.
+ * @returns {Promise<{calls: Object[], snapshot: Object|null}>}
+ */
+export async function readSeatWindowBridgeState(page) {
+    const [calls, snapshot] = await page.evaluate(() => Neo.worker.App.getConfigs({
+        id  : 'fm-fleet-landing',
+        keys: ['seatWindowCalls', 'seatWindowSnapshot']
+    }));
+
+    return {calls, snapshot}
+}
+
+/**
  * @summary Lands the tests' sample fleet (`test/playwright/fixture/fleetSample.mjs`): eleven roster
  * cards and six activity events, as live answers. A spec that reads cards or events calls this after
  * the cockpit is visible; it resolves once the first card renders. GitHub avatar requests are
