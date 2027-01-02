@@ -67,16 +67,17 @@ const tempDir = () => mkdtempSync(path.join(tmpdir(), 'pinned-setup-'));
  * @param {String}       [options.homeDir] The home directory root, a temp directory (never the real home)
  * @param {String}       [options.configSourcePath] The config a preset's env set is checked against
  * @param {Object}       [options.machine=MACHINES.roomy] The placement probe's facts
+ * @param {String|null}  [options.dockerError=null] Optional raw Docker CLI error simulated on `vmInfo`, `containerStats`, `composeLs`, and `docker volume`
  * @param {String}       [options.platform='darwin'] Scripted host OS platform (`'darwin'` | `'linux'`)
  * @param {Boolean|null} [options.running=null] The compose project's state; `null` follows the recorded `up`
  * @param {Object|null}  [options.served=null] A plane that answers whatever the run did; `null` follows the run: nothing answers until the project is up, then the profile's plane
  * @returns {Promise<{broker: Object, homeDir: String, profile: Object, setupRoot: String, stateRoot: String, world: Object}>} `profile` is the target the pinned Brain's layout declares
  */
-export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null} = {}) {
+export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), configSourcePath = path.join(BRAIN_ROOT, CONFIG_SOURCE_PATH), machine = MACHINES.roomy, dockerError = null, platform = 'darwin', running = null, served = null, now = () => 1_700_000_000_000, onPersistence = null, rows = [], forge: initialForge = null, verifyCredential = null, promptCredential = null} = {}) {
     const
         real                    = await loadSetupModules({runtimeRoot: BRAIN_ROOT}),
         {parseLaunchAgentPlist} = await import(pathToFileURL(path.join(BRAIN_ROOT, 'ai/services/fleet/wakeReceiverSetup.mjs')).href),
-        world                   = {commands: [], dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
+        world                   = {commands: [], dockerError, dropAckAfterWrite: false, dropWrite: false, failCompose: false, forgeCalls: [], onAddMemory: null, onRecall: null, openDockerCalls: [], openDockerResult: null, recallLands: false, refuseWrite: false, rows, skewedTimestamp: null, verifyCredential},
         layout                  = real.cli.hostLayout({stateRoot, homeDir}),
         wakeService             = {loaded: false, plistPath: null, running: false},
         envRecordsDir           = () => {
@@ -201,6 +202,11 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
                 }
             }
 
+            if (command === 'docker' && args[0] === 'volume' && world.dockerError) {
+                world.commands.push([command, ...args].join(' '));
+                throw new Error(world.dockerError)
+            }
+
             if (command === 'docker' && args[0] === 'compose' && args.includes('up')) {
                 world.commands.push([command, ...args].join(' '));
 
@@ -218,7 +224,36 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
 
             return {stdout: '', stderr: ''}
         },
-        probe   = async () => ({...machine, observed: {}, runningPlane: isUp() ? {project: layout.composeProject} : null}),
+        probe   = async ({target = {kind: 'local'}} = {}) => real.probe.probePlacement({
+            target,
+            now    : () => new Date(now()),
+            readers: {
+                accelerator   : () => null,
+                composeLs     : async () => {
+                    if (world.dockerError) throw new Error(world.dockerError);
+
+                    return isUp() ? [{name: layout.composeProject, status: 'running(1)', configFiles: []}] : []
+                },
+                composePorts  : async () => [],
+                containerStats: async () => {
+                    if (world.dockerError) throw new Error(world.dockerError);
+
+                    return machine.guest ? [{name: 'existing', bytes: machine.guest.capBytes - machine.guest.availableBytes}] : []
+                },
+                cores         : () => 8,
+                hostUse       : async () => [{name: 'os-and-harnesses', bytes: Math.max(0, machine.host.totalBytes - (machine.host.availableBytes ?? 0)), population: 'other'}],
+                loadedModels  : async () => ({installed: true, inventories: ['lms'], models: []}),
+                statfs        : async () => ({rootFreeBytes: 100 * GiB}),
+                swap          : async () => ({swapUsedBytes: machine.host.pressure === 'swapping' ? GiB : 0, compressedBytes: 0}),
+                totalmem      : () => machine.host.totalBytes,
+                vmInfo        : async () => {
+                    if (world.dockerError) throw new Error(world.dockerError);
+
+                    return machine.guest ? {backend: 'docker-desktop', capBytes: machine.guest.capBytes, cores: 8, guestOs: 'Docker Desktop'} : null
+                },
+                vmReservation : async () => 0
+            }
+        }),
         modules = {
             ...real,
             hostEffects  : {...real.hostEffects, createHost: options => real.hostEffects.createHost({
@@ -275,6 +310,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
             stateRoot,
             now,
             onPersistence,
+            openDocker      : async request => { world.openDockerCalls.push(request); return world.openDockerResult ?? {ok: true} },
             verifyCredential: options => (world.verifyCredential ?? defaultVerify)(options)
         });
 
@@ -285,7 +321,7 @@ export async function pinnedSetupHost({setupRoot = tempDir(), stateRoot = tempDi
  * The preload key of each broker channel the page-side shell forwards.
  * @type {Object}
  */
-const PAGE_CHANNELS = Object.freeze({setupAnswer: 'answer', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupPresets: 'presets', setupProbe: 'probe'});
+const PAGE_CHANNELS = Object.freeze({setupAnswer: 'answer', setupCredential: 'credential', setupEffect: 'effect', setupEvaluate: 'evaluate', setupOpenDocker: 'openDocker', setupPresets: 'presets', setupProbe: 'probe'});
 
 /**
  * @summary Installs `window.neoShell` in a page before the app boots: a packaged, unconfigured shell

@@ -14,6 +14,7 @@ import {
     SETUP_MODULE_PATHS,
     VERIFY_RETRY_COOLDOWN_MS,
     createSetupBroker,
+    dockerDesktopDownloadUrl,
     loadSetupModules,
     registerSetupChannels,
     resolveSetupRoots
@@ -170,7 +171,7 @@ const scriptedVerifyCredential = async ({stepId, value}) => {
         : {login: null, message: null, status: 'verified'}
 };
 
-function createBroker({modules, packaged = true, prompt = async () => null, setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), loadModules, configSourcePath = '/runtime/ai/configBase.mjs', refusalReason = null, fsModule, verifyCredential = scriptedVerifyCredential} = {}) {
+function createBroker({modules, packaged = true, prompt = async () => null, openDocker = null, setupRoot = tempDir(), stateRoot = tempDir(), homeDir = tempDir(), loadModules, configSourcePath = '/runtime/ai/configBase.mjs', refusalReason = null, fsModule, verifyCredential = scriptedVerifyCredential} = {}) {
     return {
         setupRoot,
         stateRoot,
@@ -181,6 +182,7 @@ function createBroker({modules, packaged = true, prompt = async () => null, setu
             homeDir,
             isTrustedSender : event => event === trusted,
             loadModules     : loadModules === undefined ? (modules ? async () => modules : null) : loadModules,
+            openDocker,
             packaged,
             promptCredential: prompt,
             refusalReason,
@@ -193,8 +195,8 @@ function createBroker({modules, packaged = true, prompt = async () => null, setu
 }
 
 test.describe('harness/setupBroker — the main-process handlers behind the setup card', () => {
-    test('the channel table and the module table are the preload\'s six keys and the CLI\'s modules', () => {
-        expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'credential', 'effect', 'evaluate', 'presets', 'probe']);
+    test('the channel table and the module table are the preload\'s seven keys and the CLI\'s modules', () => {
+        expect(Object.keys(SETUP_CHANNELS).sort()).toEqual(['answer', 'credential', 'effect', 'evaluate', 'openDocker', 'presets', 'probe']);
         expect(Object.values(SETUP_CHANNELS).every(channel => channel.startsWith('shell-setup-'))).toBe(true);
         expect(SETUP_MODULE_PATHS).toEqual({
             cli          : 'ai/scripts/setup/firstRun.mjs',
@@ -599,7 +601,7 @@ test.describe('harness/setupBroker — the main-process handlers behind the setu
             {broker}  = createBroker({modules});
 
         expect(await broker.presets(trusted)).toEqual({ok: true, presets: [{id: 'hosted'}, {id: 'local-small'}]});
-        expect(await broker.probe(trusted)).toEqual({ok: true, probe: {target: {kind: 'local'}, host: {totalBytes: 1}, runningPlane: null}})
+        expect(await broker.probe(trusted)).toEqual({ok: true, docker: null, probe: {target: {kind: 'local'}, host: {totalBytes: 1}, runningPlane: null}})
     });
 
     test('a record from another recipe version retires its proof the way the CLI does, and the evaluation says so', async () => {
@@ -1933,6 +1935,73 @@ test.describe('harness/setupBroker — AC-2 packaged runtime forwarding & isolat
         expect(mainSource).toContain("...resolveSetupRoots({env: process.env, homeDir: app.getPath('home'), smokeRoot})");
         expect(mainSource).toContain('wakeReceiverPlistPath');
         expect(mainSource).toContain('wakeReceiverCustodyPath')
+    });
+
+    test('openDocker accepts only install and open, supplies the canonical download URL from main, and refuses invalid actions', async () => {
+        const
+            opened    = [],
+            {modules} = fakeModules(),
+            {broker}  = createBroker({
+                modules,
+                openDocker: async payload => {
+                    opened.push(payload);
+                    return {ok: true}
+                }
+            });
+
+        expect(await broker.openDocker(trusted, {action: 'install', url: 'https://evil.example/'})).toEqual({ok: true, action: 'install'});
+        expect(await broker.openDocker(trusted, {action: 'open'})).toEqual({ok: true, action: 'open'});
+        expect(opened).toEqual([
+            {action: 'install', url: dockerDesktopDownloadUrl},
+            {action: 'open',    url: dockerDesktopDownloadUrl}
+        ]);
+
+        const bad = await broker.openDocker(trusted, {action: 'shell'});
+
+        expect(bad).toEqual({ok: false, reason: "openDocker action must be 'install' or 'open'"});
+
+        const unwired = createBroker({modules}).broker;
+
+        expect((await unwired.openDocker(trusted, {action: 'open'})).reason).toMatch(/^open-docker-unavailable/)
+    });
+
+    test('probe classifies vmInfo failures through the pinned Brain describeUncertainty and returns docker: null only when Docker answers', async () => {
+        for (const [dockerError, expectedClass] of [
+            ['spawn docker ENOENT',                                                                          'docker-missing'],
+            ['Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 'docker-stopped'],
+            ['request returned 500 Internal Server Error for API route and version',                         'unreadable'],
+            ['Docker Desktop is unable to start',                                                            'unreadable'],
+            [null,                                                                                           null]
+        ]) {
+            const
+                run   = await pinnedSetupHost({machine: MACHINES.laptop, dockerError}),
+                reply = await run.broker.probe(trusted);
+
+            expect(reply.ok, String(dockerError)).toBe(true);
+            expect(reply.docker, String(dockerError)).toBe(expectedClass);
+            expect(reply.probe.observed.vmInfo, String(dockerError)).toBe(dockerError === null)
+        }
+    });
+
+    test('compose-up broker reply preserves the pinned Brain evaluation verbatim when Docker stops between questions and Start', async () => {
+        const stoppedRun = await pinnedSetupHost({machine: MACHINES.laptop});
+
+        await stoppedRun.broker.evaluate(trusted, {});
+        await stoppedRun.broker.credential(trusted, {stepId: 'plane-credential'});
+        await stoppedRun.broker.answer(trusted, {stepId: 'preset', answer: 'hosted'});
+        await stoppedRun.broker.credential(trusted, {stepId: 'provider-key'});
+        await stoppedRun.broker.answer(trusted, {stepId: 'desktop-wake', answer: 'enabled'});
+
+        expect(rowOf(await stoppedRun.broker.effect(trusted, {effectId: 'write-secrets'}), 'write-secrets')).toMatchObject({status: 'ok'});
+        expect(rowOf(await stoppedRun.broker.effect(trusted, {effectId: 'write-env'}), 'write-env')).toMatchObject({status: 'ok'});
+
+        stoppedRun.world.dockerError = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
+
+        const reply = await stoppedRun.broker.effect(trusted, {effectId: 'compose-up'});
+
+        expect(reply.ok).toBe(true);
+        expect(rowOf(reply, 'compose-up')).toMatchObject({status: 'failed'});
+        expect(rowOf(reply, 'compose-up').reason).toContain('docker-volume-query-failed')
     })
 });
 

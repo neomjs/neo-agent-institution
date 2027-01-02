@@ -110,6 +110,21 @@ class CreateContainer extends Container {
             ]
         }, {
             ntype    : 'container',
+            cls      : ['fm-setup-docker-gate'],
+            flex     : 'none',
+            hidden   : true,
+            layout   : {ntype: 'vbox'},
+            reference: 'docker-gate',
+            items    : [
+                {ntype: 'component', cls: ['fm-setup-ask-title', 'fm-setup-docker-title'], flex: 'none', reference: 'docker-gate-title', text: ''},
+                {ntype: 'component', cls: ['fm-setup-ask-line', 'fm-setup-docker-line'],   flex: 'none', reference: 'docker-gate-line',  text: ''},
+                {ntype: 'container', cls: ['fm-setup-ask-controls'],                       flex: 'none', layout: {ntype: 'hbox', align: 'center'}, items: [
+                    {module: Button, cls: ['agent-plane-setup-connect', 'fm-setup-docker-button'], handler: 'onDockerActionClick', reference: 'docker-action-button', text: 'Get Docker Desktop'}
+                ]},
+                {ntype: 'component', cls: ['fm-setup-ask-help', 'fm-setup-docker-help'],   flex: 'none', reference: 'docker-gate-help',  text: ''}
+            ]
+        }, {
+            ntype    : 'container',
             cls      : ['fm-setup-questions', 'fm-setup-asks'],
             flex     : 'none',
             layout   : {ntype: 'vbox'},
@@ -219,6 +234,10 @@ class CreateContainer extends Container {
         shellAvailable_: null
     }
 
+    /** @member {String|null} docker=null */
+    docker = null
+    /** @member {Object|null} dockerGate=null */
+    dockerGate = null
     /** @member {Boolean} firstPersistenceFired=false */
     firstPersistenceFired = false
     /** @member {Object|null} freshRun=null */
@@ -283,7 +302,7 @@ class CreateContainer extends Container {
     }
 
     /**
-     * @summary Toggles the served CLI paste path against the live question blocks.
+     * @summary Toggles the served CLI paste path against the live question blocks and Docker gate.
      * @param {Boolean|null} value    New shell availability flag
      * @param {Boolean|null} oldValue Previous shell availability flag
      * @protected
@@ -293,8 +312,53 @@ class CreateContainer extends Container {
 
         if (!me.getReference('served')) return;
 
-        me.getReference('served').hidden    = value !== false;
-        me.getReference('questions').hidden = value === false
+        me.applyVisibility();
+        me.dockerGate && me.shellAvailable !== false && me.controller?.waitForDocker()
+    }
+
+    /**
+     * @summary Projects the machine-first Docker gate panel and starts background readiness polling while it stands.
+     * @protected
+     */
+    applyDockerGate() {
+        let me = this;
+
+        if (!me.store || !me.getReference('docker-gate')) return;
+
+        let gate = me.store.getCount() > 0 ? SetupAsks.describeDockerGate(me.docker, me.store.get('done')) : null;
+
+        me.dockerGate = gate;
+
+        if (gate) {
+            me.getReference('docker-gate-title').text    = gate.title;
+            me.getReference('docker-gate-line').text     = gate.line;
+            me.getReference('docker-gate-help').text     = gate.help;
+            me.getReference('docker-action-button').text = gate.buttonText
+        }
+
+        me.applyVisibility();
+        gate && me.shellAvailable !== false && me.controller?.waitForDocker()
+    }
+
+    /**
+     * @summary Reconciles visibility across the served CLI path, machine-first Docker gate, question
+     * blocks, lede, and Details ledger so only the active surface is shown.
+     * @protected
+     */
+    applyVisibility() {
+        let me = this;
+
+        if (!me.getReference('served')) return;
+
+        let served = me.shellAvailable === false,
+            gated  = !served && Boolean(me.dockerGate);
+
+        me.getReference('served').hidden         = !served;
+        me.getReference('docker-gate').hidden    = !gated;
+        me.getReference('questions').hidden      = served || gated;
+        me.getReference('lede').hidden           = gated;
+        me.getReference('details-toggle').hidden = gated;
+        me.getReference('step-list').hidden      = gated || !me.detailsOpen
     }
 
     /**
@@ -342,11 +406,12 @@ class CreateContainer extends Container {
         me.applyAskState('token', token);
         me.applyAskState('where', where);
         me.applyAskState('start', start);
+        me.applyDockerGate();
 
         me.getReference('credential-line').text = SetupAsks.tokenLine(store.get('plane-credential'));
         me.getReference('token-change').hidden  = token !== 'answered';
 
-        if (whereState.placement && !whereState.recommended && !whereState.chosen) {
+        if (!me.dockerGate && whereState.placement && !whereState.recommended && !whereState.chosen) {
             me.otherChoicesOpen = true
         }
 
@@ -449,6 +514,14 @@ class CreateContainer extends Container {
      */
     onCredentialClick(stepId) {
         return this.controller.onCredentialClick(stepId)
+    }
+
+    /**
+     * @summary Forwards to {@link AgentOS.view.setup.CreateController#onDockerActionClick}.
+     * @returns {Promise<void>}
+     */
+    onDockerActionClick() {
+        return this.controller.onDockerActionClick()
     }
 
     /**

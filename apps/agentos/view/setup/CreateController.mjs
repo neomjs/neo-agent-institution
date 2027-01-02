@@ -20,7 +20,12 @@ class CreateController extends ComponentController {
          * @member {String} className='AgentOS.view.setup.CreateController'
          * @protected
          */
-        className: 'AgentOS.view.setup.CreateController'
+        className: 'AgentOS.view.setup.CreateController',
+        /**
+         * Interval in milliseconds between automatic Docker re-checks while the Docker gate is active.
+         * @member {Number} dockerPollIntervalMs=3000
+         */
+        dockerPollIntervalMs: 3000
     }
 
     /**
@@ -29,6 +34,12 @@ class CreateController extends ComponentController {
      * @protected
      */
     admittedTicket = 0
+    /**
+     * True while {@link #waitForDocker} is polling for Docker readiness.
+     * @member {Boolean} dockerWait=false
+     * @protected
+     */
+    dockerWait = false
     /**
      * Monotonic ticket counter incremented before every shell call that can answer an evaluation.
      * @member {Number} ticketSeq=0
@@ -78,7 +89,13 @@ class CreateController extends ComponentController {
             return
         }
 
-        reason = `${failureLead}: ${reply?.reason ?? 'no answer'}`;
+        const
+            rawReason    = reply?.reason ?? 'no answer',
+            friendlyText = SetupAsks.isDockerUnavailableReason(rawReason)
+                ? SetupAsks.formatStepReason({id: 'compose-up', status: 'failed', reason: rawReason})
+                : rawReason;
+
+        reason = `${failureLead}: ${friendlyText}`;
         me.getReference('status-line').text = reason;
 
         // a read that did not answer leaves no live row (none, or the held ones turned unknown below):
@@ -204,6 +221,36 @@ class CreateController extends ComponentController {
         component.detailsOpen = !component.detailsOpen;
         me.getReference('step-list').hidden    = !component.detailsOpen;
         me.getReference('details-toggle').text = component.detailsOpen ? 'Hide details' : 'Details'
+    }
+
+    /**
+     * @summary Opens Docker Desktop's download page or Docker Desktop itself through the shell's
+     * setup broker, matching the active Docker gate state.
+     * @returns {Promise<void>}
+     */
+    async onDockerActionClick() {
+        let me          = this,
+            {component} = me,
+            action      = component.dockerGate?.action,
+            button      = me.getReference('docker-action-button'),
+            reply;
+
+        if (!action) return;
+
+        button && (button.disabled = true);
+        me.getReference('status-line').text = '';
+
+        reply = await me.callShell('setupOpenDocker', {action});
+
+        if (me.isDestroyed || component.isDestroyed) return;
+
+        button && (button.disabled = false);
+
+        if (!reply?.ok) {
+            me.getReference('status-line').text = action === 'install'
+                ? `Could not open Docker Desktop's download page: ${reply?.reason ?? 'no answer'}`
+                : `Could not open Docker Desktop: ${reply?.reason ?? 'no answer'}`
+        }
     }
 
     /**
@@ -427,6 +474,7 @@ class CreateController extends ComponentController {
             return
         }
 
+        component.docker = probe.ok ? (probe.docker ?? null) : null;
         component.set({
             presets       : presets.ok ? presets.presets : null,
             probe         : probe.ok ? probe.probe : null,
@@ -490,6 +538,59 @@ class CreateController extends ComponentController {
         me.ticketSeq += 1;
 
         return me.ticketSeq
+    }
+
+    /**
+     * @summary Polls `setupProbe` while the Docker gate stands and the door is mounted, preserving
+     * any status line text, then triggers one full evaluation once Docker answers.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async waitForDocker() {
+        let me          = this,
+            {component} = me;
+
+        if (me.dockerWait || me.isDestroyed || component?.isDestroyed || component.shellAvailable === false) {
+            return
+        }
+
+        me.dockerWait = true;
+
+        try {
+            while (component.dockerGate && component.shellAvailable !== false) {
+                await me.timeout(me.dockerPollIntervalMs);
+
+                if (!component.dockerGate || component.shellAvailable === false) return;
+                if (!component.mounted) continue;
+
+                let reply = await me.trap(me.callShell('setupProbe'));
+
+                if (reply?.reason === 'no-shell') {
+                    component.shellAvailable = false;
+                    return
+                }
+
+                if (reply?.ok) {
+                    component.docker = reply.docker ?? null;
+                    reply.probe && (component.probe = reply.probe);
+
+                    if (!component.docker) break;
+
+                    component.applyDockerGate()
+                }
+            }
+
+            if (!component.docker && component.shellAvailable !== false) {
+                await me.trap(me.reevaluate('The recipe could not be evaluated'));
+                component.applyDockerGate()
+            }
+        } catch (error) {
+            if (error !== Neo.isDestroyed) throw error
+        } finally {
+            if (!me.isDestroyed) {
+                me.dockerWait = false
+            }
+        }
     }
 }
 

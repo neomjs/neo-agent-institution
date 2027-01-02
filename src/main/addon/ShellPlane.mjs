@@ -54,6 +54,7 @@ class ShellPlane extends Base {
                 'setupCredential',
                 'setupEffect',
                 'setupEvaluate',
+                'setupOpenDocker',
                 'setupPresets',
                 'setupProbe',
                 'subscribeFleetEvents',
@@ -228,6 +229,17 @@ class ShellPlane extends Base {
      */
     setupEvaluate(data = {}) {
         return forwardSetup('setupEvaluate', {target: data.target ?? null, ...(data.fresh === undefined ? {} : {fresh: data.fresh})})
+    }
+
+    /**
+     * @summary Opens Docker Desktop's download page (`install`) or Docker Desktop itself (`open`)
+     * through the shell's setup broker. Only the named action crosses; main owns the URL and launch.
+     * @param {Object} [data]
+     * @param {'install'|'open'} [data.action]
+     * @returns {Promise<Object>}
+     */
+    setupOpenDocker({action} = {}) {
+        return forwardSetup('setupOpenDocker', {action})
     }
 
     /**

@@ -1,4 +1,5 @@
-import BaseList from '../../../../node_modules/neo.mjs/src/list/Base.mjs';
+import BaseList  from '../../../../node_modules/neo.mjs/src/list/Base.mjs';
+import SetupAsks from '../../util/SetupAsks.mjs';
 
 /**
  * @summary The glyph and the word for every status — two channels per row, never hue alone.
@@ -182,7 +183,7 @@ class StepList extends BaseList {
             actions = [...actionsFor(record), ...(fresh ? [FRESH_RUN] : [])],
             reason  = (record.id === 'plane-credential' || record.id === 'provider-key') && record.status === 'ok' && record.answer
                 ? `${record.reason ?? 'consented'} · ${record.answer}`
-                : (record.reason ?? ''),
+                : SetupAsks.formatStepReason(record),
             chips   = record.waitsFor
                 ? [{cls: ['fm-setup-step-wait'], text: `waits for ${record.waitsFor}`}]
                 : actions.length > 0

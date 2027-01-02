@@ -204,6 +204,7 @@ contextBridge.exposeInMainWorld('neoShell', {
     setupCredential     : request => ipcRenderer.invoke('shell-setup-credential', request),
     setupEffect         : request => ipcRenderer.invoke('shell-setup-effect', request),
     setupEvaluate       : request => ipcRenderer.invoke('shell-setup-evaluate', request),
+    setupOpenDocker     : request => ipcRenderer.invoke('shell-setup-open-docker', {action: request?.action}),
     setupPresets        : () => ipcRenderer.invoke('shell-setup-presets'),
     setupProbe          : () => ipcRenderer.invoke('shell-setup-probe'),
     shellVersion        : process.versions.electron,

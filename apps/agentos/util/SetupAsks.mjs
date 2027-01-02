@@ -1,6 +1,32 @@
 import Base from '../../../node_modules/neo.mjs/src/core/Base.mjs';
 
-const GiB = 1073741824;
+const
+    GiB                     = 1073741824,
+    dockerStoppedStepReason = "Docker isn't running. Start Docker Desktop, then try again.",
+    dockerUnavailableRe     = /docker-volume-query-failed|(?:cannot|failed to) connect to the docker (?:daemon|api)|is the docker daemon running/i,
+    dockerGates             = Object.freeze({
+        'docker-missing': Object.freeze({
+            action    : 'install',
+            buttonText: 'Get Docker Desktop',
+            help      : 'This app checks again automatically — setup continues as soon as Docker is running.',
+            line      : 'Your local institution runs in Docker, and Docker is not installed on this machine yet. Install Docker Desktop to continue.',
+            title     : 'Install Docker to continue'
+        }),
+        'docker-stopped': Object.freeze({
+            action    : 'open',
+            buttonText: 'Open Docker',
+            help      : 'This app checks again automatically — setup continues as soon as Docker is running.',
+            line      : "Docker Desktop is installed, but it isn't running. Open it to continue.",
+            title     : "Docker isn't running"
+        }),
+        unreadable: Object.freeze({
+            action    : 'open',
+            buttonText: 'Open Docker',
+            help      : 'This app checks again automatically — setup continues as soon as Docker answers.',
+            line      : 'Docker is starting or could not be read yet. Wait a moment, or open Docker Desktop.',
+            title     : 'Waiting for Docker'
+        })
+    });
 
 /**
  * @summary The Create door's pure readings of one recipe evaluation: a preset's verdict, a run's
@@ -256,6 +282,49 @@ class SetupAsks extends Base {
     }
 
     /**
+     * @summary Tests whether a step failure or refusal reason reflects Docker not running
+     * (including the Brain's primary-store volume probe failure `docker-volume-query-failed`).
+     * @param {*} reason
+     * @returns {Boolean}
+     */
+    static isDockerUnavailableReason(reason) {
+        return dockerUnavailableRe.test(String(reason ?? ''))
+    }
+
+    /**
+     * @summary Returns the operator-facing reason for one recipe step, translating Docker-stopped
+     * `compose-up` failures into plain words (`Docker isn't running`) while leaving every other
+     * step reason verbatim.
+     * @param {Object|null} step
+     * @returns {String}
+     */
+    static formatStepReason(step) {
+        if (!step) return '';
+
+        const reason = step.reason ?? '';
+
+        if (step.id === 'compose-up' && step.status === 'failed' && SetupAsks.isDockerUnavailableReason(reason)) {
+            return dockerStoppedStepReason
+        }
+
+        return reason
+    }
+
+    /**
+     * @summary Derives the machine-first Docker gate copy and action from the Brain's `vmInfo`
+     * uncertainty class. Stands whenever `done?.status !== 'ok'` and lifts only when Docker
+     * answers positively (`docker === null`).
+     * @param {String|null} docker Brain `describeUncertainty('vmInfo', ...).class`, or `null` when Docker answered
+     * @param {Object|null} [done=null] The recipe's `done` step record
+     * @returns {{action: ('install'|'open'), buttonText: String, help: String, line: String, title: String}|null}
+     */
+    static describeDockerGate(docker, done = null) {
+        if (!docker || done?.status === 'ok') return null;
+
+        return dockerGates[docker] ?? dockerGates.unreadable
+    }
+
+    /**
      * @summary Derives the Start block's line, help text, and primary button label from the current step state.
      * @param {Object} options
      * @returns {{buttonText: String, help: String, line: String}}
@@ -272,7 +341,7 @@ class SetupAsks extends Base {
             help = startRow
                 ? confirming
                     ? confirmLines[confirmingAction] ?? confirmLines['write again']
-                    : `${startRow.status} · ${startRow.reason ?? ''}`
+                    : `${startRow.status} · ${SetupAsks.formatStepReason(startRow)}`
                 : '';
 
         return {
