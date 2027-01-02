@@ -352,8 +352,8 @@ class CreateContainer extends Container {
 
         me.getReference('placement-line').text        = whereState.line;
         me.getReference('use-button').set({hidden: whereState.useHidden, presetId: whereState.recommended?.id ?? null, text: whereState.useText});
-        me.getReference('provider-key-button').hidden = !whereState.keyNeeded;
-        me.getReference('provider-key-line').set({hidden: !whereState.keyNeeded, text: whereState.keyText});
+        me.getReference('provider-key-button').hidden = whereState.keyButtonHidden;
+        me.getReference('provider-key-line').set({hidden: whereState.keyLineHidden, text: whereState.keyText});
         me.getReference('wake-enable-button').hidden  = whereState.wakeEnableHidden;
         me.getReference('wake-decline-button').hidden = whereState.wakeDeclineHidden;
         me.getReference('wake-line').set({hidden: !whereState.wakeNeeded, text: whereState.wakeText});

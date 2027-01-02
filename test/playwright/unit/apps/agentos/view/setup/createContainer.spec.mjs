@@ -212,7 +212,11 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
             setupCredential: () => {
                 const evaluation = coldEvaluation();
 
-                put(evaluation, row('plane-credential', 'question', 'ok', 'consented', {answer: '/Users/op/.neo-ai/setup/credentials/plane-credential', consentedAt: '2026-10-02T10:22:00.000Z'}));
+                put(evaluation, row('plane-credential', 'question', 'ok', 'consented', {
+                    answer      : '/Users/op/.neo-ai/setup/credentials/plane-credential',
+                    consentedAt : '2026-10-02T10:22:00.000Z',
+                    verification: {login: 'octocat', status: 'verified'}
+                }));
                 return {ok: true, evaluation, path: '/Users/op/.neo-ai/setup/credentials/plane-credential'}
             }
         });
@@ -253,11 +257,15 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.store.get('provider-key').waitsFor).toBe('preset');
         expect(actionsFor(door.store.get('provider-key'))).toEqual([]);
 
-        // the PAT step opens main's window; the renderer holds the kept file's path and never a value
+        // the PAT step opens main's window; the card shows @login (neither path nor time), while Details keeps the path
         await door.onCredentialClick();
 
         expect(calls.filter(([name]) => name === 'setupCredential')).toEqual([['setupCredential', {stepId: 'plane-credential', windowId: 7}]]);
-        expect(door.getReference('credential-line').text).toBe('consented · /Users/op/.neo-ai/setup/credentials/plane-credential · 2026-10-02T10:22:00.000Z');
+        expect(door.getReference('credential-line').text).toBe('Signed in as @octocat');
+        expect(door.getReference('credential-line').text).not.toContain('/Users/op/');
+        expect(door.getReference('credential-line').text).not.toContain('2026-10-02');
+        expect(door.getReference('step-list').createItemContent(door.store.get('plane-credential'))[3].text)
+            .toBe('consented · /Users/op/.neo-ai/setup/credentials/plane-credential');
         expect(JSON.stringify(door.store.items.map(step => step.toJSON?.() ?? step))).not.toMatch(/ghp_|glpat-/);
 
         // the token answered: its block collapses to its line with Change, the next question opens
@@ -1009,5 +1017,53 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         expect(door.getReference('wake-decline-button').hidden).toBe(true);
 
         host.destroy()
+    });
+
+    test('credential verification lines show login, offline status, and invalid status without leaking file paths or timestamps in the card', () => {
+        const
+            base = {answer: '/Users/op/.neo-ai/setup/credentials/plane-credential', consentedAt: '2026-10-02T10:22:00.000Z', status: 'ok'},
+            cases = [
+                [{...base, verification: {login: 'octocat', status: 'verified'}}, 'Signed in as @octocat'],
+                [{...base, verification: {login: null, status: 'unverified'}}, 'Token saved — couldn\'t reach GitHub to check it yet'],
+                [{...base, verification: {login: null, status: 'invalid'}}, 'GitHub didn\'t accept the saved token — enter a valid one'],
+                [{...base, verification: null}, 'Token saved']
+            ];
+
+        for (const [credential, expected] of cases) {
+            const line = SetupAsks.tokenLine(credential);
+
+            expect(line).toBe(expected);
+            expect(line).not.toContain('/Users/op/');
+            expect(line).not.toContain('2026-10-02')
+        }
+
+        const store = Neo.create(SetupSteps, {});
+
+        for (const [verification, expectedSuffix, expectedHidden] of [
+            [{login: null, status: 'verified'},   ' · provider key checked',                  true],
+            [{login: null, status: 'unverified'}, ' · provider key saved (not checked yet)',  true],
+            [{login: null, status: 'invalid'},    ' · provider key rejected — replace it',    false],
+            [null,                                ' · provider key saved',                    true]
+        ]) {
+            const ev = coldEvaluation();
+
+            put(ev, row('preset', 'question', 'ok', 'consented', {answer: 'hosted'}));
+            put(ev, row('provider-key', 'question', 'ok', 'consented', {answer: '/Users/op/.neo-ai/setup/credentials/provider-key', consentedAt: '2026-10-02T10:22:00.000Z', verification}));
+            put(ev, row('desktop-wake', 'question', 'ok', 'consented', {answer: 'enabled'}));
+            store.projectEvaluation(ev);
+
+            const where = SetupAsks.describeWhere(store, PRESETS, null);
+
+            expect(where.line).toContain(expectedSuffix);
+            expect(where.line).not.toContain('/Users/op/');
+            expect(where.line).not.toContain('2026-10-02');
+            expect(where.keyButtonHidden).toBe(expectedHidden);
+
+            const reopened = SetupAsks.describeWhere(store, PRESETS, 'where');
+
+            expect(reopened.keyButtonHidden, 'Change on Where reveals provider key button to replace it').toBe(false)
+        }
+
+        store.destroy()
     })
 });

@@ -3,6 +3,15 @@ import os             from 'node:os';
 import path           from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {randomUUID}   from 'node:crypto';
+import {
+    VALID_VERIFICATION_STATUSES,
+    VERIFY_MESSAGES,
+    matchesCredentialMeta,
+    publicVerification,
+    readCredentialMeta,
+    verifySetupCredential,
+    writeCredentialMeta
+} from './credentialVerify.mjs';
 
 /**
  * @module harness/setupBroker
@@ -79,10 +88,10 @@ export const SETUP_MODULE_PATHS = Object.freeze({
 export const CONFIG_SOURCE_PATH = 'ai/configBase.mjs';
 
 /**
- * How a GitHub or GitLab token begins.
- * @type {RegExp}
+ * Setup question step ids answered with an owner-only credential file in main custody.
+ * @type {Readonly<String[]>}
  */
-const FORGE_TOKEN = /^(gh[pousr]_|github_pat_|glpat-)/;
+const CREDENTIAL_STEP_IDS = Object.freeze(['plane-credential', 'provider-key']);
 
 const setupModules = new Map();
 
@@ -337,9 +346,10 @@ export function validatePackagedSetupRuntime(runtime) {
  * @param {Object} [options.fsModule=fs]
  * @param {Function} [options.now=Date.now]
  * @param {Function|null} [options.onPersistence=null] Optional `({record, evaluation, refusalReason, source})` observer called on `evaluate` and `verify` settlement/refusal.
+ * @param {Function} [options.verifyCredential=verifySetupCredential] Main-process credential verifier (`({stepId, value, provider}) => Promise<{status, login, message}>`).
  * @returns {Object} One handler per {@link SETUP_CHANNELS} key: `(event, request) => Promise<Object>`.
  */
-export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, runtime = null, fsModule = fs, now = Date.now, onPersistence = null}) {
+export function createSetupBroker({isTrustedSender, loadModules, packaged, promptCredential, setupRoot, stateRoot, homeDir = null, configSourcePath = null, refusalReason = null, runtime = null, fsModule = fs, now = Date.now, onPersistence = null, verifyCredential = verifySetupCredential}) {
     const
         refuse         = (reason, extra = {}) => ({ok: false, reason, ...extra}),
         checkedRuntime = packaged
@@ -498,19 +508,129 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
     }
 
     /**
-     * @summary One live evaluation of a resolved run over the CLI's production observers.
+     * @summary Resolves the consented preset's model provider from the record and preset table.
+     * @param {Object} record
+     * @param {Object} presets
+     * @returns {String|null}
+     */
+    function providerFor(record, presets) {
+        const
+            presetId = record?.consents?.find(consent => consent.stepId === 'preset')?.answer,
+            preset   = presets?.presets?.find(row => row.id === presetId);
+
+        return preset?.env?.NEO_MODEL_PROVIDER ?? null
+    }
+
+    /**
+     * @summary Invokes the configured main-process verifier and normalizes its verdict to one of
+     * `verified`, `invalid`, or `unverified` with non-secret fields only.
+     * @param {Object} options
+     * @param {String|null} options.provider
+     * @param {String}      options.stepId
+     * @param {String}      options.value
+     * @returns {Promise<{login: String|null, message: String|null, status: String}>}
+     */
+    async function runVerification({provider, stepId, value}) {
+        let result;
+
+        try {
+            result = await verifyCredential({provider, stepId, value})
+        } catch {
+            result = {login: null, message: null, status: 'unverified'}
+        }
+
+        const status = VALID_VERIFICATION_STATUSES.has(result?.status) ? result.status : 'unverified';
+
+        return {
+            login  : status === 'verified' && typeof result?.login === 'string' && result.login ? result.login : null,
+            message: typeof result?.message === 'string' && result.message.trim() ? result.message.trim() : null,
+            status
+        }
+    }
+
+    /**
+     * @summary Attaches non-secret credential verification state (`{status, login}`) onto consented
+     * credential steps. Already-verified metadata matching the file on disk is reused without network
+     * traffic; `unverified` or changed files are automatically re-checked in main process and their
+     * sidecar metadata is updated without ever exposing secret values across IPC.
+     * @param {Object} options
+     * @param {Object}      options.evaluation
+     * @param {Object|null} [options.freshVerification=null] Map of `stepId -> verification` just verified in this call.
+     * @param {Object}      options.presets
+     * @param {Object}      options.record
+     * @returns {Promise<Object>}
+     */
+    async function enrichCredentialSteps({evaluation, freshVerification = null, presets, record}) {
+        if (!Array.isArray(evaluation?.steps)) return evaluation;
+
+        const
+            provider = providerFor(record, presets),
+            steps    = await Promise.all(evaluation.steps.map(async step => {
+                if (!CREDENTIAL_STEP_IDS.includes(step?.id) || step.status !== 'ok' || typeof step.answer !== 'string' || !step.answer) {
+                    return step
+                }
+
+                if (freshVerification?.[step.id]) {
+                    return {...step, verification: publicVerification(freshVerification[step.id])}
+                }
+
+                let rawSecret;
+
+                try {
+                    rawSecret = await fsModule.readFile(step.answer, 'utf8')
+                } catch {
+                    return step
+                }
+
+                const secret = rawSecret.trim();
+
+                if (!secret) return step;
+
+                const
+                    stepProvider = step.id === 'provider-key' ? provider : null,
+                    meta         = await readCredentialMeta({fsModule, setupRoot, stepId: step.id});
+
+                if (meta?.status === 'verified' && matchesCredentialMeta({answerPath: step.answer, meta, provider: stepProvider, secret, stepId: step.id})) {
+                    return {...step, verification: publicVerification(meta)}
+                }
+
+                const fresh = await runVerification({provider: stepProvider, stepId: step.id, value: secret});
+
+                await writeCredentialMeta({
+                    answerPath  : step.answer,
+                    fsModule,
+                    now,
+                    provider    : stepProvider,
+                    secret,
+                    setupRoot,
+                    stepId      : step.id,
+                    verification: fresh
+                }).catch(() => {});
+
+                return {...step, verification: publicVerification(fresh)}
+            }));
+
+        return {...evaluation, steps}
+    }
+
+    /**
+     * @summary One live evaluation of a resolved run over the CLI's production observers, enriched
+     * with main-process credential verification state.
      * @param {Object} modules
      * @param {Object} resolved From {@link resolveRun}, its `record` the operation's current one
+     * @param {Object} [options={}]
+     * @param {Object|null} [options.freshVerification=null] Map of `stepId -> verification` just checked by `credential()`.
      * @returns {Promise<Object>} The CLI's `--json` shape: `{runId, recordPath, ...evaluation}`
      */
-    async function evaluateRun(modules, {host, record, recordPath, target}) {
+    async function evaluateRun(modules, {host, record, recordPath, target}, {freshVerification = null} = {}) {
         const
             {cli, presets, recipe} = modules,
             layout                 = layoutFor(cli),
             observers              = cli.productionObservers({layout, host}),
-            evaluation             = await recipe.evaluateRecipe({target, record, observers, presets: presets.presets, now});
+            evaluation             = await recipe.evaluateRecipe({target, record, observers, presets: presets.presets, now}),
+            enriched               = await enrichCredentialSteps({evaluation, freshVerification, presets, record});
 
-        return {runId: record.runId, recordPath, ...evaluation}
+        return {runId: record.runId, recordPath, ...enriched}
     }
 
     /**
@@ -772,27 +892,53 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
 
             try {
                 expected = await serialize(async () => {
-                    const
-                        {record, target} = await resolveRun(admitted.modules, null),
-                        presetId         = record.consents.find(consent => consent.stepId === 'preset')?.answer,
-                        preset           = presets.presets.find(row => row.id === presetId);
+                    const {record, target} = await resolveRun(admitted.modules, null);
 
-                    return {provider: preset?.env?.NEO_MODEL_PROVIDER ?? null, runId: record.runId, target: JSON.stringify(target)}
+                    return {provider: providerFor(record, presets), runId: record.runId, target: JSON.stringify(target)}
                 })
             } catch (error) {
                 return refuse(`the run could not be resolved: ${error.message}`, {stepId})
             }
 
-            const value = await promptCredential({event, intent: {provider: expected.provider, stepId}, method: 'setup-credential'});
+            const defaultInvalidMessage = stepId === 'provider-key' ? VERIFY_MESSAGES.geminiInvalid : VERIFY_MESSAGES.githubInvalid;
+
+            let validated = null;
+
+            const value = await promptCredential({
+                event,
+                intent: {provider: expected.provider, stepId},
+                method: 'setup-credential',
+                async validate(candidate) {
+                    const verification = await runVerification({
+                        provider: stepId === 'provider-key' ? expected.provider : null,
+                        stepId,
+                        value   : candidate
+                    });
+
+                    if (verification.status === 'invalid') {
+                        return {message: verification.message ?? defaultInvalidMessage, ok: false}
+                    }
+
+                    validated = {credential: candidate, verification};
+
+                    return {ok: true}
+                }
+            });
 
             if (!value) {
                 return refuse('canceled', {stepId})
             }
 
-            // the clipboard still holds the token of the question before: kept as the key, the first
-            // model call would send it to the provider
-            if (stepId === 'provider-key' && FORGE_TOKEN.test(value)) {
-                return refuse('that is a GitHub or GitLab token, not the API key', {stepId})
+            const verification = validated?.credential === value
+                ? validated.verification
+                : await runVerification({
+                    provider: stepId === 'provider-key' ? expected.provider : null,
+                    stepId,
+                    value
+                });
+
+            if (verification.status === 'invalid') {
+                return refuse(verification.message ?? defaultInvalidMessage, {stepId})
             }
 
             try {
@@ -823,9 +969,24 @@ export function createSetupBroker({isTrustedSender, loadModules, packaged, promp
                         return refuse(reference.reason, {stepId})
                     }
 
+                    await writeCredentialMeta({
+                        answerPath  : reference.path,
+                        fsModule,
+                        now,
+                        provider    : stepId === 'provider-key' ? expected.provider : null,
+                        secret      : value.trim(),
+                        setupRoot,
+                        stepId,
+                        verification
+                    });
+
                     const consented = (await hostEffects.recordConsent({stepId, answer: reference.path, record, recordPath, host})).record;
 
-                    return {ok: true, evaluation: await evaluateRun(admitted.modules, {...current, record: consented}), path: reference.path}
+                    return {
+                        ok        : true,
+                        evaluation: await evaluateRun(admitted.modules, {...current, record: consented}, {freshVerification: {[stepId]: verification}}),
+                        path      : reference.path
+                    }
                 })
             } catch (error) {
                 return refuse(`the credential was not kept: ${error.message}`, {stepId})

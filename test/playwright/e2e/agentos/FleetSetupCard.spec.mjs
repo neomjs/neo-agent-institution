@@ -107,11 +107,13 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
             row      = id => rows.filter({has: page.locator(`.fm-setup-step-id:text-is("${id}")`)}),
             progress = page.locator('.agent-setup-progress');
 
-        // the token first: the block opens the vessel's window and collapses to the kept path
+        // the token first: the block opens the vessel's window and collapses to the verified login (neither path nor time)
         await expect(token).toHaveClass(/is-open/, {timeout: 60000});
         await expect(where).toHaveClass(/is-next/);
         await card.locator('.fm-setup-credential-button').click();
-        await expect(token.locator('.fm-setup-ask-line')).toContainText(`consented · ${path.join(run.setupRoot, 'credentials', 'plane-credential')}`);
+        await expect(token.locator('.fm-setup-ask-line')).toHaveText('Signed in as @fixture-owner');
+        await expect(token.locator('.fm-setup-ask-line')).not.toContainText(run.setupRoot);
+        await expect(token.locator('.fm-setup-change')).toBeVisible();
         await expect(token).toHaveClass(/is-answered/);
         await expect(progress).toHaveText(`3 of ${TOTAL} observed ok · next: preset`);
 
@@ -123,17 +125,20 @@ test.describe('AgentOS first run — the setup card projects the recipe inline, 
         await expect(where.locator('.fm-setup-ask-line')).toContainText('· needs a provider key');
         await expect(where).toHaveClass(/is-open/);
         await card.locator('.fm-setup-key-button').click();
+        await expect(where.locator('.fm-setup-ask-line')).toContainText('· provider key checked');
         await expect(where.locator('.fm-setup-ask-line')).toContainText('· needs a desktop wake choice');
         await expect(where).toHaveClass(/is-open/);
         await card.locator('.fm-setup-wake-enable').click();
         await expect(where, 'desktop wakes consented').toHaveClass(/is-answered/);
         await expect(progress).toHaveText(`${before('write-secrets')} of ${TOTAL} observed ok · next: write-secrets`);
 
-        // the ledger under Details agrees, row for row
+        // the ledger under Details agrees, row for row, and holds the credential file paths
         await card.locator('.fm-setup-details-toggle').click();
         await expect(row('preset')).toHaveClass(/is-ok/);
         await expect(row('plane-credential')).toHaveClass(/is-ok/);
+        await expect(row('plane-credential').locator('.fm-setup-step-reason')).toHaveText(`consented · ${path.join(run.setupRoot, 'credentials', 'plane-credential')}`);
         await expect(row('provider-key')).toHaveClass(/is-ok/);
+        await expect(row('provider-key').locator('.fm-setup-step-reason')).toHaveText(`consented · ${path.join(run.setupRoot, 'credentials', 'provider-key')}`);
         await expect(row('desktop-wake')).toHaveClass(/is-ok/);
 
         // start: the first effect through the block's one button — the secret files land under the run's

@@ -21,6 +21,7 @@ files:
     - consentPrompt.preload.cjs
     - credentialPrompt.mjs
     - credentialPrompt.preload.cjs
+    - credentialVerify.mjs
     - dockerProbe.mjs
     - externalPeers.mjs
     - firstPersistence.mjs
