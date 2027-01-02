@@ -157,7 +157,10 @@ class CockpitVesselBridge extends Base {
             boundId  = provider?.getData('boundProfileId'),
             record   = boundId ? provider.getStore('fleetInstances')?.get(boundId) : null,
             label    = record ? (record.label || String(record.canonicalEndpoint).replace(/^https?:\/\//, '')) : null,
-            pane     = [host.dockModel?.items?.[itemId]?.title ?? itemId, itemId === 'detail' && host.detailRecord?.displayName];
+            pane     = [
+                host.dockModel?.items?.[itemId]?.title ?? itemId,
+                (itemId === 'detail' || itemId === 'conversation') && host.detailRecord?.displayName
+            ];
 
         return [pane.filter(Boolean).join(' · '), label].filter(Boolean).join(' — ')
     }

@@ -54,7 +54,7 @@ function arrangement({sizes = [0.6078, 0.3922], detailColumn = false} = {}) {
         sizes,
         children   : [
             {id: 'fleet-tabs',  items: ['fleet']},
-            {id: 'stream-tabs', items: ['stream', 'tasks', 'memories', 'operator', 'catchUp', 'goldenPath']}
+            {id: 'stream-tabs', items: ['stream', 'tasks', 'conversation', 'memories', 'operator', 'catchUp', 'goldenPath']}
         ]
     };
 

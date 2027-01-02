@@ -15,7 +15,8 @@ export function shippedDockDocument() {
         root  : 'cockpit-root',
         items : {
             fleet       : {reference: 'fleet-grid',       title: 'Fleet', closable: false},
-            stream      : {reference: 'activity-stream',  title: 'Activity'},
+            stream      : {reference: 'activity-stream',   title: 'Activity'},
+            conversation: {reference: 'seat-conversation', title: 'Conversation'},
             memories    : {reference: 'memories',         title: 'Memories'},
             tasks       : {reference: 'tasks',            title: 'Tasks'},
             operator    : {reference: 'operator-mailbox', title: 'Mailbox'},
@@ -30,7 +31,7 @@ export function shippedDockDocument() {
             'cockpit-root'  : {type: 'edge-zone', zones: {center: {nodeId: 'primary-split'}, right: {nodeId: 'secondary-rail', extent: 0.25, resizable: true}}},
             'primary-split' : {type: 'split', orientation: 'vertical', children: ['fleet-tabs', 'stream-tabs'], sizes: [0.6078, 0.3922]},
             'fleet-tabs'    : {type: 'tabs', items: ['fleet'], activeItemId: 'fleet'},
-            'stream-tabs'   : {type: 'tabs', items: ['stream', 'tasks', 'memories', 'operator', 'catchUp', 'goldenPath'], activeItemId: 'stream'},
+            'stream-tabs'   : {type: 'tabs', items: ['stream', 'tasks', 'conversation', 'memories', 'operator', 'catchUp', 'goldenPath'], activeItemId: 'stream'},
             'secondary-rail': {type: 'tabs', items: ['detail', 'perspectives', 'defineAgent', 'wakeRoutes'], activeItemId: 'detail'}
         }
     }
