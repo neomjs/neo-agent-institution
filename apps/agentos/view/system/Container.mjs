@@ -1,5 +1,6 @@
 import BaseContainer                from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import DeploymentServices           from '../../store/DeploymentServices.mjs';
+import InstalledBuildContainer                from './InstalledBuildContainer.mjs';
 import PlaneList                    from './List.mjs';
 import SeatRootContainer             from './SeatRootContainer.mjs';
 import AgentFreshness               from '../../util/AgentFreshness.mjs';
@@ -178,6 +179,11 @@ class Container extends BaseContainer {
                 text     : ''
             }]
         }, {
+            module   : InstalledBuildContainer,
+            cls      : ['fm-system-lane', 'fm-installed-build'],
+            flex     : 'none',
+            reference: 'installed-build'
+        }, {
             module   : SeatRootContainer,
             flex     : 'none',
             reference: 'seat-root-move'
@@ -343,6 +349,8 @@ class Container extends BaseContainer {
                             ? `snapshot ${age ?? 'of unknown age'} — past the horizon · showing the last known picture`
                             : `snapshot ${age ?? 'of unknown age'}`;
         fresh.cls = ['fm-system-fresh', foreign || state === null ? 'is-cold' : unavailable ? 'is-unavailable' : lost || state === 'stale' ? 'is-stale' : 'is-fresh'];
+
+        me.getReference('installed-build').applyPlaneRevisions(services, state === 'ok' || state === 'stale', lost || state === 'stale');
 
         // one reason for the whole view; the cards never invent a plane
         if (unavailable) {

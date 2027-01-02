@@ -1,12 +1,19 @@
 /* AgentOS.view.system.Container — the System keeper-view: the connected instance's engine room. Head
    (title · scope · observe-only chip · freshness · the read's own observation) over the plane cards
-   (system/List.css — the list owns the scroll), the maintenance strip (three lanes, one line each),
+   (system/List.css — the list owns its scroll, with a usable minimum height), the maintenance strip (three lanes, one line each),
    the logs region (honest absence until its verb exists) and the whole-view reason block. Every color
    reads from the --fm-* token layer, every text node from a --fm-text-* role, every gap from the
    --fm-space-* rhythm; nothing here mints a state color. */
 .fm-system-view {
     padding: var(--fm-space-3);
     gap    : var(--fm-space-3);
+    overflow-y: auto;
+
+    /* The revision panel must not squeeze the plane list into an unusable sliver in a short or
+       narrow Dock window. Keep a working list viewport and let the whole System pane scroll. */
+    .fm-plane-list {
+        min-height: min(240px, 40vh);
+    }
 
     .fm-system-head {
         flex-wrap  : wrap;
@@ -116,6 +123,23 @@
     .fm-system-lane-line {
         font : var(--fm-text-detail);
         color: var(--fm-ink-dim);
+    }
+
+    .fm-installed-build {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr));
+        align-items: start;
+        gap: var(--fm-space-3);
+    }
+
+    .fm-build-scope {
+        min-width: 0;
+        gap: var(--fm-space-1);
+    }
+
+    .fm-system-revision {
+        font         : var(--fm-text-detail);
+        overflow-wrap: anywhere;
     }
 
     .fm-system-logs {
