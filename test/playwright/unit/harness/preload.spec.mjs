@@ -426,11 +426,14 @@ test.describe('Electron harness preload capability', () => {
         expect(preloadSource).not.toContain('window.prompt');
         expect(preloadSource).not.toContain('fleet-define-agent');
         expect(preloadSource).not.toContain('credential-prompt');
+        expect(preloadSource).not.toContain('consent-prompt');
         expect(mainSource).not.toContain('<input');
         expect(mainSource).not.toContain("ipcMain.handle('fleet-define-agent'");
         expect(mainSource.match(/ipcMain\.handle\('fleet-request'/g)).toHaveLength(1);
         expect(mainSource.match(/createCredentialPrompt\(/g)).toHaveLength(1);
-        expect(mainSource).toContain("'credentialPrompt.preload.cjs'")
+        expect(mainSource.match(/createConsentPrompt\(/g)).toHaveLength(1);
+        expect(mainSource).toContain("'credentialPrompt.preload.cjs'");
+        expect(mainSource).toContain("'consentPrompt.preload.cjs'")
     })
 
     test('reports the exact bounded cold-first-paint semantics over the private diagnostic channel', async () => {

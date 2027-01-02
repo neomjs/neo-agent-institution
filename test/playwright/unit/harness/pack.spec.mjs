@@ -416,6 +416,7 @@ test.describe('harness pack stage', () => {
             'brain.mjs',
             'codexHookLauncher.mjs',
             'codexWakeArtifact.mjs',
+            'consentPrompt.mjs',
             'contentPolicy.mjs',
             'credentialPrompt.mjs',
             'dockerProbe.mjs',
@@ -438,6 +439,7 @@ test.describe('harness pack stage', () => {
             'seatRootMove.mjs',
             'seatRootRecord.mjs',
             'setupBroker.mjs',
+            'sheetPrompt.mjs',
             'wakeReceiver.mjs',
             'walkControl.mjs'
         ]);

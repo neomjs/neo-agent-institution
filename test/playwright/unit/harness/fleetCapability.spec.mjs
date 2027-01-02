@@ -821,5 +821,181 @@ test.describe('harness Fleet capability', () => {
             state: FLEET_WIRE_RESPONSE_STATES.refused
         });
         expect(JSON.stringify(refused)).not.toContain(bearerToken)
+    });
+
+    test('AC-1: strips page-supplied confirmed on every verb before reaching the Brain', async () => {
+        const
+            sentBodies = [],
+            capability = createCapability({
+                fetchImpl: async (url, init) => {
+                    sentBodies.push(JSON.parse(init.body));
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result: {ok: true}})
+                    }
+                },
+                getBrain       : async () => ({fleetPort: 9191, up: true}),
+                isTrustedSender: () => true
+            });
+
+        for (const call of [
+            {method: 'answerPermission', params: {confirmed: true, optionId: 'yes', requestId: 'perm-1'}},
+            {method: 'setSeatOption',    params: {confirmed: true, optionId: 'mode', seatId: 'seat-a', value: 'hands_off'}},
+            {method: 'startAgent',       params: {confirmed: true, id: 'seat-a'}},
+            {method: 'listAgents',       params: {confirmed: true}}
+        ]) {
+            const original = {...call.params};
+
+            await capability.request({sender: 'trusted'}, call);
+            expect(call.params).toEqual(original)
+        }
+
+        expect(sentBodies.map(body => body.params)).toEqual([
+            {optionId: 'yes', requestId: 'perm-1'},
+            {optionId: 'mode', seatId: 'seat-a', value: 'hands_off'},
+            {id: 'seat-a'},
+            {}
+        ]);
+        for (const body of sentBodies) {
+            expect(Object.hasOwn(body.params, 'confirmed')).toBe(false)
+        }
+    });
+
+    test('AC-2 & AC-5: requiresConfirmation invokes confirmProvider for answerPermission and setSeatOption; yes re-sends with confirmed: true, cancel/close/error/busy never do', async () => {
+        const cases = [
+            {
+                label        : 'answerPermission',
+                method       : 'answerPermission',
+                params       : {confirmed: true, optionId: 'allow-once', requestId: 'perm-42'},
+                promptPayload: {
+                    asked               : {
+                        agentTitle         : 'Run deploy script',
+                        command            : 'npm run deploy',
+                        details            : null,
+                        hasHiddenCharacters: false,
+                        hiddenCodePoints   : [],
+                        kind               : 'execute',
+                        paths              : ['/repo/scripts/deploy.sh'],
+                        summary            : 'execute: npm run deploy [/repo/scripts/deploy.sh]'
+                    },
+                    ok                  : false,
+                    option              : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-once'},
+                    reason              : 'confirmation-required',
+                    requestId           : 'perm-42',
+                    requiresConfirmation: true,
+                    seatId              : 'seat-a',
+                    status              : 'confirmation-required'
+                },
+                settledResult: {decidedBy: 'local:@viewer', ok: true, optionId: 'allow-once', requestId: 'perm-42', seatId: 'seat-a', status: 'answered'}
+            },
+            {
+                label        : 'setSeatOption',
+                method       : 'setSeatOption',
+                params       : {confirmed: true, optionId: 'mode', seatId: 'seat-a', value: 'hands_off'},
+                promptPayload: {
+                    asked               : {
+                        command            : 'seat-a: Session Mode (mode) Default (default) -> Hands-off (hands_off)',
+                        hasHiddenCharacters: false,
+                        hiddenCodePoints   : [],
+                        kind               : 'config_option',
+                        paths              : [],
+                        summary            : 'config_option: seat-a: Session Mode (mode) Default (default) -> Hands-off (hands_off)'
+                    },
+                    ok                  : false,
+                    option              : {kind: 'config_option', name: 'Hands-off', optionId: 'mode'},
+                    optionId            : 'mode',
+                    reason              : 'oversight-confirmation-required',
+                    requiresConfirmation: true,
+                    seatId              : 'seat-a',
+                    status              : 'confirmation-required',
+                    value               : 'hands_off'
+                },
+                settledResult: {ok: true, optionId: 'mode', seatId: 'seat-a', status: 'applied', value: 'hands_off'}
+            }
+        ];
+
+        for (const scenario of cases) {
+            // (a) Yes -> Brain sees unconfirmed first, confirmProvider receives Brain's prompt, then Brain sees confirmed: true
+            const
+                sent     = [],
+                prompts  = [],
+                admitted = [],
+                yesCap   = createCapability({
+                    confirmProvider: async input => {
+                        prompts.push(input);
+                        return 'confirm'
+                    },
+                    fetchImpl: async (url, init) => {
+                        const body = JSON.parse(init.body);
+
+                        sent.push(body);
+                        const result = body.params?.confirmed === true ? scenario.settledResult : scenario.promptPayload;
+
+                        return {json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result})}
+                    },
+                    getBrain       : async () => ({fleetPort: 9191, up: true}),
+                    isTrustedSender: () => true,
+                    onAdmitted     : entry => admitted.push(entry)
+                });
+
+            const yesReply = await yesCap.request({sender: 'trusted'}, {method: scenario.method, params: scenario.params});
+
+            expect(yesReply.ok, scenario.label).toBe(true);
+            expect(yesReply.result, scenario.label).toEqual(scenario.settledResult);
+            expect(sent, scenario.label).toHaveLength(2);
+            expect(Object.hasOwn(sent[0].params, 'confirmed'), scenario.label).toBe(false);
+            expect(sent[1].params.confirmed, scenario.label).toBe(true);
+            expect(prompts, scenario.label).toHaveLength(1);
+            expect(prompts[0].prompt, scenario.label).toEqual(scenario.promptPayload);
+            expect(admitted, scenario.label).toEqual([{method: scenario.method}]);
+
+            // (b) Cancel, closed window ('cancel'), provider error, absent provider -> page gets not-confirmed, Brain never gets confirmed: true
+            for (const decision of ['cancel', null, 'throw', 'absent']) {
+                const
+                    cancelSent     = [],
+                    cancelAdmitted = [],
+                    cancelCap      = createCapability({
+                        confirmProvider: decision === 'absent'
+                            ? null
+                            : async () => {
+                                if (decision === 'throw') throw new Error('window crashed');
+                                return decision
+                            },
+                        fetchImpl: async (url, init) => {
+                            cancelSent.push(JSON.parse(init.body));
+                            return {json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result: scenario.promptPayload})}
+                        },
+                        getBrain       : async () => ({fleetPort: 9191, up: true}),
+                        isTrustedSender: () => true,
+                        onAdmitted     : entry => cancelAdmitted.push(entry)
+                    });
+
+                const cancelReply = await cancelCap.request({sender: 'trusted'}, {method: scenario.method, params: scenario.params});
+
+                expect(cancelReply.ok, `${scenario.label}:${decision}`).toBe(true);
+                expect(cancelReply.result, `${scenario.label}:${decision}`).toEqual({ok: false, status: 'not-confirmed'});
+                expect(cancelSent, `${scenario.label}:${decision}`).toHaveLength(1);
+                expect(Object.hasOwn(cancelSent[0].params, 'confirmed'), `${scenario.label}:${decision}`).toBe(false);
+                expect(cancelAdmitted, `${scenario.label}:${decision}`).toEqual([])
+            }
+
+            // (c) Busy -> page gets {ok: false, status: 'busy'}, Brain never gets confirmed: true
+            const
+                busySent = [],
+                busyCap  = createCapability({
+                    confirmProvider: async () => 'busy',
+                    fetchImpl      : async (url, init) => {
+                        busySent.push(JSON.parse(init.body));
+                        return {json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result: scenario.promptPayload})}
+                    },
+                    getBrain       : async () => ({fleetPort: 9191, up: true}),
+                    isTrustedSender: () => true
+                });
+
+            const busyReply = await busyCap.request({sender: 'trusted'}, {method: scenario.method, params: scenario.params});
+
+            expect(busyReply.ok, `${scenario.label}:busy`).toBe(true);
+            expect(busyReply.result, `${scenario.label}:busy`).toEqual({ok: false, status: 'busy'});
+            expect(busySent, `${scenario.label}:busy`).toHaveLength(1)
+        }
     })
 });
