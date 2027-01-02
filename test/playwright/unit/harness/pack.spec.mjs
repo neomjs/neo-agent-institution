@@ -1,4 +1,5 @@
 import {expect, test}                                       from '@playwright/test';
+import * as acorn                                           from 'acorn';
 import * as yaml                                            from 'js-yaml';
 import {copyFile, mkdtemp, readFile, rm}                    from 'node:fs/promises';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -444,7 +445,7 @@ test.describe('harness pack stage', () => {
         expect(mainSource).toContain('loadFleetRuntimeContracts({productRoot, runtimeRoot: agentosRuntimeRoot})');
         // the settled wake receiver is logged with its origin, and reaches the Fleet child, its only consumer
         expect(mainSource).toContain('receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`)');
-        expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverCustody\?\.env\(\), NEO_FLEET_BEARER: fleetBearerToken/);
+        expect(mainSource).toMatch(/env\s+: \{\.\.\.packagedEnv, \.\.\.wakeReceiverCustody\?\.env\(\), NEO_FLEET_PORT: String\(fleetPort\)/);
         // a receiver the setup installs later restarts that child alone, once the running boot has settled
         expect(mainSource).toMatch(/createWakeReceiverCustody\(\{\s+booted\s+: \(\) => brainBootPromise,[^]*?restartFleet: restartOwnedFleet,/);
         expect(mainSource).toMatch(/async function restartOwnedFleet\(\) \{\s+if \(!brainState\.children\.some\(entry => entry\.label === 'fleet'\)\) return false;\s+await quiesceOwnedFleet\(\(\) => \{\}\);\s+return true\s+\}/);
@@ -474,6 +475,49 @@ test.describe('harness pack stage', () => {
             expect(body, `${name} spawns a Fleet`).toContain('NEO_FLEET_PORT');
             expect(body, `${name} leaves open-work wakes off`).not.toContain('NEO_FLEET_OPEN_WORK_WAKES')
         }
+    });
+
+    test('every Fleet child launch and respawn in main.mjs pipes fleetBearer and never places NEO_FLEET_BEARER in child env or profile (#1423)', async () => {
+        const
+            mainSource  = await readFile(fileURLToPath(new URL('../../../../harness/main.mjs', import.meta.url)), 'utf8'),
+            ast         = acorn.parse(mainSource, {ecmaVersion: 'latest', sourceType: 'module'}),
+            fleetSpawns = [],
+            bearerKeys  = [],
+            visit       = node => {
+                if (!node || typeof node !== 'object') return;
+                if (node.type === 'Property' && (node.key?.name === 'NEO_FLEET_BEARER' || node.key?.value === 'NEO_FLEET_BEARER')) {
+                    bearerKeys.push(node)
+                }
+                if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'startBrainChild') {
+                    const arg = node.arguments[0];
+                    if (arg?.type === 'ObjectExpression') {
+                        const entry = arg.properties.find(p => p.type === 'Property' && p.key?.name === 'entry');
+                        if (entry?.value?.type === 'Identifier' && entry.value.name === 'FLEET_SERVER_ENTRY') {
+                            fleetSpawns.push(arg)
+                        }
+                    }
+                }
+                for (const value of Object.values(node)) {
+                    if (Array.isArray(value)) value.forEach(visit);
+                    else if (value && typeof value === 'object' && 'type' in value) visit(value)
+                }
+            };
+
+        visit(ast);
+
+        // All 4 Fleet spawn sites: bootProductBrain (launch + respawn), bootUiFleetTransport (launch + respawn),
+        // bootSmokeBrain (smoke launch), and runRehearsalArm (rehearsal unclean reboot).
+        expect(fleetSpawns).toHaveLength(4);
+
+        for (const arg of fleetSpawns) {
+            const bearerProp = arg.properties.find(p => p.type === 'Property' && p.key?.name === 'fleetBearer');
+            expect(bearerProp?.value?.type, 'Fleet spawn must pass fleetBearer identifier').toBe('Identifier');
+            expect(bearerProp?.value?.name).toBe('fleetBearerToken');
+            expect(mainSource.slice(arg.start, arg.end)).not.toContain('NEO_FLEET_BEARER')
+        }
+
+        // Nowhere in main.mjs may NEO_FLEET_BEARER be written as an object property (env/profile)
+        expect(bearerKeys).toHaveLength(0)
     });
 
     test('source-relative traversal rejects nested and normalized harness-root escapes', async () => {

@@ -1596,8 +1596,9 @@ async function bootProductBrain() {
                         entry            : FLEET_SERVER_ENTRY,
                         args             : launcherRuntime.launchArgs,
                         credentialPipe   : launchedPlane !== null,
+                        fleetBearer      : fleetBearerToken,
                         verificationProof: launcherRuntime.verificationProof,
-                        env              : {...packagedEnv, ...wakeReceiverCustody?.env(), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
+                        env              : {...packagedEnv, ...wakeReceiverCustody?.env(), NEO_FLEET_PORT: String(fleetPort), ...(localPlane?.planeEnv ?? {})},
                         onLog            : line => {fleetLastLine = line; brainLog(line)},
                         repoRoot         : agentosRuntimeRoot
                     })),
@@ -1833,8 +1834,9 @@ async function bootUiFleetTransport() {
         spawnUiFleet = port => startBrainChild({
             entry            : FLEET_SERVER_ENTRY,
             args             : launcherRuntime.launchArgs,
+            fleetBearer      : fleetBearerToken,
             verificationProof: launcherRuntime.verificationProof,
-            env              : {...(app.isPackaged ? {ELECTRON_RUN_AS_NODE: '1'} : {}), NEO_FLEET_BEARER: fleetBearerToken, NEO_FLEET_PORT: String(port)},
+            env              : {...(app.isPackaged ? {ELECTRON_RUN_AS_NODE: '1'} : {}), NEO_FLEET_PORT: String(port)},
             onLog            : brainLog,
             repoRoot         : agentosRuntimeRoot
         });
@@ -1940,7 +1942,6 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
             ...(packagedMode
                 ? {...buildPackagedBrainEnv({agentsRoot: path.join(isolationRoot, 'fleet', 'agents'), backupRoot: path.join(isolationRoot, 'backups'), dataRoot: isolationRoot}), ...runtimeEnv, NEO_CHROMA_PORT: String(chromaPort), NEO_FLEET_PORT: String(fleetPort), NEO_NL_PORT: String(bridgePort)}
                 : buildBrainProfile({bridgePort, chromaPort, fleetPort, isolationRoot})),
-            NEO_FLEET_BEARER: fleetBearerToken,
             ...planeEnv,
             ...extraEnv
         },
@@ -1993,6 +1994,7 @@ async function bootSmokeBrain({extraEnv = {}, beforeFleet = null, fleetReadyMs =
             entry            : FLEET_SERVER_ENTRY,
             args             : launcherRuntime.launchArgs,
             credentialPipe   : launchedPlane !== null,
+            fleetBearer      : fleetBearerToken,
             verificationProof: launcherRuntime.verificationProof,
             env              : fleetProfile,
             onLog          : line => {
@@ -2290,7 +2292,15 @@ async function runRehearsalArm() {
                 });
                 await beforeBoot();
 
-                const next = startBrainChild({args: launcherRuntime.launchArgs, entry: FLEET_SERVER_ENTRY, env: profile, onLog: brainLog, repoRoot: agentosRuntimeRoot, verificationProof: launcherRuntime.verificationProof});
+                const next = startBrainChild({
+                    args             : launcherRuntime.launchArgs,
+                    entry            : FLEET_SERVER_ENTRY,
+                    env              : profile,
+                    fleetBearer      : fleetBearerToken,
+                    onLog            : brainLog,
+                    repoRoot         : agentosRuntimeRoot,
+                    verificationProof: launcherRuntime.verificationProof
+                });
 
                 registerBrainChild({child: next, ...next.neoHarnessIdentity, label: 'fleet'});
                 recordSmokeRunState(smokeRoot);
