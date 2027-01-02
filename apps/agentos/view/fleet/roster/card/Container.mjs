@@ -149,6 +149,17 @@ class AgentCard extends Container {
                         flex     : 'none',
                         reference: 'card-state'
                     }, {
+                        // open ACP permission-question indicator: hidden when count is 0/null;
+                        // clicking jumps straight to this seat's conversation pane.
+                        module   : Button,
+                        cls      : ['fm-card-asking'],
+                        flex     : 'none',
+                        handler  : 'onAskingClick',
+                        hidden   : true,
+                        iconCls  : 'fa-solid fa-circle-question',
+                        reference: 'card-asking',
+                        ui       : 'secondary'
+                    }, {
                         // S2 telltale: ONE compound chip for both axes, hidden while nominal.
                         ntype    : 'component',
                         cls      : ['fm-card-telltale'],
@@ -365,6 +376,8 @@ class AgentCard extends Container {
             laneBadge          = me.getReference('card-lane-count'),
             telltale           = me.getReference('card-telltale'),
             telltaleDesc       = Telltale.describeTelltale({throttle: record.throttle, wake: record.wake}),
+            askingChip         = me.getReference('card-asking'),
+            askingCount        = Number.isInteger(record.pendingPermissionCount) && record.pendingPermissionCount > 0 ? record.pendingPermissionCount : 0,
             openWorkChip       = me.getReference('card-open-work'),
             openWork           = OpenWorkSeat.describe(record.openWork),
             strip              = me.getReference('source-strip'),
@@ -451,6 +464,21 @@ class AgentCard extends Container {
         telltale.changeVdomRootKey('aria-label', telltaleDesc.ariaLabel);
         telltale.changeVdomRootKey('data-mark', telltaleDesc.hidden ? null : telltaleDesc.mark);
         telltale.changeVdomRootKey('title', telltaleDesc.title);
+
+        if (askingChip) {
+            let askingText  = askingCount === 1 ? 'Asking' : `Asking (${askingCount})`,
+                askingLabel = askingCount > 0
+                    ? `Open ${nameSlot.text} conversation — ${askingCount === 1 ? '1 permission question waiting' : `${askingCount} permission questions waiting`}`
+                    : null;
+
+            askingChip.set({
+                hidden: askingCount === 0,
+                text  : askingCount > 0 ? askingText : ''
+            });
+            askingChip.changeVdomRootKey('aria-label', askingLabel);
+            askingChip.changeVdomRootKey('data-count', askingCount > 0 ? askingCount : null);
+            askingChip.changeVdomRootKey('title', askingLabel)
+        }
 
         openWorkChip.set({
             cls   : ['fm-card-open-work', ...(openWork.stale ? ['is-stale'] : [])],

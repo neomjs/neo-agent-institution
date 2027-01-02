@@ -399,6 +399,35 @@ class CockpitPerspectives extends Base {
 
         return {errors, imported: saved}
     }
+
+    /**
+     * @summary Activates a docked tab pane (or reveals it from a rail) so navigating from a card
+     * brings the target pane directly into view without disturbing other dock splits.
+     * @param {AgentOS.view.fleet.cockpit.Container} cockpit
+     * @param {String}                               itemId
+     * @returns {Boolean} True when a dock activation or reveal ran
+     */
+    static activatePane(cockpit, itemId) {
+        if (!cockpit?.dockModel || !itemId) return false;
+
+        let tabsNodeId = WorkspaceDocument.findContainingTabsId(cockpit.dockModel, itemId);
+
+        if (!tabsNodeId) return false;
+
+        if (cockpit.dockModel.items?.[itemId]?.autoHidden && this.isEdgeMember(cockpit.dockModel, tabsNodeId)) {
+            cockpit.revealRailItem?.(itemId);
+            return true
+        }
+
+        let result = cockpit.applyDockZoneOperation?.({itemId, operation: 'setActiveItem', tabsNodeId});
+
+        if (result && !result.errors?.length) {
+            cockpit.onDockZoneDocumentChange?.({document: result.document});
+            return true
+        }
+
+        return false
+    }
 }
 
 export default Neo.setupClass(CockpitPerspectives);

@@ -70,6 +70,16 @@ class AgentCardController extends Controller {
     }
 
     /**
+     * @summary Opens the seated agent's conversation pane directly when the operator clicks the
+     * card's asking-question indicator.
+     */
+    onAskingClick() {
+        let agentId = this.component.record?.agentId ?? null;
+
+        agentId && this.component.fire('openConversation', {agentId})
+    }
+
+    /**
      * @summary Fires the card's lifecycle intent for the clicked control.
      *
      * Reads the durable `agentId` from the card's record and the `action`

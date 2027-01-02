@@ -1,6 +1,7 @@
 import Button                    from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import Component                 from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container                 from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import ConversationComposer      from './Composer.mjs';
 import ConversationController    from './Controller.mjs';
 import ConversationMessageView   from './MessageView.mjs';
 import ConversationStateProvider from './StateProvider.mjs';
@@ -57,6 +58,16 @@ class ConversationContainer extends Container {
          */
         pageLimit: 100,
         /**
+         * Fast poll interval (ms) for `listPermissionRequests` while a turn is running or asking.
+         * @member {Number} permissionPollFastMs=400
+         */
+        permissionPollFastMs: 400,
+        /**
+         * Calm safety poll interval (ms) for `listPermissionRequests` while an ACP seat is idle.
+         * @member {Number} permissionPollIdleMs=2500
+         */
+        permissionPollIdleMs: 2500,
+        /**
          * Delay (ms) before reopening the live stream after a backpressure `gap` frame.
          * @member {Number} reconnectDelayMs=150
          */
@@ -84,6 +95,14 @@ class ConversationContainer extends Container {
          */
         stateProvider: ConversationStateProvider,
         /**
+         * @member {Object} _vdom={role:'region','aria-label':'Agent conversation',cn:[]}
+         */
+        _vdom: {
+            'aria-label': 'Agent conversation',
+            role        : 'region',
+            cn          : []
+        },
+        /**
          * @member {Object[]} items
          * @reactive
          */
@@ -106,7 +125,13 @@ class ConversationContainer extends Container {
                         'fm-conversation-badge',
                         `is-${data.viewState}`,
                         `is-live-${data.liveStatus}`,
-                        ...(data.isStopped ? [data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'] : [])
+                        ...(data.isStopped
+                            ? [data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped']
+                            : [
+                                ...(data.pendingPermissionCount > 0 ? ['is-asking'] : []),
+                                ...(data.needsLogin ? ['is-login'] : []),
+                                ...(data.queuedCount > 0 ? ['is-queued'] : [])
+                            ])
                     ],
                     text: data => data.headerBadgeLabel
                 },
@@ -292,6 +317,56 @@ class ConversationContainer extends Container {
             },
             listeners : {reachStart: 'onReachStart'},
             reference : 'message-list'
+        }, {
+            module   : Container,
+            bind     : {
+                cls   : data => ['fm-conversation-composer-status', `is-kind-${data.composerStatusKind}`],
+                hidden: data => !data.showComposerStatus
+            },
+            cls      : ['fm-conversation-composer-status'],
+            flex     : 'none',
+            hidden   : true,
+            layout   : {align: 'center', ntype: 'hbox', wrap: 'wrap'},
+            reference: 'composer-status',
+            role     : 'status',
+            vdom     : {'aria-live': 'polite'},
+            items    : [{
+                module   : Component,
+                bind     : {text: data => data.composerStatusText},
+                cls      : ['fm-conversation-composer-status-text'],
+                flex     : 1,
+                reference: 'composer-status-text',
+                tag      : 'span'
+            }, {
+                module   : Button,
+                bind     : {hidden: data => !data.showJumpToQuestion},
+                cls      : ['fm-conversation-jump-question'],
+                flex     : 'none',
+                handler  : 'onJumpToQuestionClick',
+                hidden   : true,
+                reference: 'jump-to-question-button',
+                text     : 'View question',
+                ui       : 'secondary'
+            }]
+        }, {
+            module   : ConversationComposer,
+            bind     : {
+                canSubmit      : data => data.canSubmitComposer,
+                hidden         : data => !data.showComposer,
+                placeholderHint: data => data.composerPlaceholder,
+                queuedCount    : data => data.queuedCount,
+                running        : data => data.turnRunning,
+                stopping       : data => data.cancellingTurn
+            },
+            flex     : 'none',
+            hidden   : true,
+            listeners: {
+                blockedSubmit: 'onComposerBlockedSubmit',
+                draftChange  : 'onComposerDraftChange',
+                send         : 'onComposerSend',
+                stop         : 'onComposerStop'
+            },
+            reference: 'composer'
         }]
     }
 

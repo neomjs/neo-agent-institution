@@ -447,7 +447,8 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await expect(pane).toContainText('Truncated in transcript history — full text was 20,018 bytes (19.5 KB).');
         await expect(pane).toContainText('1/3 done');
         await expect(pane.locator('.neo-chat-part-interrupt')).toBeVisible();
-        await expect(pane).toContainText('execute: npm run test-unit');
+        await expect(pane.locator('.neo-chat-part-interrupt')).toContainText('execute');
+        await expect(pane.locator('.neo-chat-part-interrupt')).toContainText('npm run test-unit');
         await expect(pane).toContainText('Allow once · by @operator');
         await expect(pane.locator('.neo-chat-part-interrupt-resolution-time')).toBeVisible();
         await expect(pane).toContainText('Model provider returned HTTP 429 rate limit exceeded');
@@ -649,9 +650,9 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         for (const theme of ['dark', 'light']) {
             if (theme === 'light') {
                 await themeButton.click();
-                await expect(page.locator('.neo-theme-neo-light')).toHaveCount(1, {timeout: 10000})
+                await expect(page.locator('body')).toHaveClass(/\bneo-theme-neo-light\b/, {timeout: 10000})
             } else {
-                await expect(page.locator('.neo-theme-neo-dark')).toHaveCount(1, {timeout: 10000})
+                await expect(page.locator('body')).toHaveClass(/\bneo-theme-neo-dark\b/, {timeout: 10000})
             }
 
             // State 1: Agent that doesn't speak the protocol
@@ -724,7 +725,7 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
 
         // Switch back to dark theme for keyboard, ARIA, reconnect, retry, and 360px verification
         await themeButton.click();
-        await expect(page.locator('.neo-theme-neo-dark')).toHaveCount(1, {timeout: 10000});
+        await expect(page.locator('body')).toHaveClass(/\bneo-theme-neo-dark\b/, {timeout: 10000});
         await page.waitForTimeout(300);
 
         // Verify lost connection shows Reconnecting badge, waits backoff, reopens from cursor, and returns to Live
@@ -759,9 +760,8 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await expect(announcerEl).toHaveAttribute('aria-live', 'polite');
         await expect(announcerEl).toHaveAttribute('aria-atomic', 'true');
 
-        // Verify structured turn-origin distinction in the live DOM (cockpit vs wake)
+        // Verify structured turn-origin distinction in the live DOM (cockpit at Turn 13; wake verified after stepping up to Turn 11)
         await expect(pane.locator('[data-origin="cockpit"]').first()).toContainText('Cockpit');
-        await expect(pane.locator('[data-origin="wake"]').first()).toContainText('Wake · @neo-opus-ada');
 
         // Verify keyboard row navigation inside role="log": ArrowUp steps from Turn 13 assistant
         // up through Turn 12 failed turn to Turn 11 assistant (containing the collapsible Plan part).
@@ -807,6 +807,15 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await expect(planToggle).toBeFocused();
         await page.keyboard.press('Space');
         await expect(planToggle).toHaveAttribute('aria-expanded', String(initiallyExpanded));
+
+        // Step up to Turn 11 (wake-triggered) so the virtualized list mounts it deterministically
+        await planRow.focus();
+        for (let step = 0; step < 4; step++) {
+            if (await pane.locator('[data-origin="wake"]').count() > 0) break;
+            await page.keyboard.press('ArrowUp');
+            await page.waitForTimeout(80)
+        }
+        await expect(pane.locator('[data-origin="wake"]').first()).toContainText('Wake · @neo-opus-ada');
 
         // 360px narrow width verification — zero horizontal overflow on active conversation & state card
         const jumpBtn = pane.getByRole('button', {name: /jump to latest/i});

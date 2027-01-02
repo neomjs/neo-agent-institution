@@ -38,6 +38,12 @@ class LivenessController extends ViewerWakeController {
     }
 
     /**
+     * Monotonic read-fence for pending permission count projection across roster cards.
+     * @member {Number} pendingPermissionsGeneration=0
+     * @protected
+     */
+    pendingPermissionsGeneration = 0
+    /**
      * The reader's clock (epoch ms) at the last roster admission — the observation instant of every
      * detail pane that reads the roster row (the repository pane today).
      * @member {Number|null} rosterObservedAt=null
@@ -307,7 +313,52 @@ class LivenessController extends ViewerWakeController {
     admitRoster(answer) {
         FleetAdmission.admitRoster(this, answer);
         PlaneCredentialCheck.observe(this, answer.capabilities);
-        this.onRosterSettled()
+        this.onRosterSettled();
+        void this.syncPendingPermissions()
+    }
+
+    /**
+     * @summary Projects live open permission request counts from `bridge.listPermissionRequests({})`
+     * onto `stores.fleetRoster` records so cards display the clickable Asking indicator.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async syncPendingPermissions() {
+        let me     = this,
+            bridge = me.bridge,
+            store  = me.resolveFleetRosterStore();
+
+        if (!store || typeof bridge?.listPermissionRequests !== 'function') return;
+
+        let all = store.allItems?.items ?? store.items ?? [];
+
+        if (!all.some(rec => rec.harnessType === 'acp')) return;
+
+        let gen = ++me.pendingPermissionsGeneration;
+
+        try {
+            let reply = await bridge.listPermissionRequests({});
+
+            if (gen !== me.pendingPermissionsGeneration || me.isDestroyed || reply?.ok === false) return;
+
+            let counts = new Map();
+
+            for (const req of Array.isArray(reply?.requests) ? reply.requests : []) {
+                if (typeof req?.seatId === 'string' && req.seatId) {
+                    counts.set(req.seatId, (counts.get(req.seatId) ?? 0) + 1)
+                }
+            }
+
+            let current = store.allItems?.items ?? store.items ?? [];
+
+            for (const rec of current) {
+                let next = counts.get(rec.agentId) ?? 0;
+
+                if (next > 0 || (Number.isInteger(rec.pendingPermissionCount) && rec.pendingPermissionCount !== next)) {
+                    rec.set({pendingPermissionCount: next})
+                }
+            }
+        } catch {/* opportunistic permission badge refresh */}
     }
 
     /**

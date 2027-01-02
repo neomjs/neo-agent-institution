@@ -51,6 +51,8 @@ const
         'error',
         'gap',
         'heartbeat',
+        'permission_request',
+        'permission_resolved',
         'plan',
         'ready',
         'replaced',

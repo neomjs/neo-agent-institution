@@ -334,7 +334,7 @@ test.describe('Fleet cockpit AgentCard — resident card rendering its roster re
         expect(line.layout.wrap).toBe('wrap');
         expect(line.flex).toBe('none');
         expect(line.items.map(item => item.reference)).toEqual([
-            'state-dot', 'card-state', 'card-telltale', 'card-open-work', 'card-presence', 'card-beacon', 'card-lane-count'
+            'state-dot', 'card-state', 'card-asking', 'card-telltale', 'card-open-work', 'card-presence', 'card-beacon', 'card-lane-count'
         ]);
 
         card.destroy()
