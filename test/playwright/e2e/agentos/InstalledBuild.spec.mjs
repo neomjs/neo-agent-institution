@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {projectDeploymentStateForFleet} from '../../../../node_modules/neo-agent-brain/ai/services/fleet/projectDeploymentStateForFleet.mjs';
 
 const
     checkedAt = '2026-12-23T08:37:05.256Z',
@@ -7,7 +8,7 @@ const
         comparison: {aheadBy: 0, behindBy, checkedAt, upstream: behindBy ? sha('f') : sha(letter), source: 'github'}}),
     build = {state: 'available', owners: {product: owner('c', 0), brain: owner('b', 11), engine: owner('e', 3)}},
     generatedAt = 1790000000000,
-    picture = {state: 'ok', ageMs: 12000, observedAt: null, generatedAt,
+    picture = projectDeploymentStateForFleet({generatedAt,
         services: ['mc-server', 'kb-server', 'chroma', 'fleet-server', 'orchestrator', 'embedding'].map((serviceKey, index) => ({
             serviceKey, status: 'available', observedAt: generatedAt,
             memoryPressure: {disposition: 'below'},
@@ -16,7 +17,7 @@ const
             diagnosis: {status: 'healthy'},
             ...(index < 2 ? {runtimeRevision: {revision: sha(index ? 'b' : 'a'), behindBy: index ? 11 : 49,
                 checkedAt, comparedTo: 'dev', reason: null}} : {})
-        }))};
+        }))}, {ageMs: 12000});
 
 for (const width of [1552, 700]) {
     test(`independent local/plane revisions and reachable service cards at ${width}px`, async ({page}) => {
