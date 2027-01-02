@@ -838,10 +838,11 @@ test.describe('harness Fleet capability', () => {
             });
 
         for (const call of [
-            {method: 'answerPermission', params: {confirmed: true, optionId: 'yes', requestId: 'perm-1'}},
-            {method: 'setSeatOption',    params: {confirmed: true, optionId: 'mode', seatId: 'seat-a', value: 'hands_off'}},
-            {method: 'startAgent',       params: {confirmed: true, id: 'seat-a'}},
-            {method: 'listAgents',       params: {confirmed: true}}
+            {method: 'answerPermission',  params: {confirmed: true, optionId: 'yes', requestId: 'perm-1'}},
+            {method: 'setSeatOption',     params: {confirmed: true, optionId: 'mode', seatId: 'seat-a', value: 'hands_off'}},
+            {method: 'setModelLaneState', params: {confirmed: true, enabled: false, lane: 'embedding', reason: 'save RAM'}},
+            {method: 'startAgent',        params: {confirmed: true, id: 'seat-a'}},
+            {method: 'listAgents',        params: {confirmed: true}}
         ]) {
             const original = {...call.params};
 
@@ -852,6 +853,7 @@ test.describe('harness Fleet capability', () => {
         expect(sentBodies.map(body => body.params)).toEqual([
             {optionId: 'yes', requestId: 'perm-1'},
             {optionId: 'mode', seatId: 'seat-a', value: 'hands_off'},
+            {enabled: false, lane: 'embedding', reason: 'save RAM'},
             {id: 'seat-a'},
             {}
         ]);
@@ -860,22 +862,23 @@ test.describe('harness Fleet capability', () => {
         }
     });
 
-    test('AC-2 & AC-5: requiresConfirmation invokes confirmProvider for answerPermission and setSeatOption; yes re-sends with confirmed: true, cancel/close/error/busy never do', async () => {
+    test('AC-2 & AC-5: requiresConfirmation invokes confirmProvider for answerPermission, setSeatOption, and setModelLaneState; yes re-sends ALL original params with confirmed: true, cancel/close/error/busy never do', async () => {
         const cases = [
             {
-                label        : 'answerPermission',
-                method       : 'answerPermission',
-                params       : {confirmed: true, optionId: 'allow-once', requestId: 'perm-42'},
-                promptPayload: {
+                expectedCleanParams: {optionId: 'allow-once', requestId: 'perm-42'},
+                label              : 'answerPermission',
+                method             : 'answerPermission',
+                params             : {confirmed: true, optionId: 'allow-once', requestId: 'perm-42'},
+                promptPayload      : {
                     asked               : {
                         agentTitle         : 'Run deploy script',
                         command            : 'npm run deploy',
-                        details            : null,
+                        details            : '{"env":"staging"}',
                         hasHiddenCharacters: false,
                         hiddenCodePoints   : [],
                         kind               : 'execute',
                         paths              : ['/repo/scripts/deploy.sh'],
-                        summary            : 'execute: npm run deploy [/repo/scripts/deploy.sh]'
+                        summary            : 'execute: npm run deploy [/repo/scripts/deploy.sh] (also: env)'
                     },
                     ok                  : false,
                     option              : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-once'},
@@ -888,10 +891,11 @@ test.describe('harness Fleet capability', () => {
                 settledResult: {decidedBy: 'local:@viewer', ok: true, optionId: 'allow-once', requestId: 'perm-42', seatId: 'seat-a', status: 'answered'}
             },
             {
-                label        : 'setSeatOption',
-                method       : 'setSeatOption',
-                params       : {confirmed: true, optionId: 'mode', seatId: 'seat-a', value: 'hands_off'},
-                promptPayload: {
+                expectedCleanParams: {optionId: 'mode', seatId: 'seat-a', value: 'hands_off'},
+                label              : 'setSeatOption',
+                method             : 'setSeatOption',
+                params             : {confirmed: true, optionId: 'mode', seatId: 'seat-a', value: 'hands_off'},
+                promptPayload      : {
                     asked               : {
                         command            : 'seat-a: Session Mode (mode) Default (default) -> Hands-off (hands_off)',
                         hasHiddenCharacters: false,
@@ -910,11 +914,36 @@ test.describe('harness Fleet capability', () => {
                     value               : 'hands_off'
                 },
                 settledResult: {ok: true, optionId: 'mode', seatId: 'seat-a', status: 'applied', value: 'hands_off'}
+            },
+            {
+                expectedCleanParams: {enabled: false, lane: 'embedding', reason: 'free unified memory'},
+                label              : 'setModelLaneState',
+                method             : 'setModelLaneState',
+                params             : {confirmed: true, enabled: false, lane: 'embedding', reason: 'free unified memory'},
+                promptPayload      : {
+                    asked               : {
+                        agentTitle         : null,
+                        command            : 'LM Studio embedding lane: On -> Off — free unified memory',
+                        details            : null,
+                        hasHiddenCharacters: false,
+                        hiddenCodePoints   : [],
+                        kind               : 'model_lane',
+                        paths              : [],
+                        summary            : 'model_lane: LM Studio embedding lane: On -> Off — free unified memory'
+                    },
+                    enabled             : false,
+                    lane                : 'embedding',
+                    ok                  : false,
+                    reason              : 'confirmation-required',
+                    requiresConfirmation: true,
+                    status              : 'confirmation-required'
+                },
+                settledResult: {changed: true, enabled: false, lane: 'embedding', ok: true, status: 'ok'}
             }
         ];
 
         for (const scenario of cases) {
-            // (a) Yes -> Brain sees unconfirmed first, confirmProvider receives Brain's prompt, then Brain sees confirmed: true
+            // (a) Yes -> Brain sees unconfirmed first, confirmProvider receives Brain's prompt, then Brain sees ALL original params + confirmed: true
             const
                 sent     = [],
                 prompts  = [],
@@ -942,9 +971,12 @@ test.describe('harness Fleet capability', () => {
             expect(yesReply.ok, scenario.label).toBe(true);
             expect(yesReply.result, scenario.label).toEqual(scenario.settledResult);
             expect(sent, scenario.label).toHaveLength(2);
+            expect(sent[0].params, scenario.label).toEqual(scenario.expectedCleanParams);
             expect(Object.hasOwn(sent[0].params, 'confirmed'), scenario.label).toBe(false);
-            expect(sent[1].params.confirmed, scenario.label).toBe(true);
+            // Confirmed retry MUST carry every original parameter alongside confirmed: true
+            expect(sent[1].params, scenario.label).toEqual({...scenario.expectedCleanParams, confirmed: true});
             expect(prompts, scenario.label).toHaveLength(1);
+            expect(prompts[0].method, scenario.label).toBe(scenario.method);
             expect(prompts[0].prompt, scenario.label).toEqual(scenario.promptPayload);
             expect(admitted, scenario.label).toEqual([{method: scenario.method}]);
 

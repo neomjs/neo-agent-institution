@@ -76,16 +76,15 @@ ${bodyHtml}
 
 /**
  * @summary Opens one sandboxed, isolated, modal-sheet `BrowserWindow`, auto-fits its height on the
- * preload's size report, runs `onSetup` to wire sheet-specific channels, and destroys the window on
- * every settle path.
+ * preload's size report, runs `onSetup` to wire sheet-specific channels, invokes `onShow` right
+ * after showing the painted sheet, and destroys the window on every settle path.
  * @param {Object} options
  * @param {Function} options.BrowserWindow Electron `BrowserWindow`.
  * @param {*} [options.cancelValue=null] Value resolved on close, crash, or load failure.
  * @param {Object} options.event Originating IPC event used to resolve the parent window.
  * @param {String} options.html Complete scriptless HTML document.
- * @param {Function} [options.onReady] Optional callback invoked when `ready-to-show` fires.
  * @param {Function} [options.onSetup] Callback `({complete, contents, win}) => void`.
- * @param {Function} [options.onSize] Optional callback invoked when the preload reports its natural height.
+ * @param {Function} [options.onShow] Optional callback invoked right after `win.show()`.
  * @param {String} options.preloadPath Absolute path of the sheet's dedicated `.preload.cjs`.
  * @param {{height: Number, maxHeight: Number, minHeight: Number, width: Number}} [options.size=PROMPT_SIZE]
  * @param {String} options.sizeChannel IPC channel carrying the document's natural height once.
@@ -97,9 +96,8 @@ export function openSheetWindow({
     cancelValue = null,
     event,
     html,
-    onReady     = null,
     onSetup     = null,
-    onSize      = null,
+    onShow      = null,
     preloadPath,
     size        = PROMPT_SIZE,
     sizeChannel,
@@ -144,7 +142,6 @@ export function openSheetWindow({
 
         // the window fits its content, so no wording, font or label length clips the footer
         contents.ipc.once(sizeChannel, (ipcEvent, value) => {
-            onSize?.(value);
             const height = acceptContentHeight(value, size);
 
             height && !win.isDestroyed() && win.setContentSize(size.width, height)
@@ -155,9 +152,11 @@ export function openSheetWindow({
         win.once('closed', () => complete(cancelValue));
         contents.once('render-process-gone', () => complete(cancelValue));
         win.once('ready-to-show', () => {
-            onReady?.();
+            if (settled || win.isDestroyed()) return;
+
             win.show();
-            win.focus()
+            win.focus();
+            onShow?.({contents, win})
         });
         win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => complete(cancelValue))
     })

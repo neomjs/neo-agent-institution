@@ -2,19 +2,29 @@ const {ipcRenderer} = require('electron');
 
 // The consent window's own preload (consentPrompt.mjs). The page carries no script, so this
 // isolated world enforces the anti-accidental-yes rules: focus starts on Cancel, Enter never
-// confirms (even if focus moves to Confirm), Confirm stays disabled for the initial dwell pause,
-// Escape cancels, and the body's natural height is reported once so main fits the sheet to it.
+// confirms (even if focus moves to Confirm), Confirm stays disabled until main's single settle
+// clock sends `consent-prompt-ready`, Escape cancels immediately, the overflow cue tracks the
+// single scrollable middle region, and the natural height is reported once so main fits the sheet.
 // Channel names mirror CONSENT_CHANNELS: a sandboxed preload cannot import that ES module.
+let mainReady = false,
+    onReady   = null;
+
+ipcRenderer.once('consent-prompt-ready', () => {
+    mainReady = true;
+    onReady?.()
+});
+
 window.addEventListener('DOMContentLoaded', () => {
     const
-        root       = document.querySelector('.consent-root'),
+        top        = document.querySelector('.consent-top'),
+        scrollBody = document.querySelector('.consent-body'),
+        bodyInner  = document.querySelector('.consent-body-inner'),
+        bottom     = document.querySelector('.consent-bottom'),
+        scrollCue  = document.querySelector('[data-role="scroll-cue"]'),
         cancelBtn  = document.querySelector('[data-action="cancel"]'),
-        confirmBtn = document.querySelector('[data-action="confirm"]'),
-        rawDelay   = Number(root?.dataset?.delayMs),
-        delayMs    = Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : 500;
+        confirmBtn = document.querySelector('[data-action="confirm"]');
 
-    let ready   = delayMs === 0,
-        settled = false;
+    let settled = false;
 
     const sendAction = action => {
         if (settled) return;
@@ -25,32 +35,46 @@ window.addEventListener('DOMContentLoaded', () => {
         ipcRenderer.send('consent-prompt-action', action)
     };
 
-    cancelBtn?.focus();
-    ipcRenderer.send('consent-prompt-size', document.body.scrollHeight);
-
     const enableConfirm = () => {
-        if (!settled) {
-            ready = true;
-            confirmBtn && (confirmBtn.disabled = false)
+        if (!settled && confirmBtn) {
+            confirmBtn.disabled = false
         }
     };
 
+    const updateOverflowCue = () => {
+        if (!scrollBody || !scrollCue) return;
+
+        scrollCue.hidden = !(scrollBody.scrollHeight - scrollBody.clientHeight - scrollBody.scrollTop > 2)
+    };
+
+    onReady = enableConfirm;
+
     if (confirmBtn) {
-        if (ready) {
-            confirmBtn.disabled = false
-        } else {
-            confirmBtn.disabled = true;
-            ipcRenderer.once?.('consent-prompt-ready', enableConfirm);
-            setTimeout(enableConfirm, delayMs)
-        }
+        confirmBtn.disabled = !mainReady
     }
+
+    cancelBtn?.focus();
+
+    const naturalHeight = top && bodyInner && bottom
+        ? Math.ceil(top.offsetHeight + bodyInner.offsetHeight + bottom.offsetHeight) + 2
+        : document.body.scrollHeight;
+
+    ipcRenderer.send('consent-prompt-size', naturalHeight);
+
+    if (scrollBody) {
+        scrollBody.scrollTop = 0;
+        scrollBody.addEventListener('scroll', updateOverflowCue)
+    }
+
+    updateOverflowCue();
+    window.addEventListener('resize', updateOverflowCue);
 
     document.addEventListener('click', event => {
         const action = event.target?.closest?.('[data-action]')?.dataset?.action;
 
         if (action === 'cancel') {
             sendAction('cancel')
-        } else if (action === 'confirm' && ready && confirmBtn && !confirmBtn.disabled) {
+        } else if (action === 'confirm' && mainReady && confirmBtn && !confirmBtn.disabled) {
             sendAction('confirm')
         }
     });

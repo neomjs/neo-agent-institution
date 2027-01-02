@@ -68,7 +68,7 @@
         "watch-themes": "node ./node_modules/neo.mjs/buildScripts/helpers/watchThemes.mjs"
     },
     "dependencies": {
-        "neo-agent-brain": "github:neomjs/neo-agent-brain#d70183455085964a4273328933f7268f7904578c",
+        "neo-agent-brain": "github:neomjs/neo-agent-brain#c5b2848bef2ddb63aec085dc46fec9364d010dae",
         "neo.mjs": "github:neomjs/neo#dev"
     },
     "devDependencies": {
