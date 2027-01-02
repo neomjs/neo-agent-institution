@@ -675,6 +675,7 @@ test.describe('harness pack stage', () => {
         expect(product.trees).toContain('src');
         expect(product.trees).toContain('apps/agentos');
         expect(product.trees).toContain('dist/development/css');
+        expect(product.trees).toContain('dist/development/resources/fonts');
         expect(product.files).toContain('resources/theme-map.json');
         expect(product.files).toContain('resources/images/logo/neo_logo_primary.svg');
 
@@ -1023,7 +1024,9 @@ test.describe('harness pack stage', () => {
         // imports a package only ITS owner declares
         mkdirSync(path.join(product, 'src'), {recursive: true});
         mkdirSync(path.join(product, 'dist', 'development', 'css'), {recursive: true});
+        mkdirSync(path.join(product, 'dist', 'development', 'resources', 'fonts', 'source-sans-3'), {recursive: true});
         mkdirSync(path.join(product, 'resources', 'images', 'logo'), {recursive: true});
+        writeFileSync(path.join(product, 'dist', 'development', 'resources', 'fonts', 'source-sans-3', 'source-sans-3-latin.woff2'), 'woff2', 'utf8');
         writeFileSync(path.join(product, 'resources', 'theme-map.json'), '{}', 'utf8');
         writeFileSync(path.join(product, 'resources', 'images', 'logo', 'neo_logo_primary.svg'), '<svg/>', 'utf8');
         writeFileSync(path.join(product, 'src', 'MicroLoader.mjs'), "import loader from 'product-only-pkg';\nexport default loader", 'utf8');
@@ -1042,7 +1045,12 @@ test.describe('harness pack stage', () => {
                 ...BRAIN_REQUIRED_SETUP_FILES,
                 'src/evolution/rem.mjs'
             ].sort());
-            expect(copied.product.sort()).toEqual(['resources/images/logo/neo_logo_primary.svg', 'resources/theme-map.json', 'src/MicroLoader.mjs']);
+            expect(copied.product.sort()).toEqual([
+                'dist/development/resources/fonts/source-sans-3/source-sans-3-latin.woff2',
+                'resources/images/logo/neo_logo_primary.svg',
+                'resources/theme-map.json',
+                'src/MicroLoader.mjs'
+            ]);
             expect(scanned).toEqual({brain: ['brain-only-pkg'], product: ['product-only-pkg']});
             expect(buildOrganismManifest({brainPackageJson, productPackageJson, scanned, supplemental: NO_SUPPLEMENTAL}).dependencies)
                 .toEqual({'brain-only-pkg': '2.0.0', 'product-only-pkg': '1.0.0'});
