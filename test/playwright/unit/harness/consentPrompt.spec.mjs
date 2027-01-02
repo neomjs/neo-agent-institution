@@ -514,6 +514,36 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
         expect(laneHtml).toContain('>Change it</button>');
         expect(laneHtml).toContain('Cancel leaves the model lane unchanged.');
 
+        // Brain 8-key model-lane asked payload (command: null, details carries model id + off-impact)
+        const
+            modelImpactDesc = describeConsentPrompt({
+                method: 'setModelLaneState',
+                prompt: {
+                    asked               : {
+                        agentTitle         : null,
+                        command            : null,
+                        details            : 'Chat model (google/gemma-4-26b-a4b): On -> Off\nWhen off: Knowledge Base answers and session summaries using this LM Studio model wait or fail until it is on again.',
+                        hasHiddenCharacters: false,
+                        hiddenCodePoints   : [],
+                        kind               : 'model_lane',
+                        paths              : [],
+                        summary            : 'Chat model (google/gemma-4-26b-a4b): On -> Off — When off: Knowledge Base answers and session summaries using this LM Studio model wait or fail until it is on again.'
+                    },
+                    enabled             : false,
+                    lane                : 'chat',
+                    ok                  : false,
+                    reason              : 'confirmation-required',
+                    requiresConfirmation: true,
+                    status              : 'confirmation-required'
+                }
+            }),
+            modelImpactHtml = renderConsentPromptDocument(modelImpactDesc);
+
+        expect(modelImpactHtml).toContain('<div class="section-label">Requested change</div>');
+        expect(modelImpactHtml).toContain('Chat model (google/gemma-4-26b-a4b): On -&gt; Off');
+        expect(modelImpactHtml).toContain('Knowledge Base answers and session summaries using this LM Studio model wait or fail until it is on again.');
+        expect(modelImpactHtml).toContain('chat lane -&gt; Off');
+
         // Unknown method: neutral heading + renders asked.summary EVEN WHEN command/paths/details exist,
         // PLUS every extra top-level field beside asked (e.g. post author, repo, URL, numeric/boolean fields).
         const

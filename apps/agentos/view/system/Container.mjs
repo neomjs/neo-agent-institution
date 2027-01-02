@@ -190,6 +190,22 @@ class Container extends BaseContainer {
             flex     : 'none',
             reference: 'local-models'
         }, {
+            ntype    : 'container',
+            cls      : ['fm-system-services-head'],
+            flex     : 'none',
+            layout   : {ntype: 'hbox', align: 'center'},
+            reference: 'services-head',
+            items    : [{
+                ntype: 'component',
+                cls  : ['fm-system-services-title'],
+                tag  : 'h3',
+                text : 'Services'
+            }, {
+                ntype: 'component',
+                cls  : ['fm-system-services-scope'],
+                text : 'this plane · observe-only'
+            }]
+        }, {
             // the honest empty line for a picture with no rows — never a blank claiming to be the plane
             ntype    : 'component',
             cls      : ['fm-system-empty'],
@@ -198,7 +214,7 @@ class Container extends BaseContainer {
             text     : 'No plane cards yet — the picture arrives with the first read from the fleet server.'
         }, {
             module   : PlaneList,
-            flex     : 1,
+            flex     : '1 0 auto',
             reference: 'planes'
         }, {
             ntype: 'container',
@@ -313,9 +329,24 @@ class Container extends BaseContainer {
 
     /** @param {Object|null} value @param {Object|null} oldValue */
     afterSetSystemConnection(value, oldValue) {
+        let me = this;
+
         // the observation line AND the picture: a failed read qualifies a retained picture, and
         // every observation is a tick on which its age advances from the reader's anchor
-        this.isConstructed && (this.applyConnection(), this.applyPicture())
+        if (me.isConstructed) {
+            me.applyConnection();
+            me.applyPicture();
+
+            let state       = value?.state ?? null,
+                prevState   = oldValue?.state ?? null,
+                localModels = me.getReference('local-models');
+
+            if (state && state !== 'connecting') {
+                localModels?.markUnanswered()
+            } else if (!state && prevState && prevState !== 'connecting') {
+                localModels?.refresh()
+            }
+        }
     }
 
     /** @param {Number|null} value @param {Number|null} oldValue */
@@ -384,9 +415,10 @@ class Container extends BaseContainer {
             me.getReference('reason-text').text = copy.text
         }
 
-        reasonBlock.hidden = !unavailable;
-        me.getReference('planes').hidden = unavailable;
-        me.getReference('empty').hidden  = unavailable || services.length > 0;
+        reasonBlock.hidden                      = !unavailable;
+        me.getReference('services-head').hidden = unavailable;
+        me.getReference('planes').hidden        = unavailable;
+        me.getReference('empty').hidden         = unavailable || services.length > 0;
 
         if (me.serviceStore) {
             me.serviceStore.clear();

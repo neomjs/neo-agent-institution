@@ -327,7 +327,7 @@ apps/agentos/util/MailboxSnapshot.mjs
     e2cab584cd100590386e88d498028a9efcb3289e
 
 apps/agentos/util/ModelLanes.mjs
-    0f6f6b622264fd6a75e4c0f54cf27ec1f2655f51
+    7fc3aaac4d1e28e5e03b37e8a08959f0c37ff5f5
 
 apps/agentos/util/NameSlot.mjs
     8becd38529a5534802d079fa18aa4fcb3c41a9c4
@@ -810,13 +810,13 @@ apps/agentos/view/setup/StepList.mjs
     83c6a92895f14ce73083e1a5e750ce0f9489fae7
 
 apps/agentos/view/system/Container.mjs
-    662aad9a61665df26e55be4b26656f28b769c84d
+    aefa5f32b6526d663c59ed170574a5a038abcd9b
 
 apps/agentos/view/system/List.mjs
     3534524b3f9a9824b78f24e45f15db0718464cd2
 
 apps/agentos/view/system/LocalModelsContainer.mjs
-    714347b275a38ae2b6fd70469fc004063b6ac23d
+    350e82fafa126d358d09896c952275ba236ec87e
 
 apps/agentos/view/system/SeatMoveList.mjs
     574c19d20ef49a42d8f07ac3ffa0bbd3e0865efd
@@ -1017,13 +1017,13 @@ resources/css/src/apps/agentos/setup/StepList.css
     68faed959998f4ed49dc26ba712353b6eb3f57f9
 
 resources/css/src/apps/agentos/system/Container.css
-    6b073c359b8ac0ea44c765cd7b12dbdf9e4a5d19
+    686dad34ce76aa5770722a26ff2b52c08467e87c
 
 resources/css/src/apps/agentos/system/List.css
-    dd712350c5b54eebba41b123aa7d64f677382598
+    24d70777abce5a74e5ae0e8ec66df75f7ffe16bb
 
 resources/css/src/apps/agentos/system/LocalModelsContainer.css
-    993095d346315d987eee3f3fce8918b66ecb0181
+    bda9e15a95a829990a5b6a9ab21c2858b156064c
 
 resources/css/src/apps/agentos/system/SeatRootContainer.css
     d0d5ec939a1e4024fadaeea71b8d7b6932e463a8
@@ -1170,7 +1170,7 @@ test/playwright/visual/FleetCockpitVisual.spec.mjs
     0f373b73fc31ebffde08858e63ef3ced81f17646
 
 test/playwright/visual/SystemViewVisual.spec.mjs
-    a4ff9bcf49ccb1e4fac425d421d5fdea8412f089
+    6d5b0c177a1972280c545ecb6fa9cd08de844972
 
 test/playwright/visual/__screenshots__/FleetCockpitVisual.spec.mjs/accounts-1000x640.png
     bd717914b912bec0ae74890f161e3a7d3520c863
@@ -1674,21 +1674,21 @@ test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-seat-mov
     34b6186e513ddba340ee4f72bf2373dec7c842c8
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-seat-move-review-560.png
-    424f0e105388231ca6adc0b6a13cc2455e74274e
+    1f924dc6e5d801eb9a886798d4495dffe7e81937
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-cold.png
-    308920ad57cd0b6e80fee0f950fc6d0715138a62
+    c5fd49a431e8d9918a3dd15a55340e37e22d99f9
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-populated-1504.png
-    7947c5810ab48ea22efa49e96231e239a997b9b5
+    10f5a9709033d03e398c77cc85607bc086fe9814
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-populated-700.png
-    2a76b84a6c72c5880ce70c9ee8883cb213d89670
+    b5f2b585fc43b94fecf9e254e0ca5ba0b7f3c5b5
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-seat-move-committed.png
-    540146ab5c6cf26ce1fa9d2c1811ce06138e15af
+    2c6c49fe9c3535694d0666f70c7c50e3b968ecbf
 
 test/playwright/visual/__screenshots__/SystemViewVisual.spec.mjs/system-view-seat-move-pending.png
-    ed4e878ff0949e0350025bf2c8152eb4d8d96fb3
+    0a993de109e6096bc9e96116de212041dc3b2f91
 
 # end of stamp

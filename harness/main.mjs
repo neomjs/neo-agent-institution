@@ -1579,6 +1579,7 @@ async function bootProductBrain() {
         const hostEdgeLaneEnv = await resolveHostEdgeLmsLaneRecordEnv({
             env        : process.env,
             homeDir    : app.getPath('home'),
+            planeBase  : plan.planeBase,
             runtimeRoot: agentosRuntimeRoot
         }).catch(() => ({}));
 
@@ -1847,11 +1848,15 @@ async function bootUiFleetTransport() {
     // collaborators: env coordinates, the shell bearer, the child spawner, and the owner registry.
     const
         fleetPort       = Number(process.env.NEO_FLEET_PORT) || 8083,
-        hostEdgeLaneEnv = await resolveHostEdgeLmsLaneRecordEnv({
-            env        : process.env,
-            homeDir    : app.getPath('home'),
-            runtimeRoot: agentosRuntimeRoot
-        }).catch(() => ({})),
+        uiPaths         = await resolveBrainPaths({env: process.env, repoRoot: agentosRuntimeRoot}).catch(() => null),
+        hostEdgeLaneEnv = uiPaths
+            ? await resolveHostEdgeLmsLaneRecordEnv({
+                env        : process.env,
+                homeDir    : app.getPath('home'),
+                planeBase  : uiPaths.fleetPlaneBase,
+                runtimeRoot: agentosRuntimeRoot
+            }).catch(() => ({}))
+            : {},
         spawnUiFleet    = port => startBrainChild({
             entry            : FLEET_SERVER_ENTRY,
             args             : launcherRuntime.launchArgs,

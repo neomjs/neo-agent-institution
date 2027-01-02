@@ -68,6 +68,7 @@
         &.is-pending { --fm-lane-mark: var(--fm-state-idle); }
         &.is-idle    { --fm-lane-mark: var(--fm-state-starting); }
         &.is-warn    { --fm-lane-mark: var(--fm-state-idle); }
+        &.is-bad     { --fm-lane-mark: var(--fm-state-wedged); }
         &.is-unknown { --fm-lane-mark: var(--fm-state-unobserved); }
     }
 
@@ -114,6 +115,7 @@
         &.is-pending { --fm-status-mark: var(--fm-state-idle); color: var(--fm-ink); }
         &.is-idle    { --fm-status-mark: var(--fm-state-starting); }
         &.is-warn    { --fm-status-mark: var(--fm-state-idle); }
+        &.is-bad     { --fm-status-mark: var(--fm-state-wedged); color: var(--fm-state-wedged); }
         &.is-unknown { --fm-status-mark: var(--fm-state-unobserved); color: var(--fm-ink-dim); }
     }
 

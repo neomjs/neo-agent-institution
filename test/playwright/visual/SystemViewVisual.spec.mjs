@@ -92,6 +92,46 @@ test.describe('System keeper-view — visual baseline (populated plane cards)', 
         })
     }
 
+    test('populated System view at 1552 × 850 with five services: single scroller, list never clips cards, fifth card clears strip', async ({page}) => {
+        const
+            fiveRows    = rows.slice(0, 5),
+            fivePicture = {state: 'ok', ageMs: 12000, observedAt: null, generatedAt, services: fiveRows};
+
+        await page.setViewportSize({width: 1552, height: 850});
+        await page.goto('/apps/agentos/index.html');
+        await expect(page.locator('.agent-shell')).toBeVisible({timeout: 60000});
+
+        await page.evaluate(() => { location.hash = '#/system' });
+        await expect(page.locator('.fm-system-view')).toBeVisible({timeout: 30000});
+
+        const result = await page.evaluate(path => Neo.worker.App.loadModule({path}),
+            `${DRIVER}?picture=${encodeURIComponent(JSON.stringify(fivePicture))}&t=five-1552`);
+
+        expect(result.success, `systemPlanes driver: ${result.error?.message ?? ''}`).toBe(true);
+        await expect(page.locator('.fm-plane-card')).toHaveCount(5, {timeout: 30000});
+        await expect(page.locator('.fm-system-services-title')).toHaveText('Services');
+        await expect(page.locator('.fm-system-services-scope')).toHaveText('this plane · observe-only');
+        await page.evaluate(() => document.fonts.ready);
+
+        const geometry = await page.evaluate(() => {
+            const
+                list  = document.querySelector('.fm-plane-list'),
+                cards = document.querySelectorAll('.fm-plane-card'),
+                fifth = cards[4].getBoundingClientRect(),
+                strip = document.querySelector('.fm-system-strip').getBoundingClientRect();
+
+            return {
+                fifthBottom     : Math.round(fifth.bottom),
+                listClientHeight: list.clientHeight,
+                listScrollHeight: list.scrollHeight,
+                stripTop        : Math.round(strip.top)
+            }
+        });
+
+        expect(geometry.listScrollHeight, 'the list owns no inner scroller').toBe(geometry.listClientHeight);
+        expect(geometry.fifthBottom, 'the fifth card clears the maintenance strip').toBeLessThanOrEqual(geometry.stripTop)
+    });
+
     // The seat-move block by its state, at the operator's 1552 × 850 window, beside the same six cards. Its
     // twelve consented rows are a decision only until the move commits; while they are, they scroll in their
     // own box. The shell is a test-owned preload answer: no Electron handler, registry or filesystem effect runs.
