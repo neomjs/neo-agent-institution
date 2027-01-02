@@ -963,4 +963,273 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
             'applySeatWindowTarget'
         ])
     });
+
+    test('caps concurrent browser seat streams at four and refuses a fifth locally without calling fetch', async () => {
+        const
+            capMessage  = 'A browser can follow four agents at a time. Close one, or use the app.',
+            fetchUrls   = [],
+            controllers = [];
+
+        const bridge = installFleetBridge({
+            bearerToken: testBearer,
+            fetchImpl  : async url => {
+                fetchUrls.push(String(url));
+
+                return {
+                    ok    : true,
+                    status: 200,
+                    body  : new ReadableStream({
+                        start(controller) {
+                            controllers.push(controller)
+                        }
+                    })
+                }
+            },
+            target: {},
+            url   : fleetUrl
+        });
+
+        const handles = [1, 2, 3, 4].map(i => bridge.openSeatStream(`seat-${i}`, {onEvent: () => {}}));
+
+        await expect.poll(() => fetchUrls.length).toBe(4);
+
+        const fifthEvents = [];
+        const fifthHandle = bridge.openSeatStream(' seat-5 ', {
+            onEvent: frame => fifthEvents.push(frame)
+        });
+
+        await expect.poll(() => fifthEvents.length).toBe(1);
+        expect(fetchUrls).toHaveLength(4);
+        expect(fifthEvents[0]).toEqual({
+            data      : {reason: capMessage, status: 400},
+            event     : 'error',
+            id        : null,
+            kind      : 'seat-stream',
+            receivedAt: expect.any(Number),
+            seatId    : 'seat-5'
+        });
+
+        // Closing the refused handle never decrements the active counter.
+        fifthHandle.close();
+
+        const sixthEvents = [];
+        const sixthHandle = bridge.openSeatStream('seat-6', {
+            onEvent: frame => sixthEvents.push(frame)
+        });
+
+        // Closing a refused handle synchronously suppresses its queued refusal frame.
+        sixthHandle.close();
+        await new Promise(resolve => setTimeout(resolve, 15));
+        expect(sixthEvents).toHaveLength(0);
+        expect(fetchUrls).toHaveLength(4);
+
+        for (const handle of handles) handle.close()
+    });
+
+    test('releases each browser seat-stream slot exactly once across close, EOF, terminal events, HTTP refusal, fetch rejection, and read error', async () => {
+        const
+            encoder     = new TextEncoder(),
+            controllers = new Map();
+
+        let fetchCount = 0;
+
+        const bridge = installFleetBridge({
+            bearerToken: testBearer,
+            fetchImpl  : async url => {
+                fetchCount++;
+                const seatId = decodeURIComponent(new URL(url).pathname.split('/')[3]);
+
+                if (seatId === 'http-503') {
+                    return {ok: false, status: 503, body: null}
+                }
+
+                if (seatId === 'empty-body') {
+                    return {ok: true, status: 200, body: null}
+                }
+
+                if (seatId === 'fetch-reject') {
+                    throw new TypeError('Failed to fetch')
+                }
+
+                return {
+                    ok    : true,
+                    status: 200,
+                    body  : new ReadableStream({
+                        start(controller) {
+                            controllers.set(seatId, controller)
+                        }
+                    })
+                }
+            },
+            target: {},
+            url   : fleetUrl
+        });
+
+        // 1. Explicit close releases synchronously and double close + finally never double-decrement.
+        const h1 = bridge.openSeatStream('s1', {onEvent: () => {}});
+        const h2 = bridge.openSeatStream('s2', {onEvent: () => {}});
+        const h3 = bridge.openSeatStream('s3', {onEvent: () => {}});
+        const h4 = bridge.openSeatStream('s4', {onEvent: () => {}});
+
+        await expect.poll(() => fetchCount).toBe(4);
+
+        h1.close();
+        h1.close();
+
+        // Immediate synchronous open succeeds without waiting for abort microtasks.
+        const h5 = bridge.openSeatStream('s5', {onEvent: () => {}});
+
+        await expect.poll(() => fetchCount).toBe(5);
+
+        // Still at 4 active: double-close on h1 must NOT have freed a second slot.
+        const blockedAfterDoubleClose = [];
+
+        bridge.openSeatStream('blocked-a', {onEvent: frame => blockedAfterDoubleClose.push(frame)});
+        await expect.poll(() => blockedAfterDoubleClose.length).toBe(1);
+        expect(blockedAfterDoubleClose[0].event).toBe('error');
+        expect(fetchCount).toBe(5);
+
+        // 2. Normal stream EOF releases once; a trailing close() never double-decrements.
+        const s2Events = [];
+
+        h2.close();
+        const hEof = bridge.openSeatStream('eof-seat', {onEvent: frame => s2Events.push(frame)});
+
+        await expect.poll(() => controllers.has('eof-seat')).toBe(true);
+        controllers.get('eof-seat').close();
+        await expect.poll(() => s2Events.some(frame => frame.event === 'closed')).toBe(true);
+        hEof.close();
+
+        const hAfterEof = bridge.openSeatStream('after-eof', {onEvent: () => {}});
+
+        await expect.poll(() => fetchCount).toBe(7);
+
+        const blockedAfterEof = [];
+
+        bridge.openSeatStream('blocked-b', {onEvent: frame => blockedAfterEof.push(frame)});
+        await expect.poll(() => blockedAfterEof.length).toBe(1);
+        expect(blockedAfterEof[0].event).toBe('error');
+        expect(fetchCount).toBe(7);
+
+        // 3. Terminal replaced and gap events release their slot before onEvent returns so immediate reopen works.
+        h3.close();
+        let reopenOnReplaced = null;
+        const hReplaced      = bridge.openSeatStream('replaced-seat', {
+            onEvent: frame => {
+                if (frame.event === 'replaced') {
+                    reopenOnReplaced = bridge.openSeatStream('after-replaced', {onEvent: () => {}})
+                }
+            }
+        });
+
+        await expect.poll(() => controllers.has('replaced-seat')).toBe(true);
+        controllers.get('replaced-seat').enqueue(encoder.encode('event: replaced\ndata: {"replaced":true}\n\n'));
+        await expect.poll(() => reopenOnReplaced !== null).toBe(true);
+        await expect.poll(() => fetchCount).toBe(9);
+        hReplaced.close();
+
+        reopenOnReplaced.close();
+        let reopenOnGap = null;
+        const hGap      = bridge.openSeatStream('gap-seat', {
+            onEvent: frame => {
+                if (frame.event === 'gap') {
+                    reopenOnGap = bridge.openSeatStream('after-gap', {onEvent: () => {}})
+                }
+            }
+        });
+
+        await expect.poll(() => controllers.has('gap-seat')).toBe(true);
+        controllers.get('gap-seat').enqueue(encoder.encode('event: gap\ndata: {"from":5,"gap":true}\n\n'));
+        await expect.poll(() => reopenOnGap !== null).toBe(true);
+        await expect.poll(() => fetchCount).toBe(11);
+        hGap.close();
+
+        // 4. HTTP non-OK refusal, null-body refusal, fetch rejection, and stream read error each release once.
+        reopenOnGap.close();
+
+        const refusedEvents = [];
+        const hRefused      = bridge.openSeatStream('http-503', {onEvent: frame => refusedEvents.push(frame)});
+
+        await expect.poll(() => refusedEvents.length).toBe(1);
+        expect(refusedEvents[0]).toMatchObject({data: {status: 503}, event: 'error'});
+        hRefused.close();
+
+        const emptyBodyEvents = [];
+        const hEmptyBody      = bridge.openSeatStream('empty-body', {onEvent: frame => emptyBodyEvents.push(frame)});
+
+        await expect.poll(() => emptyBodyEvents.length).toBe(1);
+        expect(emptyBodyEvents[0].event).toBe('error');
+        hEmptyBody.close();
+
+        const rejectEvents = [];
+        const hReject      = bridge.openSeatStream('fetch-reject', {onEvent: frame => rejectEvents.push(frame)});
+
+        await expect.poll(() => rejectEvents.length).toBe(1);
+        expect(rejectEvents[0].event).toBe('closed');
+        hReject.close();
+
+        const readErrEvents = [];
+        const hReadErr      = bridge.openSeatStream('read-err', {onEvent: frame => readErrEvents.push(frame)});
+
+        await expect.poll(() => controllers.has('read-err')).toBe(true);
+        controllers.get('read-err').error(new Error('socket reset'));
+        await expect.poll(() => readErrEvents.some(frame => frame.event === 'closed')).toBe(true);
+        hReadErr.close();
+
+        // After every failure path released once, slot 4 opens cleanly and slot 5 is still refused.
+        const hFinal = bridge.openSeatStream('final-slot', {onEvent: () => {}});
+
+        await expect.poll(() => fetchCount).toBe(16);
+
+        const blockedAtEnd = [];
+
+        bridge.openSeatStream('blocked-c', {onEvent: frame => blockedAtEnd.push(frame)});
+        await expect.poll(() => blockedAtEnd.length).toBe(1);
+        expect(blockedAtEnd[0].event).toBe('error');
+        expect(fetchCount).toBe(16);
+
+        h4.close();
+        h5.close();
+        hAfterEof.close();
+        hFinal.close()
+    });
+
+    test('packaged-shell openSeatStream stays uncapped when more than four seat streams open simultaneously', () => {
+        const
+            subscriptions = [],
+            unsubscribed  = [];
+
+        const shellBridge = installFleetBridge({
+            credentialIngress: 'shell',
+            send             : async () => null,
+            subscribeEvents  : (listener, options) => {
+                subscriptions.push({listener, options});
+                return () => unsubscribed.push(options.seatId)
+            },
+            target: {}
+        });
+
+        const received = [];
+        const handles  = [1, 2, 3, 4, 5, 6].map(i => shellBridge.openSeatStream(`shell-seat-${i}`, {
+            onEvent: frame => received.push(frame)
+        }));
+
+        expect(subscriptions).toHaveLength(6);
+
+        for (let i = 0; i < 6; i++) {
+            subscriptions[i].listener({
+                data  : {after: 0, seatId: `shell-seat-${i + 1}`, sessionId: `sess-${i + 1}`},
+                event : 'ready',
+                id    : null,
+                kind  : 'seat-stream',
+                seatId: `shell-seat-${i + 1}`
+            })
+        }
+
+        expect(received).toHaveLength(6);
+        expect(received.every(frame => frame.event === 'ready')).toBe(true);
+
+        for (const handle of handles) handle.close();
+        expect(unsubscribed).toEqual(['shell-seat-1', 'shell-seat-2', 'shell-seat-3', 'shell-seat-4', 'shell-seat-5', 'shell-seat-6'])
+    });
 });
