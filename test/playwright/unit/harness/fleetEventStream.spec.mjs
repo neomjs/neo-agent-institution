@@ -639,5 +639,78 @@ test.describe('harness Fleet event push stream and sanitized broadcast hub', () 
             expect(hub2.seatStreamCount).toBe(0);
             expect(senderFetch.sent).toEqual([])
         }
+    });
+
+    test('createFleetEventHub emits closed when a per-seat SSE stream drops unexpectedly and forwards terminal replaced without closed', async () => {
+        const
+            encoder     = new TextEncoder(),
+            controllers = [];
+
+        const makeSender = () => {
+            const listeners = new Map();
+
+            return {
+                destroyed: false,
+                sent     : [],
+                isDestroyed() { return this.destroyed },
+                on(name, fn) {
+                    const list = listeners.get(name) ?? new Set();
+                    list.add(fn);
+                    listeners.set(name, list)
+                },
+                once(name, fn) {
+                    const wrapper = (...args) => {
+                        this.removeListener(name, wrapper);
+                        fn(...args)
+                    };
+                    this.on(name, wrapper)
+                },
+                removeListener(name, fn) {
+                    listeners.get(name)?.delete(fn)
+                },
+                send(channel, payload) {
+                    this.sent.push({channel, payload})
+                }
+            }
+        };
+
+        const hub = createFleetEventHub({
+            fetchImpl: async () => ({
+                body  : new ReadableStream({
+                    start(controller) {
+                        controllers.push(controller)
+                    }
+                }),
+                ok    : true,
+                status: 200
+            }),
+            getEndpoint    : async () => ({bearerToken: 'tok-eof', fleetPort: 8899}),
+            isTrustedSender: () => true,
+            logger         : {warn() {}}
+        });
+
+        // 1. Unexpected server EOF emits closed
+        const sender1 = makeSender();
+
+        await hub.subscribe({sender: sender1}, {after: 0, seatId: 'seat-eof', subscriptionId: 'sub-eof'});
+        controllers[0].enqueue(encoder.encode('event: ready\ndata: {"after":0,"seatId":"seat-eof","sessionId":"s1"}\n\n'));
+        controllers[0].close();
+
+        await expect.poll(() => sender1.sent.map(m => m.payload.event)).toEqual(['ready', 'closed']);
+        expect(sender1.sent[1].payload.data).toEqual({reason: 'stream ended'});
+
+        // 2. Server-sent terminal replaced frame is forwarded cleanly without a trailing closed frame
+        const sender2 = makeSender();
+
+        await hub.subscribe({sender: sender2}, {after: 0, seatId: 'seat-rep', subscriptionId: 'sub-rep'});
+        controllers[1].enqueue(encoder.encode('event: ready\ndata: {"after":0,"seatId":"seat-rep","sessionId":"s1"}\n\n'));
+        controllers[1].enqueue(encoder.encode('event: replaced\ndata: {"reason":"stream moved to newer window"}\n\n'));
+        controllers[1].close();
+
+        await expect.poll(() => sender2.sent.map(m => m.payload.event)).toEqual(['ready', 'replaced']);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(sender2.sent.map(m => m.payload.event)).toEqual(['ready', 'replaced']);
+
+        hub.dispose()
     })
 });

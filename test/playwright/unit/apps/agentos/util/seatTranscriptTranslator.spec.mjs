@@ -275,6 +275,7 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
             name      : 'Run unit tests',
             parsedArgs: {command: 'npm run test-unit'},
             result    : {exitCode: 0, passed: 42},
+            startedAt : null,
             status    : 'done',
             type      : 'toolCall'
         });
@@ -284,10 +285,11 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
             type      : 'interrupt'
         });
         expect(turn1Assistant.parts[3].resolution).toMatchObject({
-            decidedBy: '@tobiu',
-            option   : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'},
-            optionId : 'allow-1',
-            outcome  : 'selected'
+            decidedBy : '@tobiu',
+            option    : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'},
+            optionId  : 'allow-1',
+            outcome   : 'selected',
+            resolvedAt: '2027-01-01T12:00:05.000Z'
         });
         expect(turn1Assistant.parts[4]).toMatchObject({
             id    : 'tc-2',
@@ -383,9 +385,10 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
             httpStore      = Neo.create(MessagesStore, {}),
             httpReducer    = Neo.create(SeatEventReducer, {store: httpStore});
 
-        let receivedAll = false;
+        let receivedAll = false,
+            httpHandle  = null;
         const donePromise = new Promise(resolve => {
-            httpBridge.openSeatStream(seatId, {
+            httpHandle = httpBridge.openSeatStream(seatId, {
                 after  : 0,
                 onEvent: frame => {
                     const {events} = httpTranslator.translateStreamFrame(frame);
@@ -401,6 +404,7 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
         });
 
         await donePromise;
+        httpHandle?.close();
         expect(snapshotStore(httpStore)).toEqual(historySnapshot);
 
         for (const inst of [
@@ -678,5 +682,253 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
         reducer.destroy();
         store.destroy();
         translator.destroy()
+    });
+
+    test('long answer stays intact live when commit spills to a truncated object, and shows preview + size from history', () => {
+        const
+            longAnswer  = 'A'.repeat(10000) + 'B'.repeat(10018),
+            preview     = longAnswer.slice(0, 1024),
+            spilledText = {artifact: '0002-text.txt', bytes: 20018, preview, truncated: true},
+            longThought = 'T'.repeat(18500),
+            thoughtObj  = {artifact: '0001-thought.txt', bytes: 18500, preview: longThought.slice(0, 512), truncated: true};
+
+        // 1. Live path: stream 20,018 chars in chunks, then receive truncated commit descriptor
+        const
+            liveTranslator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            liveStore      = Neo.create(MessagesStore, {}),
+            liveReducer    = Neo.create(SeatEventReducer, {store: liveStore});
+
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {baseSeq: 0, kind: 'thought', offset: 0, role: null, seatId, sessionId, text: longThought, totalLen: longThought.length, turn: 1},
+            event: 'chunk', kind: 'seat-stream', seatId
+        }).events);
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {entries: [{agentId: seatId, kind: 'thought', seq: 1, sessionId, text: thoughtObj, ts: '2027-01-01T12:00:01.000Z', turn: 1}], fromSeq: 1, seatId, sessionId, toSeq: 1},
+            event: 'entries', kind: 'seat-stream', seatId
+        }).events);
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {baseSeq: 1, kind: 'message', offset: 0, role: 'agent', seatId, sessionId, text: longAnswer.slice(0, 10000), totalLen: 10000, turn: 1},
+            event: 'chunk', kind: 'seat-stream', seatId
+        }).events);
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {baseSeq: 1, kind: 'message', offset: 10000, role: 'agent', seatId, sessionId, text: longAnswer.slice(10000), totalLen: 20018, turn: 1},
+            event: 'chunk', kind: 'seat-stream', seatId
+        }).events);
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {
+                entries  : [
+                    {agentId: seatId, kind: 'message', role: 'agent', seq: 2, sessionId, text: spilledText, ts: '2027-01-01T12:00:02.000Z', turn: 1},
+                    {agentId: seatId, kind: 'turn_end', seq: 3, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:03.000Z', turn: 1}
+                ],
+                fromSeq  : 2,
+                seatId,
+                sessionId,
+                toSeq    : 3
+            },
+            event: 'entries', kind: 'seat-stream', seatId
+        }).events);
+
+        expect(liveStore.count).toBe(1);
+        expect(liveStore.getAt(0).parts[0].text).toBe(longThought);
+        expect(liveStore.getAt(0).parts[1].text).toBe(longAnswer);
+        expect(liveStore.getAt(0).parts[1].text.length).toBe(20018);
+
+        // 2. History path: no live buffer — renders preview + plain-word truncation notice with full size
+        const
+            histTranslator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            histStore      = Neo.create(MessagesStore, {}),
+            histReducer    = Neo.create(SeatEventReducer, {store: histStore});
+
+        histReducer.apply(histTranslator.translateHistory([
+            {agentId: seatId, kind: 'thought', seq: 1, sessionId, text: thoughtObj, ts: '2027-01-01T12:00:01.000Z', turn: 1},
+            {agentId: seatId, kind: 'message', role: 'agent', seq: 2, sessionId, text: spilledText, ts: '2027-01-01T12:00:02.000Z', turn: 1},
+            {agentId: seatId, kind: 'message', role: 'user', seq: 3, sessionId, text: {artifact: '0003.txt', bytes: 25000, preview: '', truncated: true}, ts: '2027-01-01T12:00:03.000Z', turn: 2},
+            {agentId: seatId, kind: 'turn_end', seq: 4, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:04.000Z', turn: 2}
+        ]));
+
+        const
+            histThought = histStore.getAt(0).parts[0].text,
+            histAnswer  = histStore.getAt(0).parts[1].text,
+            emptyPrev   = histStore.getAt(1).parts[0].text;
+
+        expect(histThought).toContain(longThought.slice(0, 512));
+        expect(histThought).toContain('18,500 bytes');
+        expect(histAnswer).toContain(preview);
+        expect(histAnswer).toContain('Truncated in transcript history');
+        expect(histAnswer).toContain('20,018 bytes (19.5 KB)');
+        expect(emptyPrev).toContain('Truncated in transcript history');
+        expect(emptyPrev).toContain('25,000 bytes');
+
+        for (const inst of [liveReducer, liveStore, liveTranslator, histReducer, histStore, histTranslator]) inst.destroy()
+    });
+
+    test('failed turns always record failed status and concrete reason whether or not the agent already spoke', () => {
+        const
+            translator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            store      = Neo.create(MessagesStore, {}),
+            reducer    = Neo.create(SeatEventReducer, {store});
+
+        reducer.apply(translator.translateHistory([
+            // Turn 1: agent already finished a text message, then turn_end reports an error
+            {agentId: seatId, kind: 'message', role: 'user', seq: 1, sessionId, text: 'Run checks', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+            {agentId: seatId, kind: 'message', role: 'agent', seq: 2, sessionId, text: 'Starting the checks now.', ts: '2027-01-01T12:00:01.000Z', turn: 1},
+            {agentId: seatId, error: 'Model provider returned HTTP 429 rate limit', kind: 'turn_end', seq: 3, sessionId, stopReason: 'error', ts: '2027-01-01T12:00:02.000Z', turn: 1},
+            // Turn 2: agent fails before emitting any text or parts
+            {agentId: seatId, kind: 'message', role: 'user', seq: 4, sessionId, text: 'Try again', ts: '2027-01-01T12:01:00.000Z', turn: 2},
+            {agentId: seatId, error: {message: 'Upstream connection timed out after 30s'}, kind: 'turn_end', seq: 5, sessionId, stopReason: 'error', ts: '2027-01-01T12:01:30.000Z', turn: 2}
+        ]));
+
+        expect(store.count).toBe(4);
+
+        const
+            failedAfterText = store.getAt(1),
+            failedSilent    = store.getAt(3);
+
+        expect(failedAfterText.status).toBe('failed');
+        expect(failedAfterText.parts[0].text).toBe('Starting the checks now.');
+        expect(failedAfterText.metadata.error).toEqual({
+            code   : 'error',
+            message: 'Model provider returned HTTP 429 rate limit'
+        });
+
+        expect(failedSilent.status).toBe('failed');
+        expect(failedSilent.parts).toEqual([]);
+        expect(failedSilent.metadata.error).toEqual({
+            code   : 'error',
+            message: 'Upstream connection timed out after 30s'
+        });
+
+        reducer.destroy();
+        store.destroy();
+        translator.destroy()
+    });
+
+    test('live turn starting with a plan or tool call before the prompt flushes yields identical record order to reloaded history', () => {
+        const
+            entries = [
+                {agentId: seatId, kind: 'message', role: 'user', seq: 1, sessionId, text: 'Plan and inspect the repo.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                {agentId: seatId, entries: [{content: 'Inspect repo', status: 'completed'}], kind: 'plan', seq: 2, sessionId, ts: '2027-01-01T12:00:01.000Z', turn: 1},
+                {agentId: seatId, kind: 'tool_call', rawInput: {path: 'README.md'}, rawOutput: {ok: true}, seq: 3, sessionId, status: 'completed', title: 'Read README', toolCallId: 'tc-early', toolKind: 'read', ts: '2027-01-01T12:00:02.000Z', turn: 1},
+                {agentId: seatId, kind: 'message', role: 'agent', seq: 4, sessionId, text: 'Done inspecting.', ts: '2027-01-01T12:00:03.000Z', turn: 1},
+                {agentId: seatId, kind: 'turn_end', seq: 5, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:04.000Z', turn: 1}
+            ],
+            histTranslator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            histStore      = Neo.create(MessagesStore, {}),
+            histReducer    = Neo.create(SeatEventReducer, {store: histStore}),
+            liveTranslator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            liveStore      = Neo.create(MessagesStore, {}),
+            liveReducer    = Neo.create(SeatEventReducer, {store: liveStore});
+
+        histReducer.apply(histTranslator.translateHistory(entries));
+
+        // Live order emitted by Brain when a turn starts with plan + tool before the buffered turnPrompt flushes:
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {baseSeq: 0, entries: [{content: 'Inspect repo', status: 'in_progress'}], seatId, sessionId, turn: 1},
+            event: 'plan', kind: 'seat-stream', seatId
+        }).events);
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {baseSeq: 0, seatId, sessionId, tool: {rawInput: {path: 'README.md'}, status: 'in_progress', title: 'Read README', toolCallId: 'tc-early', toolKind: 'read'}, turn: 1},
+            event: 'tool', kind: 'seat-stream', seatId
+        }).events);
+        // Prompt flushes AFTER live plan & tool already opened the assistant card
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {entries: [entries[0], entries[1], entries[2]], fromSeq: 1, seatId, sessionId, toSeq: 3},
+            event: 'entries', kind: 'seat-stream', seatId
+        }).events);
+        liveReducer.apply(liveTranslator.translateStreamFrame({
+            data : {entries: [entries[3], entries[4]], fromSeq: 4, seatId, sessionId, toSeq: 5},
+            event: 'entries', kind: 'seat-stream', seatId
+        }).events);
+
+        expect(liveStore.items.map(rec => rec.role)).toEqual(['user', 'assistant']);
+        expect(snapshotStore(liveStore)).toEqual(snapshotStore(histStore));
+
+        for (const inst of [histReducer, histStore, histTranslator, liveReducer, liveStore, liveTranslator]) inst.destroy()
+    });
+
+    test('history tool calls and thoughts omit startedAt when none was recorded and preserve explicit startedAt when present', () => {
+        const
+            translator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            store      = Neo.create(MessagesStore, {}),
+            reducer    = Neo.create(SeatEventReducer, {store});
+
+        reducer.apply(translator.translateHistory([
+            {agentId: seatId, kind: 'thought', seq: 1, sessionId, text: 'Checking tests.', ts: '2027-01-01T12:00:05.000Z', turn: 1},
+            {agentId: seatId, kind: 'tool_call', rawInput: {cmd: 'npm test'}, rawOutput: {ok: true}, seq: 2, sessionId, status: 'completed', title: 'Run suite', toolCallId: 'tc-no-start', toolKind: 'execute', ts: '2027-01-01T12:00:15.000Z', turn: 1},
+            {agentId: seatId, kind: 'tool_call', rawInput: {cmd: 'npm run lint'}, rawOutput: {ok: true}, seq: 3, sessionId, startedAt: '2027-01-01T12:00:16.000Z', status: 'completed', title: 'Run lint', toolCallId: 'tc-with-start', toolKind: 'execute', ts: '2027-01-01T12:00:20.000Z', turn: 1},
+            {agentId: seatId, kind: 'turn_end', seq: 4, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:21.000Z', turn: 1}
+        ]));
+
+        const parts = store.getAt(0).parts;
+
+        expect(parts[0]).toMatchObject({endedAt: '2027-01-01T12:00:05.000Z', startedAt: null, type: 'reasoning'});
+        expect(parts[1]).toMatchObject({endedAt: '2027-01-01T12:00:15.000Z', id: 'tc-no-start', startedAt: null, type: 'toolCall'});
+        expect(parts[2]).toMatchObject({endedAt: '2027-01-01T12:00:20.000Z', id: 'tc-with-start', startedAt: '2027-01-01T12:00:16.000Z', type: 'toolCall'});
+
+        reducer.destroy();
+        store.destroy();
+        translator.destroy()
+    });
+
+    test('HTTP SSE openSeatStream emits closed on unexpected EOF or fetch drop and forwards terminal replaced without closed', async () => {
+        const encoder = new TextEncoder();
+
+        // 1. Unexpected EOF emits closed
+        const eofFrames = [];
+        const eofBridge = installFleetBridge({
+            bearerToken: sampleBearer,
+            fetchImpl  : async () => ({
+                body  : new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(encoder.encode('event: ready\ndata: {"after":0,"seatId":"ada","sessionId":"s1"}\n\n'));
+                        controller.close()
+                    }
+                }),
+                ok    : true,
+                status: 200
+            }),
+            target: {},
+            url   : 'http://127.0.0.1:8083/fleet'
+        });
+
+        eofBridge.openSeatStream('ada', {after: 0, onEvent: frame => eofFrames.push(frame)});
+        await expect.poll(() => eofFrames.map(f => f.event)).toEqual(['ready', 'closed']);
+
+        // 2. Terminal replaced event does NOT emit a trailing closed event
+        const replacedFrames = [];
+        const replacedBridge = installFleetBridge({
+            bearerToken: sampleBearer,
+            fetchImpl  : async () => ({
+                body  : new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(encoder.encode('event: ready\ndata: {"after":0,"seatId":"ada","sessionId":"s1"}\n\n'));
+                        controller.enqueue(encoder.encode('event: replaced\ndata: {"reason":"opened elsewhere"}\n\n'));
+                        controller.close()
+                    }
+                }),
+                ok    : true,
+                status: 200
+            }),
+            target: {},
+            url   : 'http://127.0.0.1:8083/fleet'
+        });
+
+        replacedBridge.openSeatStream('ada', {after: 0, onEvent: frame => replacedFrames.push(frame)});
+        await expect.poll(() => replacedFrames.map(f => f.event)).toEqual(['ready', 'replaced']);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(replacedFrames.map(f => f.event)).toEqual(['ready', 'replaced']);
+
+        // 3. Network failure emits closed
+        const dropFrames = [];
+        const dropBridge = installFleetBridge({
+            bearerToken: sampleBearer,
+            fetchImpl  : async () => { throw new TypeError('Failed to fetch') },
+            target     : {},
+            url        : 'http://127.0.0.1:8083/fleet'
+        });
+
+        dropBridge.openSeatStream('ada', {after: 0, onEvent: frame => dropFrames.push(frame)});
+        await expect.poll(() => dropFrames.map(f => f.event)).toEqual(['closed']);
+        expect(dropFrames[0].data.reason).toContain('Failed to fetch')
     })
 });

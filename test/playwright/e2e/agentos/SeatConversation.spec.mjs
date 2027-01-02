@@ -100,9 +100,9 @@ function buildConversationData() {
     const alphaEntries = [];
     let seq = 0;
 
-    // Earlier filler turns (turns 1..12) so the message list overflows vertically and supports
+    // Earlier filler turns (turns 1..10) so the message list overflows vertically and supports
     // real scroll-up verification (AC-3) without pulling the reader back down.
-    for (let turn = 1; turn <= 12; turn++) {
+    for (let turn = 1; turn <= 10; turn++) {
         const tsBase = Date.UTC(2027, 0, 1, 10, turn, 0);
 
         alphaEntries.push(
@@ -138,8 +138,43 @@ function buildConversationData() {
         )
     }
 
-    // Rich turn 13: thought + plan + permission question & answer + tool call & result + assistant text
+    // Turn 11: wake-triggered turn that was cancelled (full-width left-aligned Wake card)
     alphaEntries.push(
+        {
+            agentId  : 'acp-alpha',
+            author   : '@neo-opus-ada',
+            kind     : 'message',
+            role     : 'user',
+            seq      : ++seq,
+            sessionId: 'sess-alpha',
+            source   : 'wake',
+            text     : 'Start the long fuzz suite.',
+            ts       : '2027-01-01T11:58:00.000Z',
+            turn     : 11
+        },
+        {
+            agentId    : 'acp-alpha',
+            interrupted: true,
+            kind       : 'message',
+            role       : 'agent',
+            seq        : ++seq,
+            sessionId  : 'sess-alpha',
+            text       : 'Launching the fuzz harness…',
+            ts         : '2027-01-01T11:58:02.000Z',
+            turn       : 11
+        },
+        {
+            agentId    : 'acp-alpha',
+            interrupted: true,
+            kind       : 'turn_end',
+            seq        : ++seq,
+            sessionId  : 'sess-alpha',
+            stopReason : 'cancelled',
+            ts         : '2027-01-01T11:58:03.000Z',
+            turn       : 11
+        },
+        // Rich turn 12: unstamped prompt ('Prompt'), thought, plan, permission Q&A (Engine Interrupt),
+        // tool call (no fake 0ms duration), and long truncated history answer
         {
             agentId  : 'acp-alpha',
             kind     : 'session_info',
@@ -147,7 +182,7 @@ function buildConversationData() {
             sessionId: 'sess-alpha',
             title    : 'Cockpit verification run',
             ts       : '2027-01-01T11:59:59.000Z',
-            turn     : 13
+            turn     : 12
         },
         {
             agentId  : 'acp-alpha',
@@ -155,10 +190,9 @@ function buildConversationData() {
             role     : 'user',
             seq      : ++seq,
             sessionId: 'sess-alpha',
-            source   : 'cockpit',
-            text     : 'Run the test suite and verify the conversation pane.',
+            text     : 'Audit the workspace and summarize every module status.',
             ts       : '2027-01-01T12:00:00.000Z',
-            turn     : 13
+            turn     : 12
         },
         {
             agentId  : 'acp-alpha',
@@ -167,7 +201,7 @@ function buildConversationData() {
             sessionId: 'sess-alpha',
             text     : 'I will outline the verification steps, request approval to run tests, and report the outcome.',
             ts       : '2027-01-01T12:00:02.000Z',
-            turn     : 13
+            turn     : 12
         },
         {
             agentId  : 'acp-alpha',
@@ -180,7 +214,7 @@ function buildConversationData() {
             seq      : ++seq,
             sessionId: 'sess-alpha',
             ts       : '2027-01-01T12:00:03.000Z',
-            turn     : 13
+            turn     : 12
         },
         {
             agentId  : 'acp-alpha',
@@ -213,7 +247,7 @@ function buildConversationData() {
                 toolCallId: 'tc-alpha-1'
             },
             ts       : '2027-01-01T12:00:05.000Z',
-            turn     : 13
+            turn     : 12
         },
         {
             agentId   : 'acp-alpha',
@@ -227,7 +261,7 @@ function buildConversationData() {
             toolCallId: 'tc-alpha-1',
             toolKind  : 'execute',
             ts        : '2027-01-01T12:00:08.000Z',
-            turn      : 13
+            turn      : 12
         },
         {
             agentId  : 'acp-alpha',
@@ -235,9 +269,14 @@ function buildConversationData() {
             role     : 'agent',
             seq      : ++seq,
             sessionId: 'sess-alpha',
-            text     : 'All 96 unit tests passed cleanly.',
+            text     : {
+                artifact : '0038-text.txt',
+                bytes    : 20018,
+                preview  : 'All 96 unit tests passed cleanly. Full workspace audit report across 48 modules completed with zero regressions.',
+                truncated: true
+            },
             ts       : '2027-01-01T12:00:10.000Z',
-            turn     : 13
+            turn     : 12
         },
         {
             agentId   : 'acp-alpha',
@@ -246,41 +285,39 @@ function buildConversationData() {
             sessionId : 'sess-alpha',
             stopReason: 'end_turn',
             ts        : '2027-01-01T12:00:11.000Z',
-            turn      : 13
+            turn      : 12
         },
-        // Turn 14: wake-triggered turn that was cancelled
+        // Turn 13: cockpit-authored turn that failed after partial output, carrying concrete reason
         {
             agentId  : 'acp-alpha',
-            author   : '@neo-opus-ada',
             kind     : 'message',
             role     : 'user',
             seq      : ++seq,
             sessionId: 'sess-alpha',
-            source   : 'wake',
-            text     : 'Start the long fuzz suite.',
-            ts       : '2027-01-01T12:01:00.000Z',
-            turn     : 14
+            source   : 'cockpit',
+            text     : 'Run the live smoke verification against staging.',
+            ts       : '2027-01-01T12:00:30.000Z',
+            turn     : 13
         },
         {
-            agentId    : 'acp-alpha',
-            interrupted: true,
-            kind       : 'message',
-            role       : 'agent',
-            seq        : ++seq,
-            sessionId  : 'sess-alpha',
-            text       : 'Launching the fuzz harness…',
-            ts         : '2027-01-01T12:01:02.000Z',
-            turn       : 14
+            agentId  : 'acp-alpha',
+            kind     : 'message',
+            role     : 'agent',
+            seq      : ++seq,
+            sessionId: 'sess-alpha',
+            text     : 'Connecting to staging smoke runner…',
+            ts       : '2027-01-01T12:00:32.000Z',
+            turn     : 13
         },
         {
-            agentId    : 'acp-alpha',
-            interrupted: true,
-            kind       : 'turn_end',
-            seq        : ++seq,
-            sessionId  : 'sess-alpha',
-            stopReason : 'cancelled',
-            ts         : '2027-01-01T12:01:03.000Z',
-            turn       : 14
+            agentId   : 'acp-alpha',
+            error     : 'Model provider returned HTTP 429 rate limit exceeded',
+            kind      : 'turn_end',
+            seq       : ++seq,
+            sessionId : 'sess-alpha',
+            stopReason: 'error',
+            ts        : '2027-01-01T12:00:35.000Z',
+            turn      : 13
         }
     );
 
@@ -335,13 +372,14 @@ function buildConversationData() {
  * @param {import('@playwright/test').Page} page
  * @param {Object} data
  */
-async function openConversationCockpit(page, data) {
+async function openConversationCockpit(page, data, extraBridge = {}) {
     await page.goto('/apps/agentos/index.html');
     await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
 
     await serveSeatConversation(page, {
         entriesBySession: data.entriesBySession,
-        sessionsBySeat  : data.sessionsBySeat
+        sessionsBySeat  : data.sessionsBySeat,
+        ...extraBridge
     });
     await landFleetRoster(page, buildRoster());
 
@@ -379,6 +417,7 @@ async function maybeCapture(locator, filename) {
     if (!captureDir) return;
 
     fs.mkdirSync(captureDir, {recursive: true});
+    await locator.page().evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await locator.screenshot({path: path.join(captureDir, filename)})
 }
 
@@ -404,11 +443,33 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
 
         await expect(rows).toBeVisible({timeout: 15000});
         await expect(pane).toContainText('All 96 unit tests passed cleanly.', {timeout: 15000});
+        await expect(pane).toContainText('Truncated in transcript history — full text was 20,018 bytes (19.5 KB).');
         await expect(pane).toContainText('1/3 done');
+        await expect(pane.locator('.neo-chat-part-interrupt')).toBeVisible();
         await expect(pane).toContainText('execute: npm run test-unit');
-        await expect(pane).toContainText('Allow once');
+        await expect(pane).toContainText('Allow once · by @operator');
+        await expect(pane.locator('.neo-chat-part-interrupt-resolution-time')).toBeVisible();
+        await expect(pane).toContainText('Model provider returned HTTP 429 rate limit exceeded');
+        await expect(pane.locator('.neo-chat-status-failed')).toBeVisible();
+        await expect(pane.locator('.fm-conversation-turn-error')).toContainText('HTTP 429 rate limit exceeded');
         await expect(pane).toContainText('Launching the fuzz harness…');
         await expect(pane.locator('.neo-chat-status-stopped')).toBeVisible();
+
+        // Verify named agent label, neutral 'Prompt' label (never 'You'), and zero fabricated '0ms' duration
+        await expect(pane.locator('.neo-chat-role-assistant .neo-chat-message-role').first()).toHaveText('Alpha');
+        await expect(pane.locator('.neo-chat-part-tool-call-duration')).toBeHidden();
+        const roleTexts = await pane.locator('.neo-chat-message-role').allTextContents();
+        expect(roleTexts).not.toContain('You');
+        expect(roleTexts).not.toContain('Assistant');
+        expect(roleTexts).toContain('Prompt');
+
+        // Verify right-aligned compact user bubble from Engine MessageView.css
+        const userBubbleBox = await pane.locator('.neo-chat-role-user:not(.fm-conversation-origin-wake)').first().boundingBox({timeout: 5000});
+        const rowsBox       = await rows.boundingBox({timeout: 5000});
+        expect(userBubbleBox).not.toBeNull();
+        expect(rowsBox).not.toBeNull();
+        expect(userBubbleBox.width).toBeLessThan(rowsBox.width * 0.85);
+        expect(userBubbleBox.x + userBubbleBox.width).toBeGreaterThan(rowsBox.x + rowsBox.width - 40);
 
         // Stream new live text chunks while pinned at the bottom (followEnd === true)
         const baseSeq = data.lastAlphaSeq;
@@ -459,8 +520,10 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         // Also expand the Plan disclosure while scrolled up and verify step items render cleanly
         const planToggle = pane.locator('.fm-conversation-plan-toggle').first();
 
-        if (await planToggle.isVisible()) {
-            await planToggle.click();
+        if (await planToggle.count()) {
+            await planToggle.scrollIntoViewIfNeeded();
+            await expect(planToggle.locator('xpath=ancestor::*[contains(@class,"neo-chat-message-row")][1]')).not.toHaveAttribute('inert', /.*/, {timeout: 5000});
+            await planToggle.click({timeout: 5000});
             await expect(pane).toContainText('Run translator unit tests')
         }
 
@@ -624,33 +687,63 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
                 seatId: 'acp-alpha'
             });
             await expect(pane.locator('.fm-conversation-badge')).toContainText('Live');
-            const planBtn = pane.locator('.fm-conversation-plan-toggle').first();
-            if (await planBtn.getAttribute('aria-expanded') !== 'true') {
-                await planBtn.click();
-                await expect(planBtn).toHaveAttribute('aria-expanded', 'true')
-            }
-            // Maximize the dock pane briefly so the screenshot shows the entire rich conversation turn at once
+            // Maximize the dock pane so Prompt, Alpha, Thought, Plan, ToolCall (no 0ms),
+            // Engine Interrupt, long truncated history answer, and the Failed turn with its
+            // concrete reason all frame cleanly in one shot.
             const
                 dockHeader = page.locator('.neo-dashboard-dock-tabs', {has: page.getByRole('tab', {exact: true, name: 'Conversation'})}),
                 maxBtn     = dockHeader.getByRole('button', {name: /maximize/i}).first(),
                 restoreBtn = dockHeader.getByRole('button', {name: /restore/i}).first();
 
+            const frameAndCapture = async () => {
+                // Stay pinned at the bottom so Turn 12 (Prompt, Alpha, Thought, Plan, ToolCall no 0ms,
+                // Engine Interrupt, 20 KB truncated answer) and Turn 13 (Cockpit + Failed turn with
+                // concrete HTTP 429 reason) all sit cleanly inside the maximized frame without overlays.
+                await pane.locator('.neo-chat-message-rows').evaluate(el => {
+                    el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
+                });
+                await page.waitForTimeout(250);
+                await maybeCapture(pane, theme === 'dark' ? '01-conversation-dark.png' : '02-conversation-light.png')
+            };
+
             if (await maxBtn.isVisible()) {
+                await page.setViewportSize({height: 1120, width: 1280});
                 await maxBtn.click();
                 await expect(restoreBtn).toBeVisible({timeout: 5000});
                 await page.waitForTimeout(320);
-                await maybeCapture(pane, `active-${theme}.png`);
+                await frameAndCapture();
                 await restoreBtn.click();
                 await expect(maxBtn).toBeVisible({timeout: 5000});
+                await page.setViewportSize({height: 960, width: 1280});
                 await page.waitForTimeout(320)
             } else {
-                await maybeCapture(pane, `active-${theme}.png`)
+                await frameAndCapture()
             }
         }
 
-        // Switch back to dark theme for keyboard, ARIA, and 360px verification
+        // Switch back to dark theme for keyboard, ARIA, reconnect, retry, and 360px verification
         await themeButton.click();
         await expect(page.locator('.neo-theme-neo-dark')).toHaveCount(1, {timeout: 10000});
+        await page.waitForTimeout(300);
+
+        // Verify lost connection shows Reconnecting badge, waits backoff, reopens from cursor, and returns to Live
+        await pushSeatStreamEvent(page, {
+            data  : {reason: 'stream ended'},
+            event : 'closed',
+            seatId: 'acp-alpha'
+        });
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Reconnecting', {timeout: 5000});
+        await page.waitForTimeout(200);
+        await maybeCapture(pane, '03-reconnecting.png');
+
+        // Wait past reconnectFloorMs (2,000ms) so the reopened stream subscribes before sending ready
+        await page.waitForTimeout(2200);
+        await pushSeatStreamEvent(page, {
+            data  : {after: data.lastAlphaSeq, seatId: 'acp-alpha', sessionId: 'sess-alpha'},
+            event : 'ready',
+            seatId: 'acp-alpha'
+        });
+        await expect(pane.locator('.fm-conversation-badge')).toHaveText('Live', {timeout: 10000});
 
         // ARIA & screen reader landmarks check
         const
@@ -669,8 +762,8 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await expect(pane.locator('[data-origin="cockpit"]').first()).toContainText('Cockpit');
         await expect(pane.locator('[data-origin="wake"]').first()).toContainText('Wake · @neo-opus-ada');
 
-        // Verify keyboard row navigation inside role="log": ArrowUp steps from Turn 14 assistant
-        // -> Turn 14 wake prompt -> Turn 13 assistant (containing the collapsible Plan part).
+        // Verify keyboard row navigation inside role="log": ArrowUp steps from Turn 13 assistant
+        // up through Turn 12 failed turn to Turn 11 assistant (containing the collapsible Plan part).
         const activeRow = pane.locator('.neo-chat-message-row[tabindex="0"]').first();
 
         await expect(activeRow).toBeVisible();
@@ -687,22 +780,18 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
             message: 'ArrowUp moves keyboard focus to previous message row'
         }).toBe(true);
 
-        // Step one more row up onto Turn 13 assistant so MessageRows makes the plan row active
-        const secondRowId = await page.evaluate(() => document.activeElement?.id ?? null);
-
-        await page.keyboard.press('ArrowUp');
-        await expect.poll(() => page.evaluate(prevId => {
-            const el = document.activeElement;
-
-            return Boolean(el?.classList?.contains('neo-chat-message-row') && el.id && el.id !== prevId)
-        }, secondRowId), {
-            message: 'Second ArrowUp moves keyboard focus onto Turn 13 assistant row'
-        }).toBe(true);
-
-        // Keyboard navigation: toggle collapsible Plan disclosure strictly via keyboard (Enter + Space).
+        // Step up until Turn 11 assistant row (with the plan toggle) is active and non-inert
         const
             planToggle = pane.locator('.fm-conversation-plan-toggle').first(),
             planRow    = planToggle.locator('xpath=ancestor::*[contains(@class,"neo-chat-message-row")][1]');
+
+        for (let step = 0; step < 5; step++) {
+            const isInert = await planRow.getAttribute('inert');
+
+            if (isInert === null) break;
+            await page.keyboard.press('ArrowUp');
+            await page.waitForTimeout(40)
+        }
 
         await expect(planRow).not.toHaveAttribute('inert', /.*/);
         await planToggle.scrollIntoViewIfNeeded();
@@ -785,5 +874,31 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         } else {
             await maybeCapture(pane, 'state-unsupported-360px-dark.png')
         }
+    });
+
+    test('error card Try again button reloads the currently selected seat cleanly', async ({page}) => {
+        await page.setViewportSize({height: 960, width: 1280});
+        const data = buildConversationData();
+
+        await openConversationCockpit(page, data, {failTranscriptOnce: {'acp-beta': 1}});
+
+        const pane = page.locator('.fm-conversation-pane');
+
+        await page.locator('.fm-agent-card', {hasText: 'Beta'}).first().click();
+        await pane.locator('.fm-conversation-title').click();
+        await page.waitForTimeout(320);
+
+        await expect(pane.locator('.fm-conversation-state')).toBeVisible({timeout: 15000});
+        await expect(pane.locator('.fm-conversation-state-headline')).toContainText('Could not load Beta\'s conversation');
+        await expect(pane.locator('.fm-conversation-state-next')).not.toContainText('select the agent again');
+
+        const retryBtn = pane.getByRole('button', {name: 'Try again'});
+
+        await expect(retryBtn).toBeVisible();
+        await maybeCapture(pane, '04-error-try-again.png');
+
+        await retryBtn.click();
+        await expect(pane.locator('.neo-chat-message-rows')).toBeVisible({timeout: 15000});
+        await expect(pane).toContainText('Beta review queue is completely clear.')
     })
 });

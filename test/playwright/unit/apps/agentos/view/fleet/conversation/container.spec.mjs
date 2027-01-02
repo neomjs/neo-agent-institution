@@ -11,8 +11,9 @@ import Neo                    from '../../../../../../../../node_modules/neo.mjs
 import * as core              from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import '../../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
 import ConversationContainer   from '../../../../../../../../apps/agentos/view/fleet/conversation/Container.mjs';
+import ConversationInterrupt   from '../../../../../../../../apps/agentos/view/fleet/conversation/Interrupt.mjs';
 import ConversationMessageView from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageView.mjs';
-import InterruptPartComponent  from '../../../../../../../../apps/agentos/view/fleet/conversation/InterruptPartComponent.mjs';
+import EngineInterruptPart     from '../../../../../../../../node_modules/neo.mjs/src/chat/part/Interrupt.mjs';
 import PlanPartComponent       from '../../../../../../../../apps/agentos/view/fleet/conversation/PlanPartComponent.mjs';
 
 /**
@@ -354,7 +355,7 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
         }
     });
 
-    test('PlanPartComponent and InterruptPartComponent render clean VDOM without raw JSON', () => {
+    test('PlanPartComponent and Engine-backed ConversationInterrupt render clean VDOM without raw JSON', () => {
         const
             planCmp = Neo.create(PlanPartComponent, {
                 expanded: true,
@@ -368,15 +369,16 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
                     type    : 'plan'
                 }
             }),
-            interruptCmp = Neo.create(InterruptPartComponent, {
+            interruptCmp = Neo.create(ConversationInterrupt, {
                 part: {
                     id        : 'perm-1',
                     message   : 'execute: npm run test-unit',
                     resolution: {
-                        decidedAt: '2027-01-01T12:00:05.000Z',
-                        decidedBy: '@tobiu',
-                        option   : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'},
-                        outcome  : 'selected'
+                        decidedAt : '2027-01-01T12:00:05.000Z',
+                        decidedBy : '@tobiu',
+                        option    : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'},
+                        outcome   : 'selected',
+                        resolvedAt: '2027-01-01T12:00:05.000Z'
                     },
                     type: 'interrupt'
                 }
@@ -384,26 +386,32 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
 
         try {
             const
-                planVdom = planCmp.getVdomRoot(),
-                intVdom  = interruptCmp.getVdomRoot();
+                planVdom      = planCmp.getVdomRoot(),
+                detailsSlot   = interruptCmp.getReference('details'),
+                resolutionCmp = detailsSlot?.items?.[0],
+                resCn         = resolutionCmp?.vdom?.cn ?? [];
 
             expect(planVdom.cn[0].cn[2].text).toBe('1/2 done');
             expect(planVdom.cn[1].cn[0].cn).toHaveLength(2);
             expect(planVdom.cn[1].cn[0].cn[0].cn[1].text).toBe('Inspect translator');
 
-            expect(intVdom.cn[0].cn[1].text).toBe('Allowed');
-            expect(intVdom.cn[1].text).toBe('execute: npm run test-unit');
-            expect(intVdom.cn[2].text).toContain('Allow once');
-            expect(intVdom.cn[2].text).toContain('@tobiu')
+            expect(interruptCmp instanceof EngineInterruptPart).toBe(true);
+            expect(interruptCmp.getReference('prompt')?.vdom?.cn?.[1]?.text).toBe('execute: npm run test-unit');
+            expect(resCn[0]?.text).toBe('Allow once · by @tobiu');
+            expect(resCn[1]?.tag).toBe('time');
+            expect(resCn[1]?.datetime).toBe('2027-01-01T12:00:05.000Z');
+            expect(resCn[1]?.text).toBeTruthy();
+            expect(interruptCmp.getReference('actions')?.hidden).toBe(true)
         } finally {
             planCmp.destroy();
             interruptCmp.destroy()
         }
     });
 
-    test('ConversationMessageView distinguishes cockpit/operator/authored turns from wake turns across record swaps', () => {
+    test('ConversationMessageView uses Prompt for unstamped user turns, agent name for assistant cards, and renders failed turn reasons', () => {
         const view = Neo.create(ConversationMessageView, {
-            record: {
+            agentName: 'Alpha',
+            record   : {
                 createdAt: '2027-01-01T12:00:00.000Z',
                 id       : 'm-cockpit',
                 metadata : {source: 'cockpit'},
@@ -414,14 +422,17 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
         });
 
         try {
-            const roleCmp = view.getReference('role');
+            const
+                roleCmp  = view.getReference('role'),
+                errorCmp = view.getReference('error');
 
             expect(roleCmp.text).toBe('Cockpit');
             expect(view.cls).toContain('fm-conversation-origin-cockpit');
             expect(view.vdom['data-origin']).toBe('cockpit');
             expect(view.partModules.plan.module).toBe(PlanPartComponent);
-            expect(view.partModules.interrupt.module).toBe(InterruptPartComponent);
+            expect(view.partModules.interrupt.module).toBe(ConversationInterrupt);
             expect(view.partModules.text).toBeTruthy();
+            expect(errorCmp.hidden).toBe(true);
 
             // Legacy source: 'operator' stays in the cockpit bucket
             view.record = {
@@ -450,7 +461,7 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             expect(view.cls).not.toContain('fm-conversation-origin-cockpit');
             expect(view.vdom['data-origin']).toBe('wake');
 
-            // Unstamped legacy user turn clears origin and falls back to default 'You'
+            // Unstamped user turn uses neutral 'Prompt' instead of guessing 'You'
             view.record = {
                 createdAt: '2027-01-01T12:03:00.000Z',
                 id       : 'm-plain',
@@ -459,11 +470,278 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
                 role     : 'user',
                 status   : 'complete'
             };
-            expect(roleCmp.text).toBe('You');
+            expect(roleCmp.text).toBe('Prompt');
             expect(view.cls).not.toContain('fm-conversation-origin-wake');
-            expect(view.vdom['data-origin']).toBeUndefined()
+            expect(view.vdom['data-origin']).toBeUndefined();
+
+            // Assistant card shows the agent's own name and surfaces failed turn reason even with zero parts
+            view.record = {
+                createdAt: '2027-01-01T12:04:00.000Z',
+                id       : 'm-fail-empty',
+                metadata : {error: {code: 'error', message: 'Upstream model timed out after 30s'}},
+                parts    : [],
+                role     : 'assistant',
+                status   : 'failed'
+            };
+            expect(roleCmp.text).toBe('Alpha');
+            expect(errorCmp.hidden).toBe(false);
+            expect(errorCmp.text).toBe('Upstream model timed out after 30s');
+
+            // Failed turn WITH prior text also shows its failure reason
+            view.record = {
+                createdAt: '2027-01-01T12:05:00.000Z',
+                id       : 'm-fail-after-text',
+                metadata : {error: {code: 'error', message: 'HTTP 429 rate limit exceeded'}},
+                parts    : [{id: 'p5', text: 'Partial answer before error.', type: 'text'}],
+                role     : 'assistant',
+                status   : 'failed'
+            };
+            expect(roleCmp.text).toBe('Alpha');
+            expect(errorCmp.hidden).toBe(false);
+            expect(errorCmp.text).toBe('HTTP 429 rate limit exceeded');
+
+            // Successful assistant card hides the error banner
+            view.record = {
+                createdAt: '2027-01-01T12:06:00.000Z',
+                id       : 'm-ok',
+                metadata : {},
+                parts    : [{id: 'p6', text: 'Clean finish.', type: 'text'}],
+                role     : 'assistant',
+                status   : 'complete'
+            };
+            expect(errorCmp.hidden).toBe(true)
         } finally {
             view.destroy()
+        }
+    });
+
+    test('older pages spanning the middle of a turn prepend all older parts in front without dropping any tool calls', async () => {
+        // Build 1 earlier turn + 1 giant turn with 25 tool calls + 2 text blocks spanning 3 pages (pageLimit = 10)
+        const entries = [
+            {agentId: 'ada', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-split', text: 'Turn 1 prompt', ts: '2027-01-01T11:00:00.000Z', turn: 1},
+            {agentId: 'ada', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-split', text: 'Turn 1 reply', ts: '2027-01-01T11:00:01.000Z', turn: 1},
+            {agentId: 'ada', kind: 'turn_end', seq: 3, sessionId: 'sess-split', stopReason: 'end_turn', ts: '2027-01-01T11:00:02.000Z', turn: 1},
+            {agentId: 'ada', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-split', text: 'Run all 25 checks', ts: '2027-01-01T11:01:00.000Z', turn: 2}
+        ];
+
+        let seq = 4;
+
+        for (let i = 1; i <= 25; i++) {
+            entries.push({
+                agentId   : 'ada',
+                kind      : 'tool_call',
+                rawInput  : {step: i},
+                rawOutput : {ok: true},
+                seq       : ++seq,
+                sessionId : 'sess-split',
+                status    : 'completed',
+                title     : `Check #${i}`,
+                toolCallId: `tc-split-${i}`,
+                toolKind  : 'execute',
+                ts        : new Date(Date.UTC(2027, 0, 1, 11, 1, i)).toISOString(),
+                turn      : 2
+            });
+
+            if (i === 12) {
+                entries.push({
+                    agentId: 'ada', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-split',
+                    text   : 'Mid-turn progress update.', ts: '2027-01-01T11:01:12.500Z', turn: 2
+                })
+            }
+        }
+
+        entries.push(
+            {agentId: 'ada', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-split', text: 'All 25 checks finished.', ts: '2027-01-01T11:02:00.000Z', turn: 2},
+            {agentId: 'ada', kind: 'turn_end', seq: ++seq, sessionId: 'sess-split', stopReason: 'end_turn', ts: '2027-01-01T11:02:01.000Z', turn: 2}
+        );
+
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {'sess-split': entries},
+                sessionsBySeat  : {ada: [{sessionId: 'sess-split', title: 'Split turn session'}]}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                pageLimit       : 10,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            // Initial page only has tail of turn 2 (8 tool calls + final text)
+            expect(store.count).toBe(1);
+            expect(provider.getData('hasMoreHistory')).toBe(true);
+
+            // Page backward until start of transcript
+            let pagesLoaded = 0;
+
+            while (provider.getData('hasMoreHistory') && pagesLoaded < 10) {
+                const loaded = await controller.onReachStart();
+
+                expect(loaded).toBe(true);
+                pagesLoaded++
+            }
+
+            expect(provider.getData('hasMoreHistory')).toBe(false);
+            expect(store.count).toBe(4);
+            expect(store.getAt(0).parts[0].text).toBe('Turn 1 prompt');
+            expect(store.getAt(1).parts[0].text).toBe('Turn 1 reply');
+            expect(store.getAt(2).parts[0].text).toBe('Run all 25 checks');
+
+            const
+                turn2Asst = store.getAt(3),
+                toolIds   = turn2Asst.parts.filter(p => p.type === 'toolCall').map(p => p.id),
+                texts     = turn2Asst.parts.filter(p => p.type === 'text').map(p => p.text);
+
+            expect(turn2Asst.status).toBe('complete');
+            expect(toolIds).toEqual(Array.from({length: 25}, (_, i) => `tc-split-${i + 1}`));
+            expect(texts).toEqual(['Mid-turn progress update.', 'All 25 checks finished.']);
+            // Distinct part IDs across cross-page text blocks
+            expect(new Set(turn2Asst.parts.map(p => p.id)).size).toBe(turn2Asst.parts.length)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('unexpected stream close shows Reconnecting, reconnects from cursor with growing backoff, and replaced stops reconnecting', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-live': [
+                        {agentId: 'ada', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-live', text: 'Initial history.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                        {agentId: 'ada', kind: 'turn_end', seq: 2, sessionId: 'sess-live', stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {ada: [{sessionId: 'sess-live', title: 'Live session'}]}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride       : mock.bridge,
+                reconnectDelayMs     : 0,
+                reconnectFloorMs     : 15,
+                reconnectMaxBackoffMs: 60
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            mock.emit('ada', {data: {after: 2, seatId: 'ada', sessionId: 'sess-live'}, event: 'ready'});
+            expect(provider.getData('liveStatus')).toBe('live');
+            expect(provider.getData('headerBadgeLabel')).toBe('Live');
+
+            // Verify growing exponential backoff calculation (15 -> 30 -> 60 -> 60)
+            expect(controller.computeReconnectDelay(true)).toBe(15);
+            expect(controller.computeReconnectDelay(true)).toBe(30);
+            expect(controller.computeReconnectDelay(true)).toBe(60);
+            expect(controller.computeReconnectDelay(true)).toBe(60);
+            controller.reconnectAttempts = 0;
+
+            // Server stops and drops the stream
+            mock.emit('ada', {data: {reason: 'stream ended'}, event: 'closed'});
+            expect(provider.getData('liveStatus')).toBe('reconnecting');
+            expect(provider.getData('headerBadgeLabel')).toBe('Reconnecting');
+
+            // Reconnect fires after floor delay from last committed cursor (after: 2)
+            await expect.poll(() => mock.openCalls.length).toBe(2);
+            expect(mock.openCalls[1]).toEqual({after: 2, seatId: 'ada', sessionId: 'sess-live'});
+
+            // Server comes back, delivers ready + new words
+            mock.emit('ada', {data: {after: 2, seatId: 'ada', sessionId: 'sess-live'}, event: 'ready'});
+            mock.emit('ada', {
+                data : {
+                    entries  : [{agentId: 'ada', kind: 'message', role: 'agent', seq: 3, sessionId: 'sess-live', text: 'Back online!', ts: '2027-01-01T12:01:00.000Z', turn: 2}],
+                    fromSeq  : 3,
+                    seatId   : 'ada',
+                    sessionId: 'sess-live',
+                    toSeq    : 3
+                },
+                event: 'entries'
+            });
+
+            expect(provider.getData('liveStatus')).toBe('live');
+            expect(controller.reconnectAttempts).toBe(0);
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Back online!');
+
+            // Terminal replaced event halts reconnects permanently
+            mock.emit('ada', {data: {reason: 'Stream moved to another window'}, event: 'replaced'});
+            expect(provider.getData('liveStatus')).toBe('replaced');
+            expect(provider.getData('headerBadgeLabel')).toBe('Replaced');
+
+            await new Promise(resolve => setTimeout(resolve, 80));
+            expect(mock.openCalls.length).toBe(2)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('error state exposes a working Try again button that reloads the selected seat', async () => {
+        let failFirst = true;
+
+        const
+            bridge = {
+                async listTranscripts({agentId}) {
+                    if (failFirst) {
+                        failFirst = false;
+                        throw new Error('Fleet server unreachable')
+                    }
+                    return {agentId, sessions: [{sessionId: 'sess-ok', title: 'Recovered'}]}
+                },
+                async readTranscript({agentId, sessionId}) {
+                    return {
+                        agentId,
+                        entries  : [
+                            {agentId, kind: 'message', role: 'agent', seq: 1, sessionId, text: 'Loaded after retry!', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                            {agentId, kind: 'turn_end', seq: 2, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                        ],
+                        firstSeq : 1,
+                        hasMore  : false,
+                        lastSeq  : 2,
+                        sessionId
+                    }
+                },
+                openSeatStream() {
+                    return {close() {}}
+                }
+            },
+            pane   = Neo.create(ConversationContainer, {
+                bridgeOverride  : bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                retryBtn = pane.getReference('state-retry-button');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('error');
+            expect(provider.getData('statusNextStep')).not.toContain('select the agent again');
+            expect(retryBtn.hidden).toBe(false);
+            expect(retryBtn.text).toBe('Try again');
+
+            // Clicking Try again reloads the same seat without needing to switch agents
+            pane.getController().onRetryClick();
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(retryBtn.hidden).toBe(true);
+            expect(provider.getStore('messages').getAt(0).parts[0].text).toBe('Loaded after retry!')
+        } finally {
+            pane.destroy()
         }
     })
 });

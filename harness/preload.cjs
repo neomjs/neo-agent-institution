@@ -95,7 +95,21 @@ function subscribeFleetEvents(listener, options) {
                     } catch {/* consumer fault stays local */}
                 }
             })
-            .catch(() => {});
+            .catch(error => {
+                if (seatStreamListeners.has(subscriptionId)) {
+                    try {
+                        listener({
+                            kind          : 'seat-stream',
+                            subscriptionId,
+                            seatId        : options.seatId,
+                            event         : 'error',
+                            id            : null,
+                            data          : {reason: error?.message || 'seat-stream subscribe failed'},
+                            receivedAt    : Date.now()
+                        })
+                    } catch {/* consumer fault stays local */}
+                }
+            });
 
         let active = true;
 

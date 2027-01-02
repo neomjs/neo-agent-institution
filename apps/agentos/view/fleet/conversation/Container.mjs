@@ -1,3 +1,4 @@
+import Button                    from '../../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import Component                 from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container                 from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import ConversationController    from './Controller.mjs';
@@ -12,8 +13,8 @@ import MessageList               from '../../../../../node_modules/neo.mjs/src/c
  * hosted on {@link AgentOS.view.fleet.conversation.StateProvider}, extending {@link Neo.chat.MessageView}
  * purely via `partModules` (`plan` and `interrupt`) without forking the Engine chat list.
  * Follows the cockpit's selected agent, opens with recent transcript history, tails live stream
- * events, prepends older history pages on `reachStart`, and presents clear, actionable explanations
- * for non-ACP seats, stopped seats, and running seats without a session yet.
+ * events with automatic cursor reconnects, prepends older history pages on `reachStart`, and
+ * presents clear, actionable states for non-ACP, stopped, idle, and unavailable seats.
  *
  * @class AgentOS.view.fleet.conversation.Container
  * @extends Neo.container.Base
@@ -56,10 +57,20 @@ class ConversationContainer extends Container {
          */
         pageLimit: 100,
         /**
-         * Delay (ms) before reopening the live stream after a `gap` frame.
+         * Delay (ms) before reopening the live stream after a backpressure `gap` frame.
          * @member {Number} reconnectDelayMs=150
          */
         reconnectDelayMs: 150,
+        /**
+         * Initial backoff delay (ms) before reopening a dropped live stream.
+         * @member {Number} reconnectFloorMs=2000
+         */
+        reconnectFloorMs: 2000,
+        /**
+         * Upper bound (ms) for exponential live-stream reconnect backoff.
+         * @member {Number} reconnectMaxBackoffMs=30000
+         */
+        reconnectMaxBackoffMs: 30000,
         /**
          * Selected resident record (`AgentOS.model.FleetAgent` or compatible field bag), written by
          * the cockpit selection seam. `null` renders the honest no-selection state.
@@ -67,12 +78,6 @@ class ConversationContainer extends Container {
          * @reactive
          */
         record_: null,
-        /**
-         * Optional shell-owned toolbar controls (such as a vessel return button) appended to the
-         * pane header's action slot.
-         * @member {Object[]|null} shellTools=null
-         */
-        shellTools: null,
         /**
          * @member {AgentOS.view.fleet.conversation.StateProvider} stateProvider=ConversationStateProvider
          * @reactive
@@ -110,12 +115,6 @@ class ConversationContainer extends Container {
                 bind     : {text: data => data.headerSubtitle},
                 cls      : ['fm-pane-meta', 'fm-conversation-subtitle'],
                 reference: 'conversation-subtitle'
-            }, {
-                module   : Container,
-                cls      : ['fm-pane-actions', 'fm-conversation-actions'],
-                layout   : {align: 'center', ntype: 'hbox'},
-                reference: 'conversation-actions',
-                items    : []
             }]
         }, {
             module   : Component,
@@ -127,6 +126,16 @@ class ConversationContainer extends Container {
             role     : 'status',
             text     : 'Loading earlier turns…',
             vdom     : {'aria-live': 'polite'}
+        }, {
+            module   : Button,
+            bind     : {hidden: data => !data.showLoadOlderBtn},
+            cls      : ['fm-conversation-older-btn'],
+            flex     : 'none',
+            handler  : 'onReachStart',
+            hidden   : true,
+            reference: 'load-older-button',
+            text     : 'Load earlier entries',
+            ui       : 'secondary'
         }, {
             module   : Container,
             bind     : {
@@ -172,6 +181,16 @@ class ConversationContainer extends Container {
                     cls      : ['fm-conversation-state-next'],
                     reference: 'state-next',
                     tag      : 'p'
+                }, {
+                    module   : Button,
+                    bind     : {hidden: data => data.viewState !== 'error'},
+                    cls      : ['fm-conversation-state-retry'],
+                    flex     : 'none',
+                    handler  : 'onRetryClick',
+                    hidden   : true,
+                    reference: 'state-retry-button',
+                    text     : 'Try again',
+                    ui       : 'primary'
                 }]
             }]
         }, {
@@ -202,22 +221,6 @@ class ConversationContainer extends Container {
     afterSetRecord(value, oldValue) {
         if (oldValue !== undefined && this.isConstructed) {
             this.getController()?.loadSeat(value ?? null)
-        }
-    }
-
-    /**
-     * @summary Appends any shell-owned header controls once children are constructed.
-     * @protected
-     */
-    onConstructed() {
-        super.onConstructed();
-
-        const
-            actions = this.getReference('conversation-actions'),
-            tools   = this.shellTools;
-
-        if (actions && Array.isArray(tools) && tools.length > 0) {
-            actions.add(tools)
         }
     }
 

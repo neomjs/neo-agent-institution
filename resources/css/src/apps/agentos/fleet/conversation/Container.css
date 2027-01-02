@@ -28,6 +28,9 @@
     --neo-chat-jump-button-border-color         : var(--fm-line);
     --neo-chat-jump-button-color                : var(--fm-ink);
     --neo-chat-jump-button-shadow               : var(--fm-shadow-overlay);
+    --neo-chat-part-interrupt-resolved-background-color: var(--fm-panel-2);
+    --neo-chat-part-interrupt-resolved-border-color    : var(--fm-line);
+    --neo-chat-part-interrupt-resolved-accent-color    : var(--fm-state-ok);
 
     .fm-conversation-head {
         gap      : var(--fm-space-2);
@@ -104,7 +107,8 @@
             }
         }
 
-        &.is-unsupported-protocol {
+        &.is-unsupported-protocol,
+        &.is-live-replaced {
             border-style: dashed;
 
             &::before {
@@ -132,6 +136,10 @@
         font         : var(--fm-text-micro);
         padding      : var(--fm-space-1) var(--fm-space-2);
         text-align   : center;
+    }
+
+    .fm-conversation-older-btn {
+        align-self: center;
     }
 
     .fm-conversation-state {
@@ -210,6 +218,11 @@
         padding      : var(--fm-space-2) var(--fm-space-3);
     }
 
+    .fm-conversation-state-retry {
+        align-self: flex-start;
+        margin-top: var(--fm-space-1);
+    }
+
     .fm-conversation-messages {
         background   : var(--fm-ground);
         border       : 1px solid var(--fm-line-soft);
@@ -232,12 +245,30 @@
             min-width    : 0;
             overflow-wrap: anywhere;
 
+            .neo-chat-message-parts:empty {
+                display: none;
+            }
+
+            .fm-conversation-turn-error {
+                background   : color-mix(in srgb, var(--fm-state-wedged) 12%, var(--fm-panel));
+                border       : 1px solid color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line));
+                border-left  : var(--fm-chip-mark-w, 3px) solid var(--fm-state-wedged);
+                border-radius: var(--fm-chip-radius, 4px);
+                color        : var(--fm-ink);
+                font         : var(--fm-text-body);
+                margin       : 0;
+                overflow-wrap: anywhere;
+                padding      : var(--fm-space-2) var(--fm-space-3);
+            }
+
             &.fm-conversation-origin-wake {
-                align-self       : stretch;
-                background-color : color-mix(in srgb, var(--fm-kind-a2a) 10%, var(--fm-panel));
-                border-color     : color-mix(in srgb, var(--fm-kind-a2a) 40%, var(--fm-line));
-                border-left      : var(--fm-chip-mark-w, 3px) solid var(--fm-kind-a2a);
-                max-width        : 100%;
+                align-self         : stretch;
+                background-color   : color-mix(in srgb, var(--fm-kind-a2a) 10%, var(--fm-panel));
+                border-color       : color-mix(in srgb, var(--fm-kind-a2a) 40%, var(--fm-line));
+                border-left        : var(--fm-chip-mark-w, 3px) solid var(--fm-kind-a2a);
+                margin-inline-start: 0;
+                max-width          : 100%;
+                width              : 100%;
 
                 .neo-chat-message-header {
                     flex-direction: row;

@@ -5,9 +5,8 @@ import Provider      from '../../../../../node_modules/neo.mjs/src/state/Provide
  * @summary Scoped state provider for {@link AgentOS.view.fleet.conversation.Container}.
  *
  * Hosts the single authoritative {@link Neo.chat.store.Messages} store (`stores.messages`) bound
- * directly by {@link Neo.chat.MessageList} so no second copy of conversation messages exists,
- * alongside all reactive view state (selected seat metadata, honest non-active state copy,
- * stream connection status, and history pagination flags).
+ * directly by {@link Neo.chat.MessageList}, alongside reactive view state (selected seat metadata,
+ * non-active state copy, stream connection status, and history pagination flags).
  *
  * @class AgentOS.view.fleet.conversation.StateProvider
  * @extends Neo.state.Provider
@@ -24,86 +23,39 @@ class StateProvider extends Provider {
          * @reactive
          */
         data: {
-            /**
-             * Selected seat identifier (`FleetAgent.agentId`), or `null` when nothing is selected.
-             * @member {String|null} agentId=null
-             */
+            /** @member {String|null} agentId=null */
             agentId: null,
-            /**
-             * Selected seat display name.
-             * @member {String|null} displayName=null
-             */
+            /** @member {Boolean} canLoadOlder=false */
+            canLoadOlder: false,
+            /** @member {String|null} displayName=null */
             displayName: null,
-            /**
-             * Human-readable label for the selected seat's harness.
-             * @member {String|null} harnessLabel=null
-             */
+            /** @member {String|null} harnessLabel=null */
             harnessLabel: null,
-            /**
-             * Durable harness type key from the selected roster record.
-             * @member {String|null} harnessType=null
-             */
+            /** @member {String|null} harnessType=null */
             harnessType: null,
-            /**
-             * True while earlier durable transcript entries exist before the first loaded sequence.
-             * @member {Boolean} hasMoreHistory=false
-             */
+            /** @member {Boolean} hasMoreHistory=false */
             hasMoreHistory: false,
-            /**
-             * Live stream state: `'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'`.
-             * @member {String} liveStatus='idle'
-             */
+            /** @member {String} liveStatus='idle' */
             liveStatus: 'idle',
-            /**
-             * True while the initial history page is loading for the selected seat.
-             * @member {Boolean} loadingHistory=false
-             */
+            /** @member {Boolean} loadingHistory=false */
             loadingHistory: false,
-            /**
-             * True while an older page triggered by `reachStart` is being loaded and prepended.
-             * @member {Boolean} loadingOlder=false
-             */
+            /** @member {Boolean} loadingOlder=false */
             loadingOlder: false,
-            /**
-             * Active ACP session identifier, or `null` when no session exists yet.
-             * @member {String|null} sessionId=null
-             */
+            /** @member {String|null} sessionId=null */
             sessionId: null,
-            /**
-             * Human-readable session title from `session_info` or transcript listing.
-             * @member {String|null} sessionTitle=null
-             */
+            /** @member {String|null} sessionTitle=null */
             sessionTitle: null,
-            /**
-             * Short badge label for the current pane state.
-             * @member {String} statusBadge=''
-             */
+            /** @member {String} statusBadge='' */
             statusBadge: '',
-            /**
-             * Explanation sentence describing the current non-active state.
-             * @member {String} statusDetail=''
-             */
+            /** @member {String} statusDetail='' */
             statusDetail: '',
-            /**
-             * Heading naming the current non-active state.
-             * @member {String} statusHeadline=''
-             */
+            /** @member {String} statusHeadline='' */
             statusHeadline: '',
-            /**
-             * Concrete next step telling the operator what to do from this state.
-             * @member {String} statusNextStep=''
-             */
+            /** @member {String} statusNextStep='' */
             statusNextStep: '',
-            /**
-             * Latest stream error reason, if any.
-             * @member {String|null} streamError=null
-             */
+            /** @member {String|null} streamError=null */
             streamError: null,
-            /**
-             * Current surface mode:
-             * `'no-selection' | 'unsupported-protocol' | 'stopped' | 'no-session' | 'active' | 'error'`.
-             * @member {String} viewState='no-selection'
-             */
+            /** @member {String} viewState='no-selection' */
             viewState: 'no-selection',
             /* Leaf defaults for formula-owned values */
             headerBadgeLabel  : 'Select agent',
@@ -111,6 +63,7 @@ class StateProvider extends Provider {
             headerTitle       : 'Conversation',
             isActive          : false,
             showEmptyState    : true,
+            showLoadOlderBtn  : false,
             showOlderIndicator: false
         },
         /**
@@ -129,6 +82,7 @@ class StateProvider extends Provider {
                         if (data.liveStatus === 'live')         return 'Live';
                         if (data.liveStatus === 'reconnecting') return 'Reconnecting';
                         if (data.liveStatus === 'connecting')   return 'Connecting';
+                        if (data.liveStatus === 'replaced')     return 'Replaced';
                         if (data.liveStatus === 'error')        return 'Stream paused';
                         return 'History';
                     case 'unsupported-protocol':
@@ -136,7 +90,10 @@ class StateProvider extends Provider {
                     case 'stopped':
                         return 'Stopped';
                     case 'no-session':
-                        return data.liveStatus === 'live' ? 'Waiting · Live' : 'No session';
+                        if (data.liveStatus === 'live')         return 'Waiting · Live';
+                        if (data.liveStatus === 'reconnecting') return 'Reconnecting';
+                        if (data.liveStatus === 'replaced')     return 'Replaced';
+                        return 'No session';
                     case 'error':
                         return 'Unavailable';
                     default:
@@ -153,15 +110,12 @@ class StateProvider extends Provider {
                     return 'Select an agent in the Fleet roster to follow what it says and does.'
                 }
 
-                const parts = [];
+                let parts = [];
 
                 if (data.harnessLabel) parts.push(data.harnessLabel);
                 if (data.sessionTitle) parts.push(data.sessionTitle);
                 else if (data.sessionId) parts.push(`Session ${data.sessionId}`);
-
-                if (data.streamError) {
-                    parts.push(data.streamError)
-                }
+                if (data.streamError) parts.push(data.streamError);
 
                 return parts.join(' · ')
             },
@@ -183,6 +137,12 @@ class StateProvider extends Provider {
              * @returns {Boolean}
              */
             showEmptyState: data => data.viewState !== 'active',
+            /**
+             * True when an explicit load-earlier action should surface above a multi-page split turn.
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            showLoadOlderBtn: data => data.viewState === 'active' && Boolean(data.canLoadOlder) && Boolean(data.hasMoreHistory) && !data.loadingOlder,
             /**
              * True while loading an older history page above the visible scroll position.
              * @param {Object} data

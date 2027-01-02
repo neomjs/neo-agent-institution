@@ -860,20 +860,28 @@ class FleetLanding extends Base {
      * @param {Object<String, Object[]>} [data.sessionsBySeat={}]
      * @param {Object<String, Object[]>} [data.entriesBySession={}]
      */
-    serveSeatConversation({entriesBySession = {}, sessionsBySeat = {}} = {}) {
+    serveSeatConversation({entriesBySession = {}, failTranscriptOnce = {}, sessionsBySeat = {}} = {}) {
         const
-            me       = this,
-            existing = AgentOS.fleet?.registryBridge ?? {};
+            me        = this,
+            existing  = AgentOS.fleet?.registryBridge ?? {},
+            failCount = {...failTranscriptOnce};
 
         me.seatStreamSubscribers.clear();
 
         (AgentOS.fleet ??= {}).registryBridge = {
             ...existing,
             profileId      : existing.profileId ?? null,
-            listTranscripts: async ({agentId} = {}) => ({
-                agentId,
-                sessions: structuredClone(sessionsBySeat[agentId] ?? [])
-            }),
+            listTranscripts: async ({agentId} = {}) => {
+                if (failCount[agentId] && failCount[agentId] > 0) {
+                    failCount[agentId]--;
+                    throw new Error('Fleet bridge did not answer the transcript request')
+                }
+
+                return {
+                    agentId,
+                    sessions: structuredClone(sessionsBySeat[agentId] ?? [])
+                }
+            },
             readTranscript : async ({agentId, before = null, limit = 100, sessionId} = {}) => {
                 const all = structuredClone(entriesBySession[sessionId] ?? []);
                 let slice;
