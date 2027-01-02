@@ -211,7 +211,7 @@ test.describe('AgentOS.view.setup — one press of Start runs the listed steps',
         card.close()
     });
 
-    // the four cases of the receipt on neomjs/neo-agent-institution#534: which step runs again, and whether it writes twice
+    // a witness whose answer got lost, which never landed, or which was refused: which step runs again, and whether it writes twice
     for (const [name, flag, next] of [
         ['the witness was written and its answer got lost', 'dropAckAfterWrite', {action: 're-check',    button: 'Check again'}],
         ['neither the witness nor its answer landed',       'dropWrite',         {action: 're-check',    button: 'Check again'}],
