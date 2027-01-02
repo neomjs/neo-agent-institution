@@ -66,6 +66,7 @@ test.describe('AgentOS.view.fleet.detail.StatusPanesContainer (#1329)', () => {
         expect(panes.cls).toContain('neo-container');
         expect(panes.getReference('seat-runtime')).toBeTruthy();
         expect(panes.getReference('seat-sleep')).toBeTruthy();
+        expect(panes.getReference('seat-window-target')).toBeTruthy();
         expect(panes.getReference('pr-list')).toBeFalsy();
         expect(panes.getReference('turn-list')).toBeFalsy();
         expect(panes.getReference('detail-repo-copy').hidden).toBe(true);
@@ -110,6 +111,7 @@ test.describe('AgentOS.view.fleet.detail.StatusPanesContainer (#1329)', () => {
 
         expect(panes.getReference('seat-runtime').rosterState).toBe('stale');
         expect(panes.getReference('seat-sleep').rosterState).toBe('stale');
+        expect(panes.getReference('seat-window-target').rosterState).toBe('stale');
         expect(panes.getReference('pane-repo-freshness').text).toBe('updated 10s ago');
         expect(panes.getReference('pane-lane-freshness').text).toBe('updated 10s ago');
         expect(panes.getReference('pane-lane-body').text).toBe('Extracting StatusPanesContainer · claimed 2m ago · 2 open lanes');
@@ -168,13 +170,15 @@ test.describe('AgentOS.view.fleet.detail.StatusPanesContainer (#1329)', () => {
     test('exposes [mergeFrom] child hooks and keyed items merging for consumer customization', () => {
         const panes = Neo.create(StatusPanesContainer, {
             appName,
-            items            : {'pane-lane': {cls: ['custom-lane-pane', 'fm-detail-pane', 'fm-detail-pane-lane']}},
-            seatRuntimeConfig: {cls: ['custom-runtime']},
-            seatSleepConfig  : {cls: ['custom-sleep']}
+            items                 : {'pane-lane': {cls: ['custom-lane-pane', 'fm-detail-pane', 'fm-detail-pane-lane']}},
+            seatRuntimeConfig     : {cls: ['custom-runtime']},
+            seatSleepConfig       : {cls: ['custom-sleep']},
+            seatWindowTargetConfig: {cls: ['custom-window-target']}
         });
 
         expect(panes.getReference('seat-runtime').cls).toContain('custom-runtime');
         expect(panes.getReference('seat-sleep').cls).toContain('custom-sleep');
+        expect(panes.getReference('seat-window-target').cls).toContain('custom-window-target');
         expect(panes.getReference('pane-lane').cls).toContain('custom-lane-pane');
 
         panes.destroy()
@@ -198,6 +202,7 @@ test.describe('AgentOS.view.fleet.detail.StatusPanesContainer (#1329)', () => {
         for (const ref of [
             'seat-runtime',
             'seat-sleep',
+            'seat-window-target',
             'pane-thought-stream-freshness',
             'pane-thought-stream-body',
             'pane-lane-freshness',

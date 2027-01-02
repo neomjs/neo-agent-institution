@@ -1,5 +1,11 @@
-import Base           from '../../../node_modules/neo.mjs/src/core/Base.mjs';
-import {isDescriptor} from '../../../node_modules/neo.mjs/src/core/ConfigSymbols.mjs';
+import Base               from '../../../node_modules/neo.mjs/src/core/Base.mjs';
+import {isDescriptor}     from '../../../node_modules/neo.mjs/src/core/ConfigSymbols.mjs';
+import {installFleetBridge} from '../../../apps/agentos/fleet/installFleetBridge.mjs';
+import {
+    createFleetWireResponse,
+    FLEET_WIRE_RESPONSE_STATES,
+    selectFleetWireContract
+} from '../../../node_modules/neo-agent-brain/src/fleet/contract/index.mjs';
 
 /**
  * @summary The tests' fleet landing: loaded INTO the App worker through `Neo.worker.App.loadModule`,
@@ -92,7 +98,19 @@ class FleetLanding extends Base {
          * Resolves a pending delayed `listAcpRegistryAgents` call armed via `acpGallery.delayCatalog`.
          * @member {Boolean|null} releaseAcpGallery_=null
          */
-        releaseAcpGallery_: {[isDescriptor]: true, value: null, isEqual: () => false}
+        releaseAcpGallery_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
+         * Stateful Brain window-placement fixture served through `installFleetBridge`,
+         * `{rows, displays?, seatTargets?, seatPlacements?, adoptPlan?, applyPlan?, supported?, degraded?, reason?, unsupported?}`.
+         * @member {Object|null} seatWindow_=null
+         */
+        seatWindow_: {[isDescriptor]: true, value: null, isEqual: () => false},
+        /**
+         * Live host-state patch applied to the active `seatWindow_` server (e.g. disconnecting a monitor
+         * or injecting a placement refusal) without clearing persisted targets.
+         * @member {Object|null} seatWindowHost_=null
+         */
+        seatWindowHost_: {[isDescriptor]: true, value: null, isEqual: () => false}
     }
 
     /**
@@ -121,6 +139,16 @@ class FleetLanding extends Base {
      * @member {Object[]} messageReads=[]
      */
     messageReads = []
+    /**
+     * Recorded window-target Fleet wire calls `{method, params}` served by `seatWindow_`.
+     * @member {Object[]} seatWindowCalls=[]
+     */
+    seatWindowCalls = []
+    /**
+     * Active mutable state backing the `seatWindow_` mock Fleet server.
+     * @member {Object|null} seatWindowServer=null
+     */
+    seatWindowServer = null
 
     /**
      * @summary The admission a served observer population answers under, shaped as the Brain's.
@@ -281,6 +309,38 @@ class FleetLanding extends Base {
     }
 
     /**
+     * @param {Object|null} value
+     */
+    afterSetSeatWindow(value) {
+        value && this.landSeatWindow(value)
+    }
+
+    /**
+     * @param {Object|null} value
+     */
+    afterSetSeatWindowHost(value) {
+        if (value && this.seatWindowServer) {
+            if (Object.hasOwn(value, 'displays'))   this.seatWindowServer.displays   = structuredClone(value.displays);
+            if (Object.hasOwn(value, 'adoptPlan'))  this.seatWindowServer.adoptPlan  = structuredClone(value.adoptPlan);
+            if (Object.hasOwn(value, 'applyPlan'))  this.seatWindowServer.applyPlan  = structuredClone(value.applyPlan);
+            if (Object.hasOwn(value, 'supported'))  this.seatWindowServer.supported  = Boolean(value.supported);
+            if (Object.hasOwn(value, 'degraded'))   this.seatWindowServer.degraded   = Boolean(value.degraded);
+            if (Object.hasOwn(value, 'reason'))     this.seatWindowServer.reason     = value.reason ?? null
+        }
+    }
+
+    /**
+     * @summary Current persisted window targets and placements on the landed `seatWindow_` server.
+     * @member {Object|null} seatWindowSnapshot
+     */
+    get seatWindowSnapshot() {
+        return this.seatWindowServer ? {
+            placements: structuredClone(this.seatWindowServer.placements),
+            targets   : structuredClone(this.seatWindowServer.targets)
+        } : null
+    }
+
+    /**
      * @summary Wires `listAcpRegistryAgents`, `inspectAcpRegistryAgent`, and `getAcpRegistryIcon`
      * onto `AgentOS.fleet.registryBridge` from a test-owned catalog + inspect + icon map. When
      * `delayCatalog` is false, also pushes the catalog into any already-mounted `AddAgentForm`.
@@ -406,6 +466,246 @@ class FleetLanding extends Base {
         };
 
         return owner.loadExternalPeers()
+    }
+
+    /**
+     * @summary Installs a real `installFleetBridge` backed by a stateful in-memory Brain wire
+     * responder for the four seat-window verbs plus `fleetRoster`, then reloads the cockpit roster.
+     * @param {Object} config
+     */
+    landSeatWindow(config = {}) {
+        const
+            me     = this,
+            server = {
+                adoptPlan  : structuredClone(config.adoptPlan ?? {}),
+                applyPlan  : structuredClone(config.applyPlan ?? {}),
+                degraded   : Boolean(config.degraded),
+                displays   : structuredClone(config.displays ?? []),
+                placements : structuredClone(config.seatPlacements ?? {}),
+                reason     : config.reason ?? null,
+                rows       : structuredClone(config.rows ?? []),
+                supported  : config.supported !== false,
+                targets    : structuredClone(config.seatTargets ?? {}),
+                unsupported: Boolean(config.unsupported)
+            };
+
+        me.seatWindowCalls  = [];
+        me.seatWindowServer = server;
+
+        const
+            desktopHarnesses = new Set(['antigravity', 'claude-desktop', 'codex-desktop']),
+            buildState       = agentId => {
+                const row = server.rows.find(entry => entry.id === agentId);
+
+                if (!row) {
+                    return {status: 'rejected', reason: `Unknown agent '${agentId}'.`}
+                }
+
+                if (!desktopHarnesses.has(row.harnessType)) {
+                    return {
+                        agentId,
+                        supported      : false,
+                        reason         : 'This seat does not have a managed desktop window.',
+                        displays       : [],
+                        target         : null,
+                        lastCaptured   : null,
+                        windowPlacement: null
+                    }
+                }
+
+                return {
+                    agentId,
+                    supported      : server.supported,
+                    ...(server.degraded ? {degraded: true} : {}),
+                    ...(server.reason   ? {reason: server.reason} : {}),
+                    displays       : structuredClone(server.displays),
+                    target         : structuredClone(server.targets[agentId] ?? null),
+                    lastCaptured   : null,
+                    windowPlacement: structuredClone(server.placements[agentId] ?? null)
+                }
+            },
+            fetchImpl        = async (_url, init) => {
+                const
+                    request   = JSON.parse(init.body),
+                    selection = selectFleetWireContract(request.protocol),
+                    ok        = result => ({
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            protocol: selection.protocol,
+                            result
+                        })
+                    }),
+                    unsupported = method => ({
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.unsupportedMethod, {
+                            error   : `fleet: method '${method}' is not on the control surface`,
+                            protocol: selection.protocol
+                        })
+                    });
+
+                if (['getSeatWindowState', 'setSeatWindowTarget', 'adoptSeatWindowTarget', 'applySeatWindowTarget'].includes(request.method)) {
+                    me.seatWindowCalls.push({method: request.method, params: structuredClone(request.params ?? null)});
+
+                    if (server.unsupported) {
+                        return unsupported(request.method)
+                    }
+                }
+
+                switch (request.method) {
+                    case 'fleetRoster':
+                        return ok({
+                            rows: server.rows.map(row => ({
+                                ...structuredClone(row),
+                                windowPlacement: structuredClone(server.placements[row.id] ?? null),
+                                windowTarget   : structuredClone(server.targets[row.id] ?? null)
+                            }))
+                        });
+
+                    case 'getSeatWindowState':
+                        return ok(buildState(request.params?.agentId));
+
+                    case 'adoptSeatWindowTarget': {
+                        const
+                            agentId = request.params?.agentId,
+                            plan    = server.adoptPlan[agentId];
+
+                        if (plan?.refused) {
+                            return ok({
+                                status : plan.status ?? 'refused',
+                                reason : plan.reason,
+                                agentId,
+                                target : structuredClone(server.targets[agentId] ?? null)
+                            })
+                        }
+
+                        const
+                            display = server.displays.find(d => d.displayUuid === plan?.displayUuid) ?? server.displays[0] ?? null;
+
+                        if (!server.supported) {
+                            return ok({
+                                status : 'unavailable',
+                                reason : server.reason ?? 'Window placement is not supported on linux.',
+                                agentId,
+                                target : structuredClone(server.targets[agentId] ?? null)
+                            })
+                        }
+
+                        if (!display) {
+                            return ok({
+                                status : 'refused',
+                                reason : 'Could not match the window to a connected display.',
+                                agentId,
+                                target : structuredClone(server.targets[agentId] ?? null)
+                            })
+                        }
+
+                        server.targets[agentId] = {
+                            displayUuid: display.displayUuid,
+                            rect       : structuredClone(plan?.rect ?? {x: 80, y: 60, width: 1120, height: 780}),
+                            setAt      : plan?.setAt ?? '2027-01-02T03:00:00.000Z'
+                        };
+
+                        return ok({status: 'adopted', ...buildState(agentId)})
+                    }
+
+                    case 'applySeatWindowTarget': {
+                        const
+                            agentId = request.params?.agentId,
+                            target  = structuredClone(server.targets[agentId] ?? null),
+                            plan    = server.applyPlan[agentId],
+                            nowIso  = '2027-01-02T03:05:00.000Z';
+
+                        if (!target) {
+                            return ok({
+                                state      : 'refused',
+                                source     : 'target',
+                                reason     : 'No saved window target is set for this seat.',
+                                displayUuid: null,
+                                target     : null,
+                                rect       : null,
+                                at         : nowIso
+                            })
+                        }
+
+                        if (plan?.refused) {
+                            const placement = {
+                                state      : plan.state ?? 'refused',
+                                source     : 'target',
+                                reason     : plan.reason,
+                                displayUuid: target.displayUuid,
+                                rect       : null,
+                                at         : nowIso
+                            };
+
+                            server.placements[agentId] = placement;
+
+                            return ok({...placement, target})
+                        }
+
+                        const matched = server.displays.find(d => d.displayUuid === target.displayUuid);
+
+                        if (!matched) {
+                            const placement = {
+                                state      : 'refused',
+                                source     : 'target',
+                                reason     : 'The target display is not currently connected.',
+                                displayUuid: target.displayUuid,
+                                rect       : null,
+                                at         : nowIso
+                            };
+
+                            server.placements[agentId] = placement;
+
+                            return ok({...placement, target})
+                        }
+
+                        const placement = {
+                            state      : 'applied',
+                            source     : 'target',
+                            reason     : null,
+                            displayUuid: target.displayUuid,
+                            rect       : structuredClone(target.rect),
+                            at         : nowIso
+                        };
+
+                        server.placements[agentId] = placement;
+
+                        return ok({...placement, target})
+                    }
+
+                    case 'setSeatWindowTarget': {
+                        const agentId = request.params?.agentId;
+
+                        server.targets[agentId] = request.params?.target ? structuredClone(request.params.target) : null;
+
+                        if (!server.targets[agentId]) {
+                            server.placements[agentId] = null
+                        }
+
+                        return ok({status: 'accepted', ...buildState(agentId)})
+                    }
+
+                    case 'fleetOpenWork':
+                        return ok({state: 'ok', coverage: 'complete', seats: {}});
+
+                    case 'fleetActivity':
+                        return ok({capability: {state: 'wired'}, counts: [], events: []});
+
+                    case 'readPublishSwitches':
+                        return ok({status: 'not-wired'});
+
+                    default:
+                        return ok([])
+                }
+            };
+
+        installFleetBridge({
+            bearerToken: 'A'.repeat(43),
+            fetchImpl,
+            profileId  : 'e2e-seat-window',
+            selected   : true,
+            url        : 'http://127.0.0.1:9191/fleet'
+        });
+
+        return me.owner.loadRoster()
     }
 
     /**

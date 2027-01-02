@@ -267,7 +267,12 @@ class CockpitPaneCatalog extends Base {
                 // the selection and the pin are its lifecycle; a closed inspector would strand it
                 closable  : false,
                 header    : {text: 'Agent detail'},
-                listeners : {lifecycleIntent: 'onAgentLifecycleIntent', seatRenamed: 'onSeatRenamed', seatSleepChanged: 'loadRoster'},
+                listeners : {
+                    lifecycleIntent        : 'onAgentLifecycleIntent',
+                    seatRenamed            : 'onSeatRenamed',
+                    seatSleepChanged       : 'loadRoster',
+                    seatWindowTargetChanged: 'loadRoster'
+                },
                 reference : 'agent-detail'
             },
             perspectives: {

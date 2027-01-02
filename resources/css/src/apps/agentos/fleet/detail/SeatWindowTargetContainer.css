@@ -1,0 +1,55 @@
+.fm-seat-window-target {
+    border-bottom: 1px solid var(--fm-line);
+    color        : var(--fm-ink);
+    flex         : none;
+    font         : var(--fm-text-body);
+    gap          : var(--fm-space-2);
+    min-width    : 0;
+    padding      : var(--fm-space-3);
+
+    .fm-seat-window-heading {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking);
+        text-transform: uppercase;
+    }
+
+    .fm-seat-window-status {
+        color        : var(--fm-ink-dim);
+        overflow-wrap: anywhere;
+
+        &.is-saved {
+            color: var(--fm-ink);
+        }
+
+        &.is-missing {
+            color      : var(--fm-ink);
+            font-weight: 600;
+        }
+    }
+
+    .fm-seat-window-feedback {
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-detail);
+        overflow-wrap: anywhere;
+
+        &.is-refused {
+            border-left : 2px solid var(--fm-state-wedged);
+            color       : var(--fm-ink);
+            padding-left: var(--fm-space-2);
+        }
+    }
+
+    .fm-seat-window-actions {
+        gap: var(--fm-space-2);
+
+        .neo-button {
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        .neo-button-text {
+            white-space: normal;
+        }
+    }
+}
