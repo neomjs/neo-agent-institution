@@ -76,11 +76,12 @@ class SetupRun extends Base {
      * @param {Object}      data
      * @param {Object}      data.confirming `{action, id}` of a costly action that was pressed once
      * @param {Object}      data.evaluation
-     * @param {Object|null} data.run        `{active, end, fingerprint, reason, rowId, stepIds, stopping, waiting}`
+     * @param {Number}      [data.now]      Milliseconds, as `run.since` is
+     * @param {Object|null} data.run        `{active, end, fingerprint, reason, rowId, since, stepIds, stopping, waiting}`
      * @param {String[]}    data.unsettled  The steps a re-check in this card left unsettled
      * @returns {{action: String, button: String, chrome: String, done: Number, help: String, line: String, mark: String|null, row: Object, title: String, total: Number}}
      */
-    static describe({confirming, evaluation, run, unsettled}) {
+    static describe({confirming, evaluation, now=Date.now(), run, unsettled}) {
         let steps       = SetupRun.getSteps(evaluation.steps),
             total       = steps.length,
             done        = steps.filter(({status}) => status === 'ok').length,
@@ -95,7 +96,7 @@ class SetupRun extends Base {
                 line  : done ? `${total - done} of ${total} steps are left. Next: ${SetupRun.getWords(row)}.` : `It is what your agents share: their memory, their mail and their tasks. One press sets it up on this machine, in these ${total} steps.`,
                 mark  : null,
                 title : done ? 'Continue the setup' : 'Start your institution',
-                ...SetupRun.describeStand({confirming, kind, left: total - done, number, row, run, total, unsettled})
+                ...SetupRun.describeStand({confirming, kind, left: total - done, now, number, row, run, total, unsettled})
             };
 
         return {
@@ -109,19 +110,24 @@ class SetupRun extends Base {
 
     /**
      * @summary The words wherever a run does more than wait for its next press.
-     * @param {Object} facts `{confirming, kind, left, number, row, run, total, unsettled}` from {@link #describe}
+     * @param {Object} facts `{confirming, kind, left, now, number, row, run, total, unsettled}` from {@link #describe}
      * @returns {Object}
      * @protected
      */
     static describeStand(facts) {
-        let {kind, left, number, row, run, total} = facts,
-            refused                               = run?.end === 'refused';
+        let {kind, left, now, number, row, run, total} = facts,
+            minutes                                    = Math.floor((now - run?.since) / 60000),
+            refused                                    = run?.end === 'refused';
 
         if (kind === 'running') {
             return {
-                help : run.stopping ? 'The steps after this one wait for you.' :
+                // what has passed is measured, whether the step is alive isn't
+                help : [
+                    minutes > 0 && `${minutes} min so far.`,
+                    run.stopping ? 'The steps after this one wait for you.' :
                     run.waiting ? 'There is no answer yet. It looks again by itself.' :
-                    row.id === 'compose-up' ? 'The first time, Docker downloads and builds everything, so this takes a while. Keep this app open, you can do something else meanwhile.' : '',
+                    row.id === 'compose-up' && 'The first time, Docker downloads and builds everything, so this takes a while. Keep this app open, you can do something else meanwhile.'
+                ].filter(Boolean).join(' '),
                 line : `${number}: ${SetupRun.getWords(row)}`,
                 mark : 'running',
                 title: 'Your institution is starting'

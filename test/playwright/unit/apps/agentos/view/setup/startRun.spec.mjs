@@ -7,6 +7,7 @@ setup({
 
 import {test, expect}   from '@playwright/test';
 import {readFileSync}   from 'node:fs';
+import {mock}           from 'node:test';
 import Neo              from '../../../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core        from '../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import                       '../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
@@ -316,6 +317,69 @@ test.describe('AgentOS.view.setup — one press of Start runs the listed steps',
         card.close()
     });
 
+    test('a step that takes minutes says how many have passed: each step its own, a repeated reading goes on, and nothing counts afterwards', async () => {
+        let drawn = 0, readings = [], release, card;
+
+        const
+            {prototype} = CreateContainer,
+            {applyAsks} = prototype,
+            hold        = new Set([0, 1]),
+            held        = index => expect.poll(() => hold.has(index)).toBe(false),
+            help        = () => card.door.getReference('start-help').text;
+
+        card = await openCard({onEffect: async (request, index) => hold.delete(index) && new Promise(resolve => release = resolve)});
+        mock.timers.enable({apis: ['Date', 'setInterval'], now: Date.now()});
+
+        try {
+            let run = card.press();
+
+            await held(0);
+            mock.timers.tick(59_000);
+            expect(help()).toBe('');
+            mock.timers.tick(121_000);
+            expect(help()).toBe('3 min so far.');
+
+            release();
+            await held(1);
+            expect(help()).toBe('');
+            mock.timers.tick(60_000);
+            card.door.controller.onStopClick();
+            expect(help()).toBe('1 min so far. The steps after this one wait for you.');
+            release();
+            await run;
+
+            // it is up and never answers: every reading belongs to the same step
+            const {ShellPlane} = Neo.main.addon, {setupEvaluate} = ShellPlane;
+
+            card.world.planeSilent   = true;
+            ShellPlane.setupEvaluate = request => {
+                mock.timers.tick(60_000);
+                readings.push(help());
+                return setupEvaluate(request)
+            };
+            await card.press();
+            expect(readings).toEqual(['1 min so far.', '2 min so far. There is no answer yet. It looks again by itself.', '3 min so far. There is no answer yet. It looks again by itself.']);
+
+            prototype.applyAsks = () => drawn++;
+            mock.timers.tick(600_000);
+            expect(drawn, 'the run has ended').toBe(0);
+            prototype.applyAsks = applyAsks;
+
+            hold.add(4);
+            card.world.planeSilent = false;
+            card.press();
+            await held(4);
+            prototype.applyAsks = () => drawn++;
+            card.close();
+            mock.timers.tick(600_000);
+            expect(drawn, 'the card is gone').toBe(0);
+            release()
+        } finally {
+            prototype.applyAsks = applyAsks;
+            mock.timers.reset()
+        }
+    });
+
     test('another institution answers at the address: the run stops there and says whose it is', async () => {
         const card = await openCard({served: {id: 'somebody-else', dataRoot: '/app/.neo-ai-data'}}), readings = () => card.calls.filter(([name]) => name === 'setupEvaluate').length, before = readings();
 
@@ -369,12 +433,18 @@ test.describe('AgentOS.util.SetupRun — where a run stands, from the rows alone
         expect(next(effect('first', 'unknown'))).toBe('read')
     });
 
-    test('no time stands on the card: no receipt of this machine has measured one', () => {
+    test('the only time on the card is what this machine has measured: the full minutes since the running step began', () => {
         const
-            states = [null, {active: true, rowId: 'compose-up'}, {active: true, rowId: 'served-plane', waiting: true}, {active: true, rowId: 'compose-up', stopping: true}],
-            steps  = STEPS.map(id => EFFECTS.includes(id) ? effect(id) : {id, kind: 'observation', status: 'unknown'}),
-            words  = states.flatMap(state => Object.values(SetupRun.describe({confirming: {}, evaluation: evaluation(steps), run: state, unsettled: []})).filter(value => typeof value === 'string'));
+            running = [{rowId: 'compose-up'}, {rowId: 'served-plane', waiting: true}, {rowId: 'compose-up', stopping: true}].map(state => ({active: true, since: 0, ...state})),
+            steps   = STEPS.map(id => EFFECTS.includes(id) ? effect(id) : {id, kind: 'observation', status: 'unknown'}),
+            time    = /second|minute|hour|\d+ ?(s|min|h)\b/i,
+            words   = (state, now) => Object.values(SetupRun.describe({confirming: {}, evaluation: evaluation(steps), now, run: state, unsettled: []})).filter(value => typeof value === 'string').join('\n');
 
-        expect([...words, ...Object.values(SetupRun.stepWords)].join('\n')).not.toMatch(/second|minute|hour|\d+ ?(s|min|h)\b/i)
+        expect([words(null, 270_000), ...running.map(state => words(state, 59_999)), ...Object.values(SetupRun.stepWords)].join('\n')).not.toMatch(time);
+
+        for (const state of running) {
+            expect(words(state, 270_000)).toContain('4 min so far.');
+            expect(words(state, 270_000).replace('4 min so far.', '')).not.toMatch(time)
+        }
     })
 });

@@ -566,7 +566,13 @@ class CreateController extends ComponentController {
                     break
                 }
 
-                component.run = {...run, active: true, rowId: row.id, waiting: reads > 1};
+                component.run = {
+                    ...run,
+                    active : true,
+                    rowId  : row.id,
+                    since  : component.run?.rowId === row.id ? component.run.since : Date.now(),
+                    waiting: reads > 1
+                };
 
                 if (kind === 'run') {
                     ran.push(row.id);

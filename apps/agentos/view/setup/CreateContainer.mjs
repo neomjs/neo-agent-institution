@@ -232,8 +232,8 @@ class CreateContainer extends Container {
         /** @member {String|null} reopened=null */
         reopened: null,
         /**
-         * The run one press of Start began: `{active, end, fingerprint, reason, rowId, stepIds, stopping, waiting}`. It lives in this
-         * card only, so after a reload nothing goes on by itself.
+         * The run one press of Start began: `{active, end, fingerprint, reason, rowId, since, stepIds, stopping, waiting}`. It lives
+         * in this card only, so after a reload nothing goes on by itself.
          * @member {Object|null} run_=null
          * @reactive
          */
@@ -253,6 +253,8 @@ class CreateContainer extends Container {
     firstPersistenceFired = false
     /** @member {Object|null} freshRun=null */
     freshRun = null
+    /** @member {Number|null} minuteTimer=null */
+    minuteTimer = null
     /** @member {Set<String>} rechecked=new Set() */
     rechecked = new Set()
     /**
@@ -334,6 +336,12 @@ class CreateContainer extends Container {
 
         me.applyAsks();
         me.publishRun();
+
+        // a step that takes minutes says how many have passed, and no step counts for another
+        if (value?.since !== oldValue?.since) {
+            clearInterval(me.minuteTimer);
+            me.minuteTimer = value?.active ? setInterval(() => me.applyAsks(), 60000) : null
+        }
 
         next = buttons.find(button => !button.hidden);
 
@@ -509,6 +517,7 @@ class CreateContainer extends Container {
     destroy(...args) {
         let me = this;
 
+        clearInterval(me.minuteTimer);
         me.store?.destroy();
         me.store = null;
         super.destroy(...args)
