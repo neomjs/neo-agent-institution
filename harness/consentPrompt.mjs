@@ -1,12 +1,13 @@
 /**
  * @module harness/consentPrompt
  * @summary The Electron main-owned confirmation sheet shown whenever the Brain answers a Fleet
- * verb with `requiresConfirmation: true` (`answerPermission`, `setSeatOption`, `setModelLaneState`,
- * or any future verb). Decides heading and confirm-button copy strictly from the trusted RPC
- * `method` and `option.kind` — never agent-authored text or `asked.kind` — renders every field the
- * Brain sent inside one scrollable middle region between sticky header and footer, starts a single
- * main-owned 500 ms settle clock when the sheet is shown, blocks Enter from confirming, and allows
- * only one sheet open at a time (`busy`).
+ * verb with `requiresConfirmation: true` (`answerPermission`, `approvePublishRevision`,
+ * `setModelLaneState`, `setPublishSwitch`, `setSeatOption`, or any future verb). Decides heading
+ * and confirm-button copy strictly from the trusted RPC `method` and `option.kind` — never
+ * agent-authored text or `asked.kind` — renders every field the Brain sent inside one scrollable
+ * middle region between sticky header and footer, starts a single main-owned 500 ms settle clock
+ * when the sheet is shown, blocks Enter from confirming, and allows only one sheet open at a time
+ * (`busy`).
  */
 
 import {
@@ -125,24 +126,47 @@ const METHOD_SPECS = Object.freeze(Object.assign(Object.create(null), {
     answerPermission: Object.freeze({
         cancelHint   : 'Cancel leaves the request open.',
         confirmLabel : ({optionKind}) => permissionConfirmLabel(optionKind),
+        detailsLabel : 'Requested input',
         heading      : ({seat}) => seat ? `Confirm action for ${seat}` : 'Confirm action',
         optionHeading: 'Selected option',
         optionIsAgent: true,
         primaryLabel : 'Command',
         subject      : ({seat}) => seat || 'Agent'
     }),
+    approvePublishRevision: Object.freeze({
+        cancelHint   : 'Cancel leaves the post waiting.',
+        confirmLabel : () => 'Approve the post',
+        detailsLabel : 'Post',
+        heading      : () => 'Publish this post?',
+        optionHeading: null,
+        optionIsAgent: false,
+        primaryLabel : 'Post',
+        subject      : () => 'Publishing'
+    }),
     setModelLaneState: Object.freeze({
         cancelHint   : 'Cancel leaves the model lane unchanged.',
         confirmLabel : () => 'Change it',
+        detailsLabel : 'Requested change',
         heading      : ({lane}) => lane ? `Confirm ${lane} model lane change` : 'Confirm model lane change',
         optionHeading: 'Target lane state',
         optionIsAgent: false,
         primaryLabel : 'Requested change',
         subject      : ({lane}) => lane ? `LM Studio · ${lane}` : 'LM Studio'
     }),
+    setPublishSwitch: Object.freeze({
+        cancelHint   : 'Cancel leaves automatic posting unchanged.',
+        confirmLabel : () => 'Change it',
+        detailsLabel : 'Requested change',
+        heading      : () => 'Change how posts go out?',
+        optionHeading: null,
+        optionIsAgent: false,
+        primaryLabel : 'Requested change',
+        subject      : ({peer}) => peer ? `Publishing · ${peer}` : 'Publishing'
+    }),
     setSeatOption: Object.freeze({
         cancelHint   : 'Cancel leaves the setting unchanged.',
         confirmLabel : () => 'Change it',
+        detailsLabel : 'Requested input',
         heading      : ({seat}) => seat ? `Confirm setting change for ${seat}` : 'Confirm setting change',
         optionHeading: 'Selected setting',
         optionIsAgent: true,
@@ -154,11 +178,12 @@ const METHOD_SPECS = Object.freeze(Object.assign(Object.create(null), {
 const UNKNOWN_METHOD_SPEC = Object.freeze({
     cancelHint   : 'Cancel leaves the request open.',
     confirmLabel : ({optionKind}) => permissionConfirmLabel(optionKind),
+    detailsLabel : 'Requested input',
     heading      : ({seat}) => seat ? `Confirm action for ${seat}` : 'Confirm action',
     optionHeading: 'Selected option',
     optionIsAgent: true,
     primaryLabel : 'Command',
-    subject      : ({method, seat}) => seat || method || 'Fleet'
+    subject      : ({seat}) => seat || 'Fleet'
 });
 
 const CONSENT_CSS = [
@@ -278,6 +303,7 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
         spec                = knownMethod ? METHOD_SPECS[methodName] : UNKNOWN_METHOD_SPEC,
         asked               = prompt?.asked && typeof prompt.asked === 'object' ? prompt.asked : null,
         seat                = typeof prompt?.seatId === 'string' && prompt.seatId.trim() ? prompt.seatId.trim() : null,
+        peer                = typeof prompt?.peer === 'string' && prompt.peer.trim() ? prompt.peer.trim() : null,
         lane                = typeof prompt?.lane === 'string' && prompt.lane.trim() ? prompt.lane.trim() : null,
         enabled             = typeof prompt?.enabled === 'boolean' ? prompt.enabled : null,
         rawKind             = typeof asked?.kind === 'string' && asked.kind.trim() ? asked.kind.trim() : null,
@@ -299,8 +325,8 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
         rawOptionKind       = typeof prompt?.option?.kind === 'string' && prompt.option.kind.trim().length > 0 ? prompt.option.kind.trim() : null,
         optionKind          = isKnownOptionKind(rawOptionKind) ? rawOptionKind : null,
         value               = typeof prompt?.value === 'string' || typeof prompt?.value === 'boolean' || typeof prompt?.value === 'number' ? String(prompt.value) : null,
-        heading             = spec.heading({lane, method: methodName, seat}),
-        subject             = spec.subject({lane, method: methodName, seat}),
+        heading             = spec.heading({lane, method: methodName, peer, seat}),
+        subject             = spec.subject({lane, method: methodName, peer, seat}),
         confirmLabel        = spec.confirmLabel({optionKind});
 
     return {
@@ -309,6 +335,7 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
         command,
         confirmLabel,
         details,
+        detailsLabel : spec.detailsLabel || 'Requested input',
         enabled,
         env,
         extraDetails,
@@ -324,6 +351,7 @@ export function describeConsentPrompt({method = null, prompt = null} = {}) {
         optionKind,
         optionName,
         paths,
+        peer,
         primaryLabel : spec.primaryLabel,
         promptExtras,
         rawSummary,
@@ -368,7 +396,7 @@ export function renderConsentPromptDocument(description) {
     if (description.details) {
         const label = description.command || description.paths.length
             ? 'Additional arguments'
-            : (description.method === 'setModelLaneState' ? description.primaryLabel : 'Requested input');
+            : (description.detailsLabel || 'Requested input');
 
         sections.push(`<div class="section"><div class="section-label">${escapeHtml(label)}</div><pre class="code-box" data-section="details" tabindex="0">${escapeHtml(description.details)}</pre></div>`)
     }
@@ -395,37 +423,39 @@ export function renderConsentPromptDocument(description) {
         sections.push(`<div class="section"><div class="section-label">Agent&apos;s own title (unverified quote)</div><blockquote class="agent-quote" data-section="agent-title">${escapeHtml(safeAgentTitle)}</blockquote></div>`)
     }
 
-    if (description.method === 'setModelLaneState') {
-        const parts = [];
+    if (description.optionHeading) {
+        if (description.method === 'setModelLaneState') {
+            const parts = [];
 
-        description.lane && parts.push(`${description.lane} lane`);
-        description.enabled !== null && parts.push(description.enabled ? 'On' : 'Off');
+            description.lane && parts.push(`${description.lane} lane`);
+            description.enabled !== null && parts.push(description.enabled ? 'On' : 'Off');
 
-        const targetDisplay = parts.length ? parts.join(' -> ') : description.confirmLabel;
+            const targetDisplay = parts.length ? parts.join(' -> ') : description.confirmLabel;
 
-        sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(targetDisplay)}</div></div></div>`)
-    } else if (description.method === 'setSeatOption') {
-        const
-            safeOptionName = truncateAgentName(description.optionName),
-            valueTag       = description.value !== null
-                ? `<span class="option-kind" data-field="option-value">(value: ${escapeHtml(description.value)})</span>`
-                : '',
-            agentLabel     = safeOptionName
-                ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s choice label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(safeOptionName)}</span></div>`
-                : '';
+            sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(targetDisplay)}</div></div></div>`)
+        } else if (description.method === 'setSeatOption') {
+            const
+                safeOptionName = truncateAgentName(description.optionName),
+                valueTag       = description.value !== null
+                    ? `<span class="option-kind" data-field="option-value">(value: ${escapeHtml(description.value)})</span>`
+                    : '',
+                agentLabel     = safeOptionName
+                    ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s choice label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(safeOptionName)}</span></div>`
+                    : '';
 
-        sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(description.confirmLabel)}${valueTag}</div>${agentLabel}</div></div>`)
-    } else {
-        const
-            safeOptionName = truncateAgentName(description.optionName),
-            kindTag        = isKnownOptionKind(description.optionKind)
-                ? `<span class="option-kind">(${escapeHtml(description.optionKind)})</span>`
-                : '',
-            agentLabel     = safeOptionName
-                ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s option label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(safeOptionName)}</span></div>`
-                : '';
+            sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(description.confirmLabel)}${valueTag}</div>${agentLabel}</div></div>`)
+        } else {
+            const
+                safeOptionName = truncateAgentName(description.optionName),
+                kindTag        = isKnownOptionKind(description.optionKind)
+                    ? `<span class="option-kind">(${escapeHtml(description.optionKind)})</span>`
+                    : '',
+                agentLabel     = safeOptionName
+                    ? `<div class="agent-option"><span class="agent-option-tag">Agent&apos;s option label (unverified):</span> <span class="agent-option-value" data-field="agent-option-name">${escapeHtml(safeOptionName)}</span></div>`
+                    : '';
 
-        sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(description.confirmLabel)}${kindTag}</div>${agentLabel}</div></div>`)
+            sections.push(`<div class="section"><div class="section-label">${escapeHtml(description.optionHeading)}</div><div class="option-box" data-section="option"><div class="option-trusted">${escapeHtml(description.confirmLabel)}${kindTag}</div>${agentLabel}</div></div>`)
+        }
     }
 
     const
