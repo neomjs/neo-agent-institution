@@ -85,9 +85,9 @@ class SetupRun extends Base {
         let steps       = SetupRun.getSteps(evaluation.steps),
             total       = steps.length,
             done        = steps.filter(({status}) => status === 'ok').length,
-            {kind, row} = run?.active
-                ? {kind: 'running', row: steps.find(({id}) => id === run.rowId)}
-                : SetupRun.next({evaluation, run: SetupRun.begin(evaluation)}),
+            // a fresh evaluation can drop the very step that runs, when an answer changed elsewhere
+            active      = run?.active && steps.find(({id}) => id === run.rowId),
+            {kind, row} = active ? {kind: 'running', row: active} : SetupRun.next({evaluation, run: SetupRun.begin(evaluation)}),
             number      = `Step ${steps.indexOf(row) + 1} of ${total}`,
             state       = {
                 action: 'run',

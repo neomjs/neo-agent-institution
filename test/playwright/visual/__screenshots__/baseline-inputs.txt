@@ -420,7 +420,7 @@ apps/agentos/util/SetupAsks.mjs
     d433cb6d21326735f004bb9db035807847c49854
 
 apps/agentos/util/SetupRun.mjs
-    ae0d7a02e4ac5dfb408185958bfedff7c904db33
+    c098f3470c43fe2364221d487b94502d4fe11f6c
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f
@@ -798,7 +798,7 @@ apps/agentos/view/setup/CreateContainer.mjs
     c91dc76eadb7a4c01f72051ee57e3cf0ad8a60b7
 
 apps/agentos/view/setup/CreateController.mjs
-    fdc05a1e5e815728c8d3be4c6ce084eebcd07850
+    0482dfc6ef5334c0e5581d89008d3b1fb3d6ed83
 
 apps/agentos/view/setup/Panel.mjs
     9615814d3672cb56a1a64cbd609a4c6db683437c

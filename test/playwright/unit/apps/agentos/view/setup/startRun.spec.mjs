@@ -15,7 +15,7 @@ import BaseContainer    from '../../../../../../../node_modules/neo.mjs/src/cont
 import StateProvider    from '../../../../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 import CreateContainer  from '../../../../../../../apps/agentos/view/setup/CreateContainer.mjs';
 import SetupRun         from '../../../../../../../apps/agentos/util/SetupRun.mjs';
-import {MACHINES, TRUSTED, hostChanges, pinnedSetupHost} from '../../../../../fixture/pinnedSetupHost.mjs';
+import {MACHINES, TRUSTED, pinnedSetupHost} from '../../../../../fixture/pinnedSetupHost.mjs';
 
 const
     STEPS   = ['write-secrets', 'write-env', 'compose-up', 'register-forge', 'served-plane', 'start-wake-receiver', 'validation', 'verify'],
@@ -205,6 +205,12 @@ test.describe('AgentOS.view.setup — one press of Start runs the listed steps',
         expect(card.shown()).toEqual({button: 'Try again', line: 'No space left on device', title: 'Step 1 of 8 did not work'});
         expect(door.getReference('status-line').text, 'said once').toBe('');
 
+        // one that gives no reason settles just the same
+        Neo.main.addon.ShellPlane.setupEffect = async () => ({ok: false, reason: null});
+        await card.press();
+        expect(card.shown()).toEqual({button: 'Try again', line: 'The command failed and did not say why.', title: 'Step 1 of 8 did not work'});
+        expect(door.run.active).toBe(false);
+
         // what it said was about that reading: a fresh one that knows of no failure takes it back
         await door.reevaluate('unused');
         expect(card.shown()).toMatchObject({button: 'Start', title: 'Start your institution'});
@@ -275,22 +281,47 @@ test.describe('AgentOS.view.setup — one press of Start runs the listed steps',
         second.close()
     });
 
-    test('an answer changed while a step ran: main refuses the next step, nothing of the new input runs, and the steps stand there again with it', async () => {
-        const card = await openCard({onEffect: (request, index) =>
-            // another window takes the wake-ups back; main gets it before the third step
-            index === 2 ? card.broker.answer(TRUSTED, {stepId: 'desktop-wake', answer: 'declined'}) : null
-        });
+    // another window takes the wake-ups back before a later step, or before the very step that is now gone from the list
+    for (const [refused, left] of [['compose-up', 6], ['start-wake-receiver', 3]]) {
+        test(`an answer changed before ${refused}: main refuses it, nothing of the new input runs, and the steps stand there again with it`, async () => {
+            const card = await openCard({onEffect: ({effectId}) =>
+                effectId === refused && card.door.run.stepIds.length === 8 ? card.broker.answer(TRUSTED, {stepId: 'desktop-wake', answer: 'declined'}) : null
+            });
 
-        const {world} = card, shownWith = card.door.evaluation.fingerprint;
+            const {door, world} = card, shownWith = door.evaluation.fingerprint;
 
+            await card.press();
+
+            expect(card.effects().at(-1).effectId).toBe(refused);
+            expect(card.record().receipts.map(({effectId}) => effectId), 'it never ran').not.toContain(refused);
+            expect(door.evaluation.fingerprint).not.toBe(shownWith);
+            expect(card.shown()).toMatchObject({button: 'Continue', line: `Something changed while it ran, so nothing more was started. ${left} of 7 steps are left.`});
+            expect([door.run.active, door.minuteTimer, door.getReference('start-button').hidden, door.getReference('stop-button').hidden]).toEqual([false, null, false, true]);
+
+            world.recallLands = true;
+            await card.press();
+            expect(card.shown().title).toBe('Your institution is running');
+
+            card.close()
+        })
+    }
+
+    test('a reading that fails while it waits stops the run with its reason, and the next press goes on from there', async () => {
+        const card = await openCard(), {door, world} = card, {ShellPlane} = Neo.main.addon, {setupEvaluate} = ShellPlane;
+
+        world.planeSilent        = true;
+        ShellPlane.setupEvaluate = async () => ({ok: false, reason: 'Observation unavailable'});
         await card.press();
 
-        expect(hostChanges(world.commands), 'nothing was composed').toEqual([]);
-        expect(card.door.evaluation.fingerprint).not.toBe(shownWith);
-        expect(card.shown()).toMatchObject({button: 'Continue', line: 'Something changed while it ran, so nothing more was started. 6 of 7 steps are left.'});
+        expect(card.shown()).toEqual({button: 'Try again', line: 'Observation unavailable', title: 'Step 5 of 8 did not work'});
+        expect([door.run.active, door.minuteTimer, door.getReference('start-button').hidden, door.getReference('fresh-run').hidden]).toEqual([false, null, false, true]);
+        expect(card.effects().at(-1).effectId, 'nothing ran after the reading').toBe('register-forge');
 
-        world.recallLands = true;
+        ShellPlane.setupEvaluate = setupEvaluate;
+        world.planeSilent        = false;
+        world.recallLands        = true;
         await card.press();
+        expect(card.effects().map(({effectId}) => effectId), 'each effect once').toEqual(EFFECTS);
         expect(card.shown().title).toBe('Your institution is running');
 
         card.close()

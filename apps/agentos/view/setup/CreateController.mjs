@@ -100,9 +100,14 @@ class CreateController extends ComponentController {
             return
         }
 
+        // a run says a refusal in the Start block, beside the button that goes on from the last answer it had
+        if (component.run?.active) {
+            me.getReference('status-line').text = '';
+            return
+        }
+
         reason = `${failureLead}: ${SetupAsks.formatReason(reply?.reason ?? 'no answer')}`;
-        // a run says its own refusal in the Start block
-        me.getReference('status-line').text = component.run?.active ? '' : reason;
+        me.getReference('status-line').text = reason;
 
         // a read that did not answer leaves no live row (none, or the held ones turned unknown below):
         // the card's own exit is a fresh run for the target, offered with its consent line
@@ -584,7 +589,7 @@ class CreateController extends ComponentController {
 
                 if (!reply.ok) {
                     end    = reply.reason?.startsWith('steps-changed') ? 'changed' : 'refused';
-                    reason = reply.reason
+                    reason = reply.reason ?? ''
                 } else if (component.run.stopping) {
                     end = 'stopped'
                 }
