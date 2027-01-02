@@ -38,7 +38,8 @@ const railHeader = (iconCls, route, text) => ({iconCls, route, text, tooltip: {t
  * stable-shell **left-rail keeper-view nav** (`tab.Container`, left tab-bar). The rail is how you
  * reach the keeper views — **Home** (the Welcome landing), **Fleet** (the FM mission-control
  * cockpit, the default), **Observatory** (the Golden Path's graph neighbourhood as a 3D scene, the whole view), **System** (the connected instance's engine room: plane health from the
- * orchestrator's deployment-state picture, observe-only), and **Accounts** (identity setup). The Fleet keeper-view renders the roster as CARDS (the design SSOT), not a
+ * orchestrator's deployment-state picture — services observe-only — plus operator-authorized local
+ * embedding/chat model switches), and **Accounts** (identity setup). The Fleet keeper-view renders the roster as CARDS (the design SSOT), not a
  * data-grid table. Renders through `neo-theme-neo-dark` / `neo-theme-neo-light`.
  *
  * The Viewport is also the composition authority between two deliberately separate projections:

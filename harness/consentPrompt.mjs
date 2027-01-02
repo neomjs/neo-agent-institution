@@ -366,9 +366,11 @@ export function renderConsentPromptDocument(description) {
     }
 
     if (description.details) {
-        const label = description.command || description.paths.length ? 'Additional arguments' : 'Requested input';
+        const label = description.command || description.paths.length
+            ? 'Additional arguments'
+            : (description.method === 'setModelLaneState' ? description.primaryLabel : 'Requested input');
 
-        sections.push(`<div class="section"><div class="section-label">${label}</div><pre class="code-box" data-section="details" tabindex="0">${escapeHtml(description.details)}</pre></div>`)
+        sections.push(`<div class="section"><div class="section-label">${escapeHtml(label)}</div><pre class="code-box" data-section="details" tabindex="0">${escapeHtml(description.details)}</pre></div>`)
     }
 
     if (description.env) {

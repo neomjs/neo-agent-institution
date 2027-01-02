@@ -88,8 +88,17 @@ test.describe('AgentOS.view.system.Container — the engine room reads the provi
             expect(laneWord(view, 'snapshot').text).toBe('not observed');
             expect(view.getReference('connection').hidden).toBe(true);
             expect(view.getReference('scope').text).toBe('diagnosing — no bound instance');
-            // observe-only by declaration, and the logs region names its missing verb instead of faking a stream
-            expect(view.getReference('observe').text).toBe('observe-only');
+            // plane services stay observe-only; local embedding/chat model switches sit in their own host block,
+            // and the logs region names its missing verb instead of faking a stream
+            expect(view.getReference('observe').text).toBe('services: observe-only');
+            expect(view.getReference('services-head').hidden).toBe(false);
+            expect(view.getReference('services-head').items[0].text).toBe('Services');
+            expect(view.getReference('services-head').items[1].text).toBe('this plane · observe-only');
+            expect(view.getReference('local-models')).toBeTruthy();
+            expect(view.getReference('local-models').getReference('lane-embedding-status').text).toBe('Unknown · no host connection available to read local models');
+            expect(view.getReference('local-models').getReference('lane-chat-status').text).toBe('Unknown · no host connection available to read local models');
+            expect(view.getReference('local-models').getReference('lane-embedding-switch').hidden).toBe(true);
+            expect(view.getReference('local-models').getReference('lane-chat-switch').hidden).toBe(true);
             expect(view.getReference('logs-line').text).toContain('neomjs/neo-agent-brain issue 27');
             expect(view.getReference('logs-line').text).toContain('Not wired yet')
         } finally {
@@ -152,6 +161,7 @@ test.describe('AgentOS.view.system.Container — the engine room reads the provi
 
             expect(view.getReference('reason').hidden).toBe(false);
             expect(view.getReference('reason-word').text).toBe('No deployment-state snapshot at the fleet server');
+            expect(view.getReference('services-head').hidden).toBe(true);
             expect(view.getReference('planes').hidden).toBe(true);
             expect(view.getReference('fresh').text).toBe('no picture from the fleet server');
             expect(laneWord(view, 'snapshot').text).toBe('unavailable');
@@ -171,8 +181,37 @@ test.describe('AgentOS.view.system.Container — the engine room reads the provi
             provider.setData({deploymentState: projection()});
 
             expect(view.getReference('reason').hidden).toBe(true);
+            expect(view.getReference('services-head').hidden).toBe(false);
             expect(view.getReference('planes').hidden).toBe(false);
             expect(view.serviceStore.getCount()).toBe(2)
+        } finally {
+            host.destroy()
+        }
+    });
+
+    test('when Fleet stops answering (systemConnection failure), local models clear Loaded and hide live buttons immediately', () => {
+        const {host, provider, view} = makeHost();
+
+        try {
+            const localModels = view.getReference('local-models');
+
+            localModels.modelLaneState = {
+                applicable  : true,
+                lmsReachable: true,
+                lanes       : {
+                    embedding: {enabled: true, loaded: true, memoryBytes: Math.round(1.2 * 1024 ** 3), status: 'idle'},
+                    chat     : {enabled: true, loaded: true, memoryBytes: Math.round(15.7 * 1024 ** 3), status: 'idle'}
+                }
+            };
+
+            expect(localModels.getReference('lane-chat-status').text).toBe('Loaded · 15.7 GiB');
+            expect(localModels.getReference('lane-chat-switch').hidden).toBe(false);
+
+            provider.setData({systemConnection: {state: 'unreachable', reason: 'fetch failed'}});
+
+            expect(localModels.getReference('lane-chat-status').text).toBe('Unknown · the host has not answered; asked again with the next snapshot');
+            expect(localModels.getReference('lane-embedding-switch').hidden).toBe(true);
+            expect(localModels.getReference('lane-chat-switch').hidden).toBe(true)
         } finally {
             host.destroy()
         }

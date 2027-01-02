@@ -1,12 +1,14 @@
 /* AgentOS.view.system.Container — the System keeper-view: the connected instance's engine room. Head
-   (title · scope · observe-only chip · freshness · the read's own observation) over the plane cards
-   (system/List.css — the list owns the scroll), the maintenance strip (three lanes, one line each),
+   (title · scope · services observe-only chip · freshness · the read's own observation) over the
+   installation and local-models blocks, the services heading and plane cards (system/List.css — the
+   view owns the single scroller), the maintenance strip (three lanes, one line each),
    the logs region (honest absence until its verb exists) and the whole-view reason block. Every color
    reads from the --fm-* token layer, every text node from a --fm-text-* role, every gap from the
    --fm-space-* rhythm; nothing here mints a state color. */
 .fm-system-view {
-    padding: var(--fm-space-3);
-    gap    : var(--fm-space-3);
+    padding   : var(--fm-space-3);
+    gap       : var(--fm-space-3);
+    overflow-y: auto;
 
     .fm-system-head {
         flex-wrap  : wrap;
@@ -73,6 +75,25 @@
         flex-basis: 100%;
         font      : var(--fm-text-micro);
         color     : var(--fm-state-idle);
+    }
+
+    .fm-system-services-head {
+        flex-wrap  : wrap;
+        align-items: baseline;
+        gap        : var(--fm-space-1) var(--fm-space-3);
+        border-top : 1px solid var(--fm-line);
+        padding-top: var(--fm-space-3);
+    }
+
+    .fm-system-services-title {
+        margin: 0;
+        font  : var(--fm-text-display);
+        color : var(--fm-ink);
+    }
+
+    .fm-system-services-scope {
+        font : var(--fm-text-micro);
+        color: var(--fm-ink-dim);
     }
 
     .fm-system-empty {
@@ -150,7 +171,8 @@
 }
 
 /* the title's display role, three classes deep so the theme's headline rule (0,2,1) yields */
-.agent-os-viewport .fm-system-view .fm-system-title {
+.agent-os-viewport .fm-system-view .fm-system-title,
+.agent-os-viewport .fm-system-view .fm-system-services-title {
     font          : var(--fm-text-display);
     letter-spacing: 0;
     color         : var(--fm-ink);
