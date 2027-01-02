@@ -873,15 +873,13 @@ class FleetLanding extends Base {
      * @param {Object<String, Number>}   [data.failTranscriptOnce={}]
      * @param {Object[]|null}            [data.rosterRows=null]
      * @param {Object<String, Object>}   [data.startRefusals={}]
-     * @param {String|null}              [data.stopTimestamp=null]
      */
     serveSeatConversation({
         entriesBySession   = {},
         failTranscriptOnce = {},
         rosterRows         = null,
         sessionsBySeat     = {},
-        startRefusals      = {},
-        stopTimestamp      = null
+        startRefusals      = {}
     } = {}) {
         const
             me           = this,
@@ -890,7 +888,9 @@ class FleetLanding extends Base {
             liveRows     = Array.isArray(rosterRows) ? structuredClone(rosterRows) : null,
             refusalState = Object.fromEntries(Object.entries(startRefusals).map(([id, cfg]) => [
                 id,
-                typeof cfg === 'string' ? {count: 1, reason: cfg} : {count: cfg?.count ?? 1, reason: cfg?.reason ?? 'Start refused by Fleet'}
+                typeof cfg === 'string'
+                    ? {count: 1, lifecycleFailure: false, reason: cfg}
+                    : {count: cfg?.count ?? 1, lifecycleFailure: Boolean(cfg?.lifecycleFailure), reason: cfg?.reason ?? 'Start refused by Fleet'}
             ]));
 
         me.seatStreamSubscribers.clear();
@@ -907,19 +907,36 @@ class FleetLanding extends Base {
             ...(liveRows ? {
                 fleetRoster: async () => ({rows: structuredClone(liveRows)}),
                 startAgent : async param => {
-                    const agentId = typeof param === 'string' ? param : param?.agentId;
+                    const
+                        agentId = typeof param === 'string' ? param : param?.agentId,
+                        row     = liveRows.find(entry => entry.id === agentId);
 
                     me.seatConversationStats.startCalls.push(agentId);
 
                     if (refusalState[agentId]?.count > 0) {
-                        refusalState[agentId].count--;
-                        return {reason: refusalState[agentId].reason, status: 'rejected'}
+                        const refusal = refusalState[agentId];
+
+                        refusal.count--;
+
+                        if (refusal.lifecycleFailure && row) {
+                            row.lifecycle = {
+                                confidence   : row.lifecycle?.confidence ?? 'observed',
+                                failureReason: refusal.reason,
+                                source       : row.lifecycle?.source ?? 'fleet:runtimeStatus',
+                                state        : 'failed'
+                            };
+                            return {id: agentId, state: 'failed'}
+                        }
+
+                        return {reason: refusal.reason, status: 'rejected'}
                     }
 
-                    const row = liveRows.find(entry => entry.id === agentId);
-
                     if (row) {
-                        row.lifecycle     = {...(row.lifecycle || {confidence: 'observed', source: 'fleet:runtimeStatus'}), state: 'running'};
+                        row.lifecycle     = {
+                            confidence: row.lifecycle?.confidence ?? 'observed',
+                            source    : row.lifecycle?.source ?? 'fleet:runtimeStatus',
+                            state     : 'running'
+                        };
                         row.exitReason    = null;
                         row.failureReason = null
                     }
@@ -934,8 +951,11 @@ class FleetLanding extends Base {
                     const row = liveRows.find(entry => entry.id === agentId);
 
                     if (row) {
-                        row.lifecycle = {...(row.lifecycle || {confidence: 'observed', source: 'fleet:runtimeStatus'}), state: 'stopped'};
-                        if (stopTimestamp) row.lastActivityAt = stopTimestamp
+                        row.lifecycle = {
+                            confidence: row.lifecycle?.confidence ?? 'observed',
+                            source    : row.lifecycle?.source ?? 'fleet:runtimeStatus',
+                            state     : 'stopped'
+                        }
                     }
 
                     return {id: agentId, state: 'stopped'}

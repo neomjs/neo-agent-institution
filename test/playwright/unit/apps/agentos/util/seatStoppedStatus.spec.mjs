@@ -14,65 +14,71 @@ import SeatStoppedStatus from '../../../../../../apps/agentos/util/SeatStoppedSt
 const fixedNow = Date.parse('2027-01-01T16:00:00.000Z');
 
 test.describe('AgentOS.util.SeatStoppedStatus', () => {
-    test('classifies deliberate stop with honest timestamp fallback and omits unknown times', () => {
-        const withActivity = SeatStoppedStatus.describe({
+    test('provides one canonical isStopped predicate for FleetAgent records', () => {
+        expect(SeatStoppedStatus.isStopped({state: 'off'})).toBe(true);
+        expect(SeatStoppedStatus.isStopped({state: 'stopped'})).toBe(true);
+        expect(SeatStoppedStatus.isStopped({state: 'ok'})).toBe(false);
+        expect(SeatStoppedStatus.isStopped({state: 'idle'})).toBe(false);
+        expect(SeatStoppedStatus.isStopped(null)).toBe(false)
+    });
+
+    test('shows only real stop or exit times and never falls back to lastActivityAt or old message timestamps', () => {
+        const observedStop = SeatStoppedStatus.describe({
             agentId       : 'delta',
             displayName   : 'Delta',
-            lastActivityAt: '2027-01-01T14:22:00.000Z',
+            lastActivityAt: '2027-01-01T08:06:00.000Z',
             state         : 'off'
-        }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
-
-        expect(withActivity.endedByItself).toBe(false);
-        expect(withActivity.badgeLabel).toBe('Stopped');
-        expect(withActivity.sinceText).toBe('since 14:22');
-        expect(withActivity.sinceTitle).toBe('2027-01-01T14:22:00.000Z');
-        expect(withActivity.reason).toBeNull();
-        expect(withActivity.startDisabled).toBe(false);
-        expect(withActivity.startError).toBeNull();
-
-        const fromTranscriptFallback = SeatStoppedStatus.describe({
-            agentId    : 'delta',
-            displayName: 'Delta',
-            state      : 'off'
         }, {
-            fallbackSince: '2027-01-01T13:15:00.000Z',
+            locale   : 'en-GB',
+            now      : fixedNow,
+            stoppedAt: '2027-01-01T11:09:00.000Z',
+            timeZone : 'UTC'
+        });
+
+        expect(observedStop.endedByItself).toBe(false);
+        expect(observedStop.badgeLabel).toBe('Stopped');
+        expect(observedStop.sinceText).toBe('off since 11:09');
+        expect(observedStop.sinceTitle).toBe('2027-01-01T11:09:00.000Z');
+        expect(observedStop.reason).toBeNull();
+        expect(observedStop.startDisabled).toBe(false);
+        expect(observedStop.startError).toBeNull();
+
+        // When only lastActivityAt or an old transcript timestamp exists, no time is fabricated
+        const coldStoppedWithOldActivity = SeatStoppedStatus.describe({
+            agentId       : 'delta',
+            displayName   : 'Delta',
+            lastActivityAt: '2027-01-01T08:06:00.000Z',
+            state         : 'off'
+        }, {
+            fallbackSince: '2027-01-01T08:06:00.000Z',
             locale       : 'en-GB',
             now          : fixedNow,
             timeZone     : 'UTC'
         });
 
-        expect(fromTranscriptFallback.sinceText).toBe('since 13:15');
-        expect(fromTranscriptFallback.sinceTitle).toBe('2027-01-01T13:15:00.000Z');
-
-        const unknownTime = SeatStoppedStatus.describe({
-            agentId    : 'delta',
-            displayName: 'Delta',
-            state      : 'off'
-        }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
-
-        expect(unknownTime.sinceText).toBeNull();
-        expect(unknownTime.sinceTitle).toBeNull();
-        expect(unknownTime.reason).toBeNull()
+        expect(coldStoppedWithOldActivity.sinceText).toBeNull();
+        expect(coldStoppedWithOldActivity.sinceTitle).toBeNull();
+        expect(coldStoppedWithOldActivity.reason).toBeNull()
     });
 
-    test('detects ended-by-itself seats from exitReason and ACP failed/exited row controlReason', () => {
-        const exitedWithReason = SeatStoppedStatus.describe({
-            agentId    : 'delta',
-            displayName: 'Delta',
-            exitReason : {
-                exitedAt: '2027-01-01T15:05:00.000Z',
-                reason  : 'Process exited with code 137',
-                state   : 'unknown'
+    test('detects ended-by-itself seats from real exitReason and real Brain ACP exit controlReason', () => {
+        const acpExited = SeatStoppedStatus.describe({
+            agentId      : 'delta',
+            controlReason: {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'the agent closed its output; it ended with code 3'
             },
-            state      : 'off'
+            displayName  : 'Delta',
+            state        : 'off'
         }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
 
-        expect(exitedWithReason.endedByItself).toBe(true);
-        expect(exitedWithReason.badgeLabel).toBe('Ended by itself');
-        expect(exitedWithReason.sinceText).toBe('off since 15:05');
-        expect(exitedWithReason.reason).toBe('Process exited with code 137');
-        expect(exitedWithReason.startDisabled).toBe(false);
-        expect(exitedWithReason.startError).toBeNull();
+        expect(acpExited.endedByItself).toBe(true);
+        expect(acpExited.badgeLabel).toBe('Ended by itself');
+        expect(acpExited.reason).toBe('the agent closed its output; it ended with code 3');
+        expect(acpExited.sinceText).toBeNull();
+        expect(acpExited.startError).toBeNull();
+        expect(acpExited.startDisabled).toBe(false);
 
         const harnessUpdate = SeatStoppedStatus.describe({
             agentId    : 'delta',
@@ -91,29 +97,72 @@ test.describe('AgentOS.util.SeatStoppedStatus', () => {
         expect(harnessUpdate.reason).toBe('Harness update');
         expect(harnessUpdate.reasonTitle).toContain('stealth update');
 
-        const acpFailedRow = SeatStoppedStatus.describe({
+        const legacyExited = SeatStoppedStatus.describe({
+            agentId      : 'delta',
+            controlReason: {
+                action: 'start',
+                kind  : 'exited',
+                reason: 'the harness exited on its own'
+            },
+            displayName  : 'Delta',
+            state        : 'off'
+        }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
+
+        expect(legacyExited.endedByItself).toBe(true);
+        expect(legacyExited.badgeLabel).toBe('Ended by itself');
+        expect(legacyExited.reason).toBe('the harness exited on its own');
+        expect(legacyExited.startError).toBeNull()
+    });
+
+    test('reports a failed Start as a start failure with its reason rather than Ended by itself', () => {
+        const failedStart = SeatStoppedStatus.describe({
             agentId      : 'delta',
             controlReason: {
                 action: 'start',
                 kind  : 'failed',
-                reason: 'the ACP agent process ended unexpectedly'
+                reason: 'the ACP agent failed to start'
             },
             displayName  : 'Delta',
             state        : 'off'
-        }, {
-            fallbackSince: '2027-01-01T14:40:00.000Z',
-            locale       : 'en-GB',
-            now          : fixedNow,
-            timeZone     : 'UTC'
-        });
+        }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
 
-        expect(acpFailedRow.endedByItself).toBe(true);
-        expect(acpFailedRow.badgeLabel).toBe('Ended by itself');
-        expect(acpFailedRow.reason).toBe('the ACP agent process ended unexpectedly');
-        expect(acpFailedRow.sinceText).toBe('since 14:40');
-        // Row-level failed lifecycle is NOT conflated with a Start-button click error
-        expect(acpFailedRow.startError).toBeNull();
-        expect(acpFailedRow.startDisabled).toBe(false)
+        expect(failedStart.endedByItself).toBe(false);
+        expect(failedStart.badgeLabel).toBe('Stopped');
+        expect(failedStart.reason).toBeNull();
+        expect(failedStart.startError).toBe('Start failed: the ACP agent failed to start');
+        expect(failedStart.startDisabled).toBe(false);
+
+        const failedInit = SeatStoppedStatus.describe({
+            agentId      : 'delta',
+            controlReason: {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'initialize: the agent closed its output; it ended with code 4'
+            },
+            displayName  : 'Delta',
+            state        : 'off'
+        }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
+
+        expect(failedInit.endedByItself).toBe(false);
+        expect(failedInit.badgeLabel).toBe('Stopped');
+        expect(failedInit.startError).toBe('Start failed: initialize: the agent closed its output; it ended with code 4');
+
+        // Even when Brain reports an exit string right after a Stop -> Start attempt failed, startFailed keeps it honest
+        const failedAfterStopThenStart = SeatStoppedStatus.describe({
+            agentId      : 'delta',
+            controlReason: {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'the agent closed its output; it ended with code 3'
+            },
+            displayName  : 'Delta',
+            state        : 'off'
+        }, {locale: 'en-GB', now: fixedNow, startFailed: true, timeZone: 'UTC'});
+
+        expect(failedAfterStopThenStart.endedByItself).toBe(false);
+        expect(failedAfterStopThenStart.badgeLabel).toBe('Stopped');
+        expect(failedAfterStopThenStart.reason).toBeNull();
+        expect(failedAfterStopThenStart.startError).toBe('Start failed: the agent closed its output; it ended with code 3')
     });
 
     test('formats operator-benched seats without shifting date-only participationSince', () => {
@@ -173,7 +222,7 @@ test.describe('AgentOS.util.SeatStoppedStatus', () => {
         expect(unwired.startTitle).toBe('daemon offline')
     });
 
-    test('builds honest empty-card copy for deliberate stops vs ended-by-itself seats', () => {
+    test('builds honest empty-card copy for deliberate stops, failed starts, and ended-by-itself seats', () => {
         const deliberate = SeatStoppedStatus.buildEmptyCardCopy({
             agentId    : 'delta',
             displayName: 'Delta',
@@ -184,20 +233,34 @@ test.describe('AgentOS.util.SeatStoppedStatus', () => {
         expect(deliberate.headline).toBe('Delta is stopped');
         expect(deliberate.nextStep.toLowerCase()).toContain('start delta');
 
-        const unexpected = SeatStoppedStatus.buildEmptyCardCopy({
-            agentId    : 'delta',
-            displayName: 'Delta',
-            exitReason : {
-                exitedAt: '2027-01-01T15:05:00.000Z',
-                reason  : 'Out of memory (OOMKilled)',
-                state   : 'unknown'
+        const failedStart = SeatStoppedStatus.buildEmptyCardCopy({
+            agentId      : 'delta',
+            controlReason: {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'the ACP agent failed to start'
             },
-            state      : 'off'
+            displayName  : 'Delta',
+            state        : 'off'
+        });
+
+        expect(failedStart.badge).toBe('Seat stopped');
+        expect(failedStart.headline).toBe('Delta is stopped');
+        expect(failedStart.detail).toContain('Start failed: the ACP agent failed to start');
+
+        const unexpected = SeatStoppedStatus.buildEmptyCardCopy({
+            agentId      : 'delta',
+            controlReason: {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'the agent closed its output; it ended with code 3'
+            },
+            displayName  : 'Delta',
+            state        : 'off'
         }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
 
         expect(unexpected.badge).toBe('Ended by itself');
         expect(unexpected.headline).toBe('Delta ended by itself');
-        expect(unexpected.detail).toContain('Out of memory (OOMKilled)');
-        expect(unexpected.detail).toContain('off since 15:05')
+        expect(unexpected.detail).toContain('the agent closed its output; it ended with code 3')
     })
 });

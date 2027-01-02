@@ -2,6 +2,7 @@ import Button                    from '../../../../../node_modules/neo.mjs/src/b
 import Component                 from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container                 from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import ConversationController    from './Controller.mjs';
+import ConversationMessageRows   from './MessageRows.mjs';
 import ConversationMessageView   from './MessageView.mjs';
 import ConversationStateProvider from './StateProvider.mjs';
 import MessageList               from '../../../../../node_modules/neo.mjs/src/chat/MessageList.mjs';
@@ -47,6 +48,43 @@ class ConversationContainer extends Container {
          */
         controller: ConversationController,
         /**
+         * @member {Object} layout={align:'stretch',ntype:'vbox'}
+         * @reactive
+         */
+        layout: {align: 'stretch', ntype: 'vbox'},
+        /**
+         * Page size requested from `readTranscript` for initial load and `reachStart` history pages.
+         * @member {Number} pageLimit=100
+         */
+        pageLimit: 100,
+        /**
+         * Delay (ms) before reopening the live stream after a backpressure `gap` frame.
+         * @member {Number} reconnectDelayMs=150
+         */
+        reconnectDelayMs: 150,
+        /**
+         * Initial backoff delay (ms) before reopening a dropped live stream.
+         * @member {Number} reconnectFloorMs=2000
+         */
+        reconnectFloorMs: 2000,
+        /**
+         * Upper bound (ms) for exponential live-stream reconnect backoff.
+         * @member {Number} reconnectMaxBackoffMs=30000
+         */
+        reconnectMaxBackoffMs: 30000,
+        /**
+         * Selected resident record (`AgentOS.model.FleetAgent` or compatible field bag), written by
+         * the cockpit selection seam. `null` renders the honest no-selection state.
+         * @member {Object|null} record_=null
+         * @reactive
+         */
+        record_: null,
+        /**
+         * @member {AgentOS.view.fleet.conversation.StateProvider} stateProvider=ConversationStateProvider
+         * @reactive
+         */
+        stateProvider: ConversationStateProvider,
+        /**
          * @member {Object[]} items
          * @reactive
          */
@@ -69,7 +107,7 @@ class ConversationContainer extends Container {
                         'fm-conversation-badge',
                         `is-${data.viewState}`,
                         `is-live-${data.liveStatus}`,
-                        ...(data.seatStopped ? [data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'] : [])
+                        ...(data.isStopped ? [data.stoppedEndedByItself ? 'is-ended-by-itself' : 'is-stopped'] : [])
                     ],
                     text: data => data.headerBadgeLabel
                 },
@@ -253,46 +291,14 @@ class ConversationContainer extends Container {
                 showCopyAction : true,
                 showRetryAction: false
             },
+            items     : {
+                list: {
+                    module: ConversationMessageRows
+                }
+            },
             listeners : {reachStart: 'onReachStart'},
             reference : 'message-list'
-        }],
-        /**
-         * @member {Object} layout={align:'stretch',ntype:'vbox'}
-         * @reactive
-         */
-        layout: {align: 'stretch', ntype: 'vbox'},
-        /**
-         * Page size requested from `readTranscript` for initial load and `reachStart` history pages.
-         * @member {Number} pageLimit=100
-         */
-        pageLimit: 100,
-        /**
-         * Delay (ms) before reopening the live stream after a backpressure `gap` frame.
-         * @member {Number} reconnectDelayMs=150
-         */
-        reconnectDelayMs: 150,
-        /**
-         * Initial backoff delay (ms) before reopening a dropped live stream.
-         * @member {Number} reconnectFloorMs=2000
-         */
-        reconnectFloorMs: 2000,
-        /**
-         * Upper bound (ms) for exponential live-stream reconnect backoff.
-         * @member {Number} reconnectMaxBackoffMs=30000
-         */
-        reconnectMaxBackoffMs: 30000,
-        /**
-         * Selected resident record (`AgentOS.model.FleetAgent` or compatible field bag), written by
-         * the cockpit selection seam. `null` renders the honest no-selection state.
-         * @member {Object|null} record_=null
-         * @reactive
-         */
-        record_: null,
-        /**
-         * @member {AgentOS.view.fleet.conversation.StateProvider} stateProvider=ConversationStateProvider
-         * @reactive
-         */
-        stateProvider: ConversationStateProvider
+        }]
     }
 
     /**

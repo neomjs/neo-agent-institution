@@ -146,6 +146,79 @@ class SeatEventReducer extends EventReducer {
     }
 
     /**
+     * @summary Finalizes every still-streaming message and open tool/reasoning part in {@link #store}
+     * as `'stopped'` when the live seat stops mid-answer before a durable `turn_end` arrives, matching
+     * on-disk `turn_end interrupted` semantics.
+     * @param {Object}      [options={}]
+     * @param {String}      [options.stopReason='interrupted'] Recorded stop reason metadata
+     * @param {String|null} [options.timestamp=null]           Optional ISO instant for open part end times
+     * @returns {Number} Number of message records finalized
+     */
+    interruptOpenMessages({stopReason='interrupted', timestamp=null}={}) {
+        let me        = this,
+            {store}   = me,
+            endedAt   = me.formatTimestamp(timestamp),
+            updated   = 0,
+            i, len, metadata, parts, partsChanged, patch, rec;
+
+        if (!store) return 0;
+
+        for (i = 0, len = store.count; i < len; i++) {
+            rec = store.getAt(i);
+
+            if (!rec) continue;
+
+            partsChanged = false;
+            parts        = Array.isArray(rec.parts)
+                ? rec.parts.map(part => {
+                    if (!part) return part;
+
+                    if (
+                        part.type === 'toolCall' &&
+                        (part.status === 'streaming' || part.status === 'pending' || part.status === 'running')
+                    ) {
+                        partsChanged = true;
+                        return {
+                            ...part,
+                            ...(endedAt && part.endedAt == null ? {endedAt} : {}),
+                            status: 'stopped'
+                        }
+                    }
+
+                    if (part.type === 'reasoning' && part.endedAt == null && rec.status === 'streaming') {
+                        partsChanged = true;
+                        return {
+                            ...part,
+                            ...(endedAt ? {endedAt} : {})
+                        }
+                    }
+
+                    return part
+                })
+                : null;
+
+            if (rec.status !== 'streaming' && !partsChanged) continue;
+
+            metadata = {
+                ...(rec.metadata || {}),
+                interrupted: true,
+                stopReason
+            };
+            patch = {
+                metadata,
+                ...(partsChanged ? {parts} : {}),
+                ...(rec.status === 'streaming' ? {status: 'stopped'} : {})
+            };
+
+            rec.set(patch);
+            updated++
+        }
+
+        if (updated > 0) me.resetRun();
+        return updated
+    }
+
+    /**
      * @summary Prepends an older page's parts in front of an existing turn record's parts without
      * losing cross-page entries or duplicating overlapping tool calls, plans, or interrupts.
      * @param {Object}   data
@@ -430,7 +503,14 @@ class SeatEventReducer extends EventReducer {
         super.onTextMessageEnd(event, ctx);
 
         if (event?.messageId) {
-            this.backfillCreatedAt(this.getDraft(event.messageId, ctx), this.formatTimestamp(event?.timestamp))
+            let draft = this.getDraft(event.messageId, ctx);
+
+            this.backfillCreatedAt(draft, this.formatTimestamp(event?.timestamp));
+
+            if (draft && event.metadata?.interrupted === true && draft.status !== 'failed' && draft.status !== 'stopped') {
+                draft.status = 'stopped';
+                draft.dirtyFields.add('status')
+            }
         }
     }
 

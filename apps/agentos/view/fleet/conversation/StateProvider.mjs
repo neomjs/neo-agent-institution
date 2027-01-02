@@ -80,6 +80,7 @@ class StateProvider extends Provider {
             headerSubtitle      : 'Select an agent in the Fleet roster to view its conversation.',
             headerTitle         : 'Conversation',
             isActive            : false,
+            isStopped           : false,
             showEmptyState      : true,
             showLoadOlderBtn    : false,
             showOlderIndicator  : false,
@@ -101,7 +102,7 @@ class StateProvider extends Provider {
              * @returns {String}
              */
             headerBadgeLabel: data => {
-                if (data.viewState === 'active' && data.seatStopped) {
+                if (data.isStopped) {
                     return data.stoppedEndedByItself ? 'Ended by itself' : 'Stopped'
                 }
 
@@ -115,8 +116,6 @@ class StateProvider extends Provider {
                         return 'History';
                     case 'unsupported-protocol':
                         return 'No protocol';
-                    case 'stopped':
-                        return data.stoppedEndedByItself ? 'Ended by itself' : 'Stopped';
                     case 'no-session':
                         if (data.liveStatus === 'live')         return 'Waiting · Live';
                         if (data.liveStatus === 'reconnecting') return 'Reconnecting';
@@ -160,6 +159,14 @@ class StateProvider extends Provider {
              */
             isActive: data => data.viewState === 'active',
             /**
+             * Single authoritative answer to whether the selected seat is stopped across both
+             * stopped-with-history (`viewState === 'active' && seatStopped`) and stopped-without-history
+             * (`viewState === 'stopped'`).
+             * @param {Object} data
+             * @returns {Boolean}
+             */
+            isStopped: data => data.viewState === 'stopped' || Boolean(data.seatStopped),
+            /**
              * True when the honest non-active state panel should be visible.
              * @param {Object} data
              * @returns {Boolean}
@@ -182,13 +189,13 @@ class StateProvider extends Provider {
              * @param {Object} data
              * @returns {Boolean}
              */
-            showStartError: data => data.viewState === 'active' && Boolean(data.seatStopped) && Boolean(data.startError),
+            showStartError: data => data.viewState === 'active' && Boolean(data.isStopped) && Boolean(data.startError),
             /**
              * True when a stopped seat's recorded history is visible and the compact stopped bar stands above it.
              * @param {Object} data
              * @returns {Boolean}
              */
-            showStoppedBar: data => data.viewState === 'active' && Boolean(data.seatStopped),
+            showStoppedBar: data => data.viewState === 'active' && Boolean(data.isStopped),
             /**
              * Accessible name for the stopped bar's Start button.
              * @param {Object} data

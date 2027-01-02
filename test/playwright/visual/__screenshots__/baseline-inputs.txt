@@ -45,7 +45,7 @@ apps/agentos/config/deploymentServiceLabels.mjs
     ca835ee2fed7789f7f49c7ba7e3f34acd3570a44
 
 apps/agentos/fleet/SeatEventReducer.mjs
-    b1e96bf6d9564bb5a6ef27ee9936d0f591fed4ff
+    781b7c366b8b14b8615df3da6b8fca04df5c3282
 
 apps/agentos/fleet/connectionProfiles.mjs
     1406bca1c43d6c0c944b6b80a18042dff988ea99
@@ -369,7 +369,7 @@ apps/agentos/util/RosterRow.mjs
     4c989bd0cadd8d5abbc8e5a1789abbe9a4e107dc
 
 apps/agentos/util/SeatConversationHistory.mjs
-    4187cffd18ad4f8c7dbbf1d10a53aa64cf549d11
+    c4415d0e8f1a5b30269daf07d0a2a2ce8a6ac969
 
 apps/agentos/util/SeatConversationStream.mjs
     a444202788cec09445e19a43ba3335b58b47c201
@@ -399,7 +399,7 @@ apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
 
 apps/agentos/util/SeatStoppedStatus.mjs
-    cb83fd83289414bccdc8385748d404ce69133b46
+    bef55162a64d99202f3c0d016c89815030de73b9
 
 apps/agentos/util/SeatStreamReconciler.mjs
     4a862659825ae334dcce56a8edbe981fb5d05398
@@ -507,13 +507,16 @@ apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
 
 apps/agentos/view/fleet/conversation/Container.mjs
-    9bd50efc4ffd52a978af8f9c9ed226b425fcf75f
+    c7b9cdba5155e6854d1aad9b2e784eb7eb46033d
 
 apps/agentos/view/fleet/conversation/Controller.mjs
-    50ee85a0de4b5971bc6b875ac2b5ce653ad1eab2
+    37b8fc7ec4c3621d6dff633c74b6408602965316
 
 apps/agentos/view/fleet/conversation/Interrupt.mjs
     a5552af60226edbe92a6fc7dda12b7c10ba267d5
+
+apps/agentos/view/fleet/conversation/MessageRows.mjs
+    556fa936c53b04929bed0d6a8a9454dfa41ebcee
 
 apps/agentos/view/fleet/conversation/MessageView.mjs
     60330b8acaf57c7cc66db1bca3c11888b8f2e7e5
@@ -522,7 +525,7 @@ apps/agentos/view/fleet/conversation/PlanPartComponent.mjs
     d907ebf2f2b20a8fb37bd6b580da288ac995aa46
 
 apps/agentos/view/fleet/conversation/StateProvider.mjs
-    037a1cd52f019d299a25c3ebc968093f0fe3586e
+    f57f5062e63d4a09f37b56c3a01cb03741e5a604
 
 apps/agentos/view/fleet/detail/AgentConfigComponent.mjs
     6d14713ed056c755dcb73ee7463d460b9ac5eace

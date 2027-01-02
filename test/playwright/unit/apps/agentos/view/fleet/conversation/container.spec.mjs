@@ -10,11 +10,14 @@ import {test, expect}         from '@playwright/test';
 import Neo                    from '../../../../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import * as core              from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import '../../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
-import ConversationContainer   from '../../../../../../../../apps/agentos/view/fleet/conversation/Container.mjs';
-import ConversationInterrupt   from '../../../../../../../../apps/agentos/view/fleet/conversation/Interrupt.mjs';
-import ConversationMessageView from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageView.mjs';
-import EngineInterruptPart     from '../../../../../../../../node_modules/neo.mjs/src/chat/part/Interrupt.mjs';
-import PlanPartComponent       from '../../../../../../../../apps/agentos/view/fleet/conversation/PlanPartComponent.mjs';
+import ConversationContainer       from '../../../../../../../../apps/agentos/view/fleet/conversation/Container.mjs';
+import ConversationInterrupt       from '../../../../../../../../apps/agentos/view/fleet/conversation/Interrupt.mjs';
+import ConversationMessageRows     from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageRows.mjs';
+import ConversationMessageView     from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageView.mjs';
+import EngineInterruptPart         from '../../../../../../../../node_modules/neo.mjs/src/chat/part/Interrupt.mjs';
+import FleetLifecycleIntentAdapter from '../../../../../../../../apps/agentos/util/FleetLifecycleIntentAdapter.mjs';
+import MotionSignal                from '../../../../../../../../node_modules/neo.mjs/src/dashboard/dock/projection/MotionSignal.mjs';
+import PlanPartComponent           from '../../../../../../../../apps/agentos/view/fleet/conversation/PlanPartComponent.mjs';
 import {installFleetBridge}    from '../../../../../../../../apps/agentos/fleet/installFleetBridge.mjs';
 import {
     createFleetWireResponse,
@@ -992,9 +995,11 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
 
             expect(mock.openCalls).toHaveLength(0);
             expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('showStoppedBar')).toBe(true);
             expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
-            expect(provider.getData('stoppedSince')).toBeTruthy();
+            // Cold-stopped seat without exitReason.exitedAt never fabricates a time from old transcript entries
+            expect(provider.getData('stoppedSince')).toBeNull();
             expect(store.count).toBe(16);
             expect(store.getAt(0).parts[0].text).toBe('Cold prompt 5');
             expect(store.getAt(store.count - 1).parts[0].text).toBe('Cold reply 12');
@@ -1056,6 +1061,12 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             return {id: agentId, state: 'running'}
         };
 
+        // Hosted cockpit lifecycle relay mirrors CockpitPaneCatalog -> Cockpit.Controller#onAgentLifecycleIntent
+        pane.on('lifecycleIntent', async intent => {
+            await FleetLifecycleIntentAdapter.handleFleetLifecycleIntent(intent, pane.record, {bridge: mock.bridge});
+            pane.onSelectedRecordUpdate()
+        });
+
         try {
             const
                 controller = pane.getController(),
@@ -1066,14 +1077,16 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             await settle();
 
             expect(store.count).toBe(2);
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('showStoppedBar')).toBe(true);
             expect(mock.openCalls).toHaveLength(0);
 
             // 1. First Start is refused -> honest error feedback, still stopped, no stream opened
-            await controller.onStartClick();
+            controller.onStartClick();
             await settle();
 
             expect(startCalls).toEqual(['delta']);
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('showStoppedBar')).toBe(true);
             expect(provider.getData('showStartError')).toBe(true);
             expect(provider.getData('startError')).toBe('no GitHub PAT stored');
@@ -1081,10 +1094,11 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             expect(mock.openCalls).toHaveLength(0);
 
             // 2. Second Start succeeds -> bar disappears, existing messages stay, stream attaches from seq 3
-            await controller.onStartClick();
+            controller.onStartClick();
             await settle();
 
             expect(startCalls).toEqual(['delta', 'delta']);
+            expect(provider.getData('isStopped')).toBe(false);
             expect(provider.getData('showStoppedBar')).toBe(false);
             expect(provider.getData('showStartError')).toBe(false);
             expect(store.count).toBe(2);
@@ -1232,26 +1246,28 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
         try {
             const provider = pane.getStateProvider();
 
-            // 1. Ended by itself with history + exitReason
+            // 1. Ended by itself with history + real Brain ACP exit controlReason
             pane.record = {
-                agentId    : 'crasher',
-                displayName: 'Crasher',
-                exitReason : {
-                    exitedAt: '2027-01-01T11:01:00.000Z',
-                    reason  : 'Process exited with code 137',
-                    state   : 'unknown'
+                agentId      : 'crasher',
+                controlReason: {
+                    action: 'start',
+                    kind  : 'failed',
+                    reason: 'the agent closed its output; it ended with code 3'
                 },
-                harnessType: 'acp',
-                state      : 'off'
+                displayName  : 'Crasher',
+                harnessType  : 'acp',
+                state        : 'off'
             };
             await settle();
 
             expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('showStoppedBar')).toBe(true);
             expect(provider.getData('headerBadgeLabel')).toBe('Ended by itself');
             expect(provider.getData('stoppedBadgeLabel')).toBe('Ended by itself');
             expect(provider.getData('stoppedSummaryText')).toContain('Crasher');
-            expect(provider.getData('stoppedSummaryText')).toContain('Process exited with code 137');
+            expect(provider.getData('stoppedSummaryText')).toContain('the agent closed its output; it ended with code 3');
+            expect(provider.getData('stoppedSince')).toBeNull();
             expect(mock.openCalls).toHaveLength(0);
 
             // 2. Benched with history
@@ -1267,6 +1283,7 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             await settle();
 
             expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
             expect(provider.getData('stoppedSummaryText')).toContain('benched since 2027-01-01');
             expect(provider.getData('stoppedSummaryText')).toContain('Benched: Rotating token');
@@ -1282,6 +1299,7 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             await settle();
 
             expect(provider.getData('viewState')).toBe('stopped');
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('showEmptyState')).toBe(true);
             expect(provider.getData('showStoppedBar')).toBe(false);
             expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
@@ -1290,27 +1308,486 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
 
             // 4. Ended by itself without history names it honestly on the card too
             pane.record = {
-                agentId    : 'no-hist-2',
-                displayName: 'Ghost',
-                exitReason : {
-                    exitedAt: '2027-01-01T11:02:00.000Z',
-                    reason  : 'Missing API key',
-                    state   : 'unknown'
+                agentId      : 'no-hist-2',
+                controlReason: {
+                    action: 'start',
+                    kind  : 'failed',
+                    reason: 'the agent closed its output; it ended with code 3'
                 },
-                harnessType: 'acp',
-                state      : 'off'
+                displayName  : 'Ghost',
+                harnessType  : 'acp',
+                state        : 'off'
             };
             await settle();
 
             expect(provider.getData('viewState')).toBe('stopped');
+            expect(provider.getData('isStopped')).toBe(true);
             expect(provider.getData('showEmptyState')).toBe(true);
             expect(provider.getData('showStoppedBar')).toBe(false);
             expect(provider.getData('headerBadgeLabel')).toBe('Ended by itself');
             expect(provider.getData('statusHeadline')).toBe('Ghost ended by itself');
-            expect(provider.getData('statusDetail')).toContain('Missing API key');
+            expect(provider.getData('statusDetail')).toContain('the agent closed its output; it ended with code 3');
             expect(mock.openCalls).toHaveLength(0)
         } finally {
             pane.destroy()
+        }
+    });
+
+    test('live Stop records the stop moment rather than an old message timestamp, and a failed Start after Stop reports start failure rather than Ended by itself', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-alpha': [
+                        {agentId: 'alpha', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-alpha', text: 'Morning check.', ts: '2027-01-01T08:06:00.000Z', turn: 1},
+                        {agentId: 'alpha', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-alpha', text: 'Morning check done.', ts: '2027-01-01T08:06:10.000Z', turn: 1},
+                        {agentId: 'alpha', kind: 'turn_end', seq: 3, sessionId: 'sess-alpha', stopReason: 'end_turn', ts: '2027-01-01T08:06:15.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    alpha: [{end: '2027-01-01T08:06:15.000Z', sessionId: 'sess-alpha', title: 'Morning run'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider();
+
+            controller.now = () => Date.parse('2027-01-01T11:09:00.000Z');
+
+            pane.record = {
+                agentId       : 'alpha',
+                displayName   : 'Alpha',
+                harnessType   : 'acp',
+                lastActivityAt: '2027-01-01T08:06:15.000Z',
+                state         : 'ok'
+            };
+            await settle();
+
+            // Stop at 11:09 -> captures the stop moment (never the 08:06 old message or lastActivityAt!)
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(provider.getData('stoppedSinceTitle')).toBe('2027-01-01T11:09:00.000Z');
+            expect(provider.getData('stoppedSince')).not.toContain('08:06');
+            expect(provider.getData('stoppedBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedEndedByItself')).toBe(false);
+
+            // Press Start after Stop, then roster refresh reports lifecycle failed -> NOT "Ended by itself"
+            pane.on('lifecycleIntent', () => {
+                pane.record.pendingAction = 'start';
+                pane.onSelectedRecordUpdate()
+            });
+
+            controller.onStartClick();
+            expect(provider.getData('starting')).toBe(true);
+
+            pane.record.pendingAction = null;
+            pane.record.controlReason = {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'initialize: the agent closed its output; it ended with code 4'
+            };
+            pane.onSelectedRecordUpdate();
+
+            expect(provider.getData('stoppedEndedByItself')).toBe(false);
+            expect(provider.getData('stoppedBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('showStartError')).toBe(true);
+            expect(provider.getData('startError')).toBe('Start failed: initialize: the agent closed its output; it ended with code 4')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('Stop or Start while older history pages are loading resets loadingOlder so subsequent reachStart loads earlier turns', async () => {
+        const entries = [];
+        let seq = 0;
+
+        for (let turn = 1; turn <= 12; turn++) {
+            const baseTs = Date.UTC(2027, 0, 1, 9, turn, 0);
+
+            entries.push(
+                {agentId: 'alpha', kind: 'message', role: 'user', seq: ++seq, sessionId: 'sess-paged', text: `Turn ${turn} prompt`, ts: new Date(baseTs).toISOString(), turn},
+                {agentId: 'alpha', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-paged', text: `Turn ${turn} reply`, ts: new Date(baseTs + 1000).toISOString(), turn},
+                {agentId: 'alpha', kind: 'turn_end', seq: ++seq, sessionId: 'sess-paged', stopReason: 'end_turn', ts: new Date(baseTs + 2000).toISOString(), turn}
+            )
+        }
+
+        const
+            mock             = createMockConversationBridge({
+                entriesBySession: {'sess-paged': entries},
+                sessionsBySeat  : {alpha: [{sessionId: 'sess-paged', title: 'Paged run'}]}
+            }),
+            baseRead         = mock.bridge.readTranscript,
+            deferredByBefore = [];
+
+        mock.bridge.readTranscript = async params => {
+            if (Number.isInteger(params.before) && deferredByBefore.length < 2) {
+                let deferred = Promise.withResolvers();
+
+                deferredByBefore.push({deferred, params});
+                return deferred.promise
+            }
+
+            return baseRead(params)
+        };
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride  : mock.bridge,
+            pageLimit       : 12,
+            reconnectDelayMs: 0
+        });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {agentId: 'alpha', displayName: 'Alpha', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(store.count).toBe(8);
+            expect(provider.getData('hasMoreHistory')).toBe(true);
+
+            // 1. Trigger older-page load, then STOP while it is in flight
+            const stopRaceLoad = controller.onReachStart();
+
+            expect(controller.loadingOlder).toBe(true);
+            expect(provider.getData('loadingOlder')).toBe(true);
+            expect(provider.getData('showOlderIndicator')).toBe(true);
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(controller.loadingOlder).toBe(false);
+            expect(provider.getData('loadingOlder')).toBe(false);
+            expect(provider.getData('showOlderIndicator')).toBe(false);
+
+            // Stale pre-stop older page resolves late and is discarded
+            deferredByBefore[0].deferred.resolve(await baseRead(deferredByBefore[0].params));
+            expect(await stopRaceLoad).toBe(false);
+
+            // 2. Trigger another older-page load while stopped, then START while it is in flight
+            const startRaceLoad = controller.onReachStart();
+
+            expect(controller.loadingOlder).toBe(true);
+            expect(provider.getData('loadingOlder')).toBe(true);
+
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+
+            expect(controller.loadingOlder).toBe(false);
+            expect(provider.getData('loadingOlder')).toBe(false);
+            expect(provider.getData('showOlderIndicator')).toBe(false);
+
+            deferredByBefore[1].deferred.resolve(await baseRead(deferredByBefore[1].params));
+            expect(await startRaceLoad).toBe(false);
+            await settle();
+
+            // 3. Subsequent reachStart immediately loads earlier pages all the way back to Turn 1
+            expect(await controller.onReachStart()).toBe(true);
+            expect(await controller.onReachStart()).toBe(true);
+            expect(store.getAt(0).parts[0].text).toBe('Turn 1 prompt');
+            expect(provider.getData('hasMoreHistory')).toBe(false);
+            expect(provider.getData('loadingOlder')).toBe(false)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('stopping mid-answer flips an in-flight streaming message and open tool call to stopped without duplicating on Start resume', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-stream': [
+                        {agentId: 'alpha', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-stream', text: 'Analyze the logs.', ts: '2027-01-01T11:08:00.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    alpha: [{sessionId: 'sess-stream', title: 'Live stream'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages');
+
+            pane.record = {agentId: 'alpha', displayName: 'Alpha', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            mock.emit('alpha', {data: {after: 1, seatId: 'alpha', sessionId: 'sess-stream'}, event: 'ready'});
+            mock.emit('alpha', {
+                data : {
+                    baseSeq  : 1,
+                    kind     : 'message',
+                    offset   : 0,
+                    role     : 'agent',
+                    seatId   : 'alpha',
+                    sessionId: 'sess-stream',
+                    text     : 'Halfway through checking the logs…',
+                    totalLen : 34,
+                    turn     : 1
+                },
+                event: 'chunk'
+            });
+            mock.emit('alpha', {
+                data : {
+                    baseSeq  : 1,
+                    seatId   : 'alpha',
+                    sessionId: 'sess-stream',
+                    tool     : {kind: 'execute', rawInput: {cmd: 'grep err'}, status: 'in_progress', title: 'Search logs', toolCallId: 'tc-live-1'},
+                    turn     : 1
+                },
+                event: 'tool'
+            });
+
+            const assistantRec = store.getAt(1);
+
+            expect(assistantRec.status).toBe('streaming');
+            expect(assistantRec.parts.find(p => p.type === 'toolCall')?.status).toBe('running');
+
+            // Stop mid-answer before any turn_end arrives over the stream
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(assistantRec.status).toBe('stopped');
+            expect(assistantRec.metadata?.interrupted).toBe(true);
+            expect(assistantRec.parts.find(p => p.type === 'toolCall')?.status).toBe('stopped');
+
+            // Resuming and receiving disk's committed interrupted message + turn_end keeps text once
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            await settle();
+
+            mock.emit('alpha', {
+                data : {
+                    entries: [
+                        {agentId: 'alpha', interrupted: true, kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-stream', text: 'Halfway through checking the logs…', ts: '2027-01-01T11:09:00.000Z', turn: 1},
+                        {agentId: 'alpha', interrupted: true, kind: 'turn_end', seq: 3, sessionId: 'sess-stream', stopReason: 'interrupted', ts: '2027-01-01T11:09:00.000Z', turn: 1}
+                    ],
+                    fromSeq  : 2,
+                    seatId   : 'alpha',
+                    sessionId: 'sess-stream',
+                    toSeq    : 3
+                },
+                event: 'entries'
+            });
+
+            expect(assistantRec.status).toBe('stopped');
+            expect(assistantRec.parts.filter(p => p.type === 'text').map(p => p.text)).toEqual(['Halfway through checking the logs…'])
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('activating Start from the stopped bar moves focus to the message list once the seat resumes', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-focus': [
+                        {agentId: 'delta', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-focus', text: 'Earlier message.', ts: '2027-01-01T10:00:00.000Z', turn: 1},
+                        {agentId: 'delta', kind: 'turn_end', seq: 2, sessionId: 'sess-focus', stopReason: 'end_turn', ts: '2027-01-01T10:00:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    delta: [{sessionId: 'sess-focus', title: 'Focus test'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const controller = pane.getController();
+            let focusCalls   = 0;
+
+            controller.focusMessageList = async () => {
+                focusCalls++;
+                return true
+            };
+
+            pane.record = {agentId: 'delta', displayName: 'Delta', harnessType: 'acp', state: 'off'};
+            await settle();
+
+            // External start (without pressing the stopped bar's Start button) must NOT steal focus
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            await settle();
+            expect(focusCalls).toBe(0);
+
+            // Stop again, then activate Start via the stopped bar -> focus moves to the message list on resume
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            pane.on('lifecycleIntent', () => {
+                // Mirror CockpitController round-trip: pendingAction sets, clears on settle before roster refresh, then state flips to ok
+                pane.record.pendingAction = 'start';
+                pane.onSelectedRecordUpdate();
+                pane.record.pendingAction = null;
+                pane.record.controlReason = null;
+                pane.onSelectedRecordUpdate();
+                pane.record.state = 'ok';
+                pane.onSelectedRecordUpdate()
+            });
+
+            controller.onStartClick();
+            await settle();
+            expect(focusCalls).toBe(1)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('double-press Start guard emits only one lifecycleIntent while a Start attempt is in flight', async () => {
+        const
+            intents = [],
+            mock    = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-guard': [
+                        {agentId: 'delta', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-guard', text: 'Stopped history.', ts: '2027-01-01T10:00:00.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    delta: [{sessionId: 'sess-guard', title: 'Guard test'}]
+                }
+            }),
+            pane    = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        // Deliberately leave record.pendingAction unset synchronously to prove StateProvider.starting guards rapid double-presses
+        pane.on('lifecycleIntent', payload => intents.push(payload));
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider();
+
+            pane.record = {agentId: 'delta', displayName: 'Delta', harnessType: 'acp', state: 'off'};
+            await settle();
+
+            const first  = controller.onStartClick();
+            const second = controller.onStartClick();
+
+            expect(first).toMatchObject({action: 'start', agentId: 'delta'});
+            expect(second).toBeNull();
+            expect(intents).toHaveLength(1);
+            expect(provider.getData('starting')).toBe(true);
+
+            // Once the host settles a failed Start, a fresh press is allowed again
+            pane.record.controlReason = {action: 'start', kind: 'rejected', reason: 'retryable error'};
+            pane.onSelectedRecordUpdate();
+
+            expect(provider.getData('starting')).toBe(false);
+            expect(controller.onStartClick()).toMatchObject({action: 'start', agentId: 'delta'});
+            expect(intents).toHaveLength(2)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('switching selected seats while initial history is loading ignores the stale seat response and never opens its stream', async () => {
+        const
+            deferredReadA = Promise.withResolvers(),
+            mock          = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-a': [
+                        {agentId: 'seat-a', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-a', text: 'STALE SEAT A HISTORY', ts: '2027-01-01T10:00:00.000Z', turn: 1}
+                    ],
+                    'sess-b': [
+                        {agentId: 'seat-b', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-b', text: 'Fresh Seat B history.', ts: '2027-01-01T10:05:00.000Z', turn: 1},
+                        {agentId: 'seat-b', kind: 'turn_end', seq: 2, sessionId: 'sess-b', stopReason: 'end_turn', ts: '2027-01-01T10:05:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    'seat-a': [{sessionId: 'sess-a', title: 'Seat A'}],
+                    'seat-b': [{sessionId: 'sess-b', title: 'Seat B'}]
+                }
+            }),
+            baseRead      = mock.bridge.readTranscript;
+
+        mock.bridge.readTranscript = async params => {
+            if (params.agentId === 'seat-a') return deferredReadA.promise;
+            return baseRead(params)
+        };
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride  : mock.bridge,
+            reconnectDelayMs: 0
+        });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages');
+
+            // Start loading Seat A (readTranscript hangs)
+            pane.record = {agentId: 'seat-a', displayName: 'Seat A', harnessType: 'acp', state: 'ok'};
+            await settle();
+            expect(provider.getData('loadingHistory')).toBe(true);
+
+            // Switch to Seat B before Seat A resolves
+            pane.record = {agentId: 'seat-b', displayName: 'Seat B', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(provider.getData('agentId')).toBe('seat-b');
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Fresh Seat B history.']);
+
+            // Now Seat A's delayed readTranscript finally settles -> must be completely ignored
+            deferredReadA.resolve(await baseRead({agentId: 'seat-a', limit: 100, sessionId: 'sess-a'}));
+            await settle();
+
+            expect(provider.getData('agentId')).toBe('seat-b');
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Fresh Seat B history.']);
+            expect(mock.openCalls.some(call => call.seatId === 'seat-a')).toBe(false);
+            expect(mock.openCalls.some(call => call.seatId === 'seat-b')).toBe(true)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('ConversationMessageRows defers bounding-rect measurements while dock motion is active', async () => {
+        const
+            rows     = Neo.create(ConversationMessageRows, {}),
+            fakeHost = {addCls() {}, id: 'fake-dock-host', isDestroyed: false, isDestroying: false, removeCls() {}};
+
+        let domRectCalls = 0;
+        const prevDomAccess = Neo.main?.DomAccess;
+
+        Neo.ns('Neo.main', true).DomAccess = {
+            ...(prevDomAccess || {}),
+            async getBoundingClientRect() {
+                domRectCalls++;
+                return []
+            }
+        };
+
+        try {
+            rows.mounted = true;
+            MotionSignal.enter(fakeHost);
+
+            await rows.measureMountedSlotsAndAnchor();
+
+            expect(domRectCalls).toBe(0);
+            expect(rows.motionRetryTimer).not.toBeNull()
+        } finally {
+            MotionSignal.leave(fakeHost);
+            rows.destroy();
+            if (prevDomAccess !== undefined) Neo.main.DomAccess = prevDomAccess
         }
     })
 });

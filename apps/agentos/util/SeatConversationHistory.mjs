@@ -141,28 +141,28 @@ class SeatConversationHistory extends Base {
      * @static
      */
     static async resumeRunningSeat({controller, defaultPageLimit=100, record}) {
-        let gen      = ++controller.generation,
+        let gen      = controller.advanceGeneration(),
             agentId  = record.agentId,
             bridge   = controller.getBridge(),
             provider = controller.getStateProvider(),
             listed, newest, page, pageLimit, sessionId, sessionTitle;
 
         controller.teardownStream();
-        controller.set({
-            localStartError  : null,
-            localStarting    : false,
-            reconnectAttempts: 0
-        });
+        controller.reconnectAttempts = 0;
 
         provider?.setData({
             ...controller.clearStoppedPatch(),
-            displayName : record.displayName ?? agentId ?? null,
-            harnessLabel: controller.describeHarness(record),
-            harnessType : record.harnessType ?? null,
+            ...controller.seatIdentityPatch(record),
             liveStatus  : typeof bridge?.openSeatStream === 'function' ? 'connecting' : 'idle',
+            loadingOlder: false,
             streamError : null
         });
         controller.refreshMessageChrome();
+
+        if (controller.focusListAfterStart) {
+            controller.focusListAfterStart = false;
+            void controller.focusMessageList()
+        }
 
         sessionId = controller.activeSessionId;
 
@@ -178,7 +178,6 @@ class SeatConversationHistory extends Base {
                     sessionId                       = newest.sessionId;
                     sessionTitle                    = newest.title ?? null;
                     controller.activeSessionId      = sessionId;
-                    controller.lastSessionEnd       = newest.end ?? newest.updatedAt ?? controller.lastSessionEnd;
                     controller.translator.sessionId = sessionId;
 
                     if (typeof bridge.readTranscript === 'function') {
