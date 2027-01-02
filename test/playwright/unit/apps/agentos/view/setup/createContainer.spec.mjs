@@ -1069,7 +1069,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         store.destroy()
     });
 
-    test('RA-1: a refused plane-credential opens Token again and holds Start until replaced', async () => {
+    test('a refused plane-credential opens Token again and holds Start until replaced', async () => {
         const evaluation = consented();
 
         put(evaluation, row('plane-credential', 'question', 'ok', 'consented', {
@@ -1103,7 +1103,7 @@ test.describe('AgentOS.view.setup.CreateContainer — the recipe projected inlin
         host.destroy()
     });
 
-    test('RA-1: a refused provider-key opens Where again with key controls visible and holds Start; unverified (offline) keeps Start open', async () => {
+    test('a refused provider-key opens Where again with key controls visible and holds Start; unverified (offline) keeps Start open', async () => {
         const buildHostedEval = (tokenVerification, keyVerification, wakeStatus = 'ok') => {
             const ev = consented();
 

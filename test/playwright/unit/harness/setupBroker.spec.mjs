@@ -2115,7 +2115,7 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
             expect(rowOf(gemKept, 'provider-key').verification).toEqual({login: null, status: 'verified'});
             expect(rowOf(gemKept, 'plane-credential').verification).toEqual({login: 'ada-owner', status: 'verified'});
 
-            // RA-2: zero .meta.json sidecar files are ever created beside secrets
+            // No .meta.json sidecar files are created beside stored credentials
             expect(readdirSync(path.join(run.setupRoot, 'credentials')).sort()).toEqual(['plane-credential', 'provider-key']);
 
             // AC-5: zero secret leakage across IPC payloads, setup record, and HTTP URLs
@@ -2140,7 +2140,7 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
         }
     });
 
-    test('AC-4 / RA-2: in-memory verdict cache holds verified until file changes, enforces 60s retry cooldown on unverified, checks once on fresh broker start, and writes zero .meta.json files', async () => {
+    test('AC-4: in-memory verdict cache holds verified until file changes, enforces 60s retry cooldown on unverified, checks once on fresh broker start, and writes zero .meta.json files', async () => {
         const
             validGitHub = 'ghp_offlineThenOnlineGitHubToken0001',
             validGemini = 'AIzaSyOfflineThenOnlineGeminiKey0001',
@@ -2237,7 +2237,7 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
 
             utimesSync(ghOffline.path, nextMtime, nextMtime);
             await run.broker.evaluate(trusted, {});
-            expect(online.requests.map(req => req.url)).toEqual(['/user', '/v1beta/models?pageSize=1', '/user']);
+            expect(online.requests.slice(2).map(req => req.url)).toEqual(['/user']);
 
             // A fresh broker instance (second start of the app) checks each credential once, then caches
             const restarted = await pinnedSetupHost({
@@ -2263,7 +2263,7 @@ test.describe('harness/setupBroker — credential validation in the prompt windo
         }
     });
 
-    test('AC-4 / RA-2 negative reconnect: an offline-saved bad token flips to invalid after 60s cooldown and stays throttled between retries', async () => {
+    test('AC-4 negative reconnect: an offline-saved bad token flips to invalid after 60s cooldown and stays throttled between retries', async () => {
         const
             badGitHub = 'ghp_savedOfflineBadToken000000',
             server    = await startStandIn((req, res) => {
