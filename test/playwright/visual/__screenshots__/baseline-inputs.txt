@@ -243,7 +243,7 @@ apps/agentos/util/BrainHealthRead.mjs
     bd6239fb7dc55a61b4b7d3ec60048bc6a0924fb5
 
 apps/agentos/util/CardControlStatus.mjs
-    2ad746631db1cb71b560ea323e454e4afdd3a65b
+    c8eb8aa77400d75c1edf303f524caf126460ceab
 
 apps/agentos/util/ClosedShape.mjs
     1cb201ec5bb7b858b41a68f6abfba58824fb6ccf
@@ -369,7 +369,7 @@ apps/agentos/util/SeatGitIdentity.mjs
     e5f2fd15b53dfad573bafa4c68156a3f66e1c269
 
 apps/agentos/util/SeatLaunchAdmission.mjs
-    e0c8497c5790587b2f737d1ee1e383678f24a877
+    b18983d6a0996b7aa8ed6a97ab0776dc58dffaa5
 
 apps/agentos/util/SeatModel.mjs
     b1f60177751f416f0906cdf7cc0b5168621b1964
@@ -891,7 +891,7 @@ resources/css/src/apps/agentos/fleet/roster/HarnessGenerationsContainer.css
     2544ad28e22bf16bc2fe4aa9ec845825ae90dd0c
 
 resources/css/src/apps/agentos/fleet/roster/card/Container.css
-    ef211a6e0b3eb2fbd9b854def866ef48bcfcc9d4
+    4f931567d6017552d7a5829ad3dcf5dd6dd1cf14
 
 resources/css/src/apps/agentos/fleet/roster/peer/CardComponent.css
     e5605cd82b7da61640b0e2be8341a6e7ce5a490c
@@ -948,7 +948,7 @@ resources/css/theme-neo/apps/agentos/childapps/missioncontrol/Viewport.css
     1f57eea5f4e5fb1e31c1a63f11f5e639f265619d
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs
-    c5fb15dc0153eb58463224856c2446467121d11e
+    21c0915fa51380687fe2594f35e0d5834e77b745
 
 test/playwright/e2e/agentos/AgentCardSynthesisRenderNL.spec.mjs-snapshots/agentcard-synthesis-dark-boundary-319-chromium-darwin.png
     74c4b4d2eecd9e66cc32449f9b3a159268e11fe2
