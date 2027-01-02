@@ -15,6 +15,11 @@ import ConversationInterrupt   from '../../../../../../../../apps/agentos/view/f
 import ConversationMessageView from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageView.mjs';
 import EngineInterruptPart     from '../../../../../../../../node_modules/neo.mjs/src/chat/part/Interrupt.mjs';
 import PlanPartComponent       from '../../../../../../../../apps/agentos/view/fleet/conversation/PlanPartComponent.mjs';
+import {installFleetBridge}    from '../../../../../../../../apps/agentos/fleet/installFleetBridge.mjs';
+import {
+    createFleetWireResponse,
+    FLEET_WIRE_RESPONSE_STATES
+} from 'neo-agent-brain/fleet-contract';
 
 /**
  * @summary Builds a controllable in-memory Fleet bridge fake for `listTranscripts`,
@@ -742,6 +747,126 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             expect(provider.getStore('messages').getAt(0).parts[0].text).toBe('Loaded after retry!')
         } finally {
             pane.destroy()
+        }
+    });
+
+    test('fifth browser conversation stays paused on the permanent cap notice without retrying and recovers once a slot closes', async () => {
+        const
+            capNotice   = 'A browser can follow four agents at a time. Close one, or use the app.',
+            encoder     = new TextEncoder(),
+            streamUrls  = [],
+            controllers = new Map(),
+            bearer      = 'B'.repeat(43);
+
+        const bridge = installFleetBridge({
+            bearerToken: bearer,
+            fetchImpl  : async (url, init) => {
+                const href = String(url);
+
+                if (href.includes('/fleet/seats/')) {
+                    streamUrls.push(href);
+                    const seatId = decodeURIComponent(new URL(href).pathname.split('/')[3]);
+
+                    return {
+                        ok    : true,
+                        status: 200,
+                        body  : new ReadableStream({
+                            start(controller) {
+                                controllers.set(seatId, controller);
+                                controller.enqueue(encoder.encode(`event: ready\ndata: {"after":2,"seatId":"${seatId}","sessionId":"sess-${seatId}"}\n\n`))
+                            }
+                        })
+                    }
+                }
+
+                const {method, params} = JSON.parse(init.body);
+
+                if (method === 'listTranscripts') {
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            result: {agentId: params.agentId, sessions: [{sessionId: `sess-${params.agentId}`, title: `Session ${params.agentId}`}]}
+                        })
+                    }
+                }
+
+                if (method === 'readTranscript') {
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            result: {
+                                agentId  : params.agentId,
+                                entries  : [
+                                    {agentId: params.agentId, kind: 'message', role: 'agent', seq: 1, sessionId: params.sessionId, text: `History for ${params.agentId}`, ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                                    {agentId: params.agentId, kind: 'turn_end', seq: 2, sessionId: params.sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                                ],
+                                firstSeq : 1,
+                                hasMore  : false,
+                                lastSeq  : 2,
+                                sessionId: params.sessionId
+                            }
+                        })
+                    }
+                }
+
+                return {
+                    json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {result: []})
+                }
+            },
+            target: {},
+            url   : 'http://127.0.0.1:8083/fleet'
+        });
+
+        // Hold four live browser seat streams open on the shared bridge.
+        const heldHandles = [1, 2, 3, 4].map(i => bridge.openSeatStream(`seat-${i}`, {onEvent: () => {}}));
+
+        await expect.poll(() => streamUrls.length).toBe(4);
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride       : bridge,
+            reconnectDelayMs     : 0,
+            reconnectFloorMs     : 15,
+            reconnectMaxBackoffMs: 30
+        });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider();
+
+            pane.record = {agentId: 'seat-5', displayName: 'Seat 5', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(streamUrls).toHaveLength(4);
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('liveStatus')).toBe('error');
+            expect(provider.getData('headerBadgeLabel')).toBe('Stream paused');
+            expect(provider.getData('streamError')).toBe(capNotice);
+            expect(provider.getData('headerSubtitle')).toContain(capNotice);
+            expect(controller.streamHandle).toBeNull();
+            expect(controller.reconnectTimer).toBeNull();
+
+            // Wait past the reconnect floor to confirm no retry loop fires on the permanent refusal.
+            await new Promise(resolve => setTimeout(resolve, 75));
+            expect(streamUrls).toHaveLength(4);
+            expect(provider.getData('streamError')).toBe(capNotice);
+
+            // Releasing one slot allows the fifth pane to connect live immediately.
+            heldHandles[0].close();
+            controller.onRetryClick();
+            await expect.poll(() => provider.getData('liveStatus')).toBe('live');
+
+            expect(streamUrls).toHaveLength(5);
+            expect(provider.getData('streamError')).toBeNull();
+
+            // Switching seats while all four slots are occupied frees the old slot synchronously before opening the next.
+            pane.record = {agentId: 'seat-6', displayName: 'Seat 6', harnessType: 'acp', state: 'ok'};
+            await expect.poll(() => provider.getData('liveStatus')).toBe('live');
+
+            expect(streamUrls).toHaveLength(6);
+            expect(provider.getData('streamError')).toBeNull();
+            expect(provider.getStore('messages').getAt(0).parts[0].text).toBe('History for seat-6')
+        } finally {
+            pane.destroy();
+            for (const handle of heldHandles) handle.close()
         }
     })
 });
