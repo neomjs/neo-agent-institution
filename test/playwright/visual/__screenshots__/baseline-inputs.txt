@@ -507,16 +507,13 @@ apps/agentos/view/fleet/cockpit/ViewerWakeController.mjs
     c0115103ff77cc92b6a27a381157251236625b35
 
 apps/agentos/view/fleet/conversation/Container.mjs
-    c7b9cdba5155e6854d1aad9b2e784eb7eb46033d
+    2851fa4638d33cb35b51a4406ae1389b17f1f48a
 
 apps/agentos/view/fleet/conversation/Controller.mjs
     37b8fc7ec4c3621d6dff633c74b6408602965316
 
 apps/agentos/view/fleet/conversation/Interrupt.mjs
     a5552af60226edbe92a6fc7dda12b7c10ba267d5
-
-apps/agentos/view/fleet/conversation/MessageRows.mjs
-    556fa936c53b04929bed0d6a8a9454dfa41ebcee
 
 apps/agentos/view/fleet/conversation/MessageView.mjs
     60330b8acaf57c7cc66db1bca3c11888b8f2e7e5

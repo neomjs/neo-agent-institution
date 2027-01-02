@@ -2,7 +2,6 @@ import Button                    from '../../../../../node_modules/neo.mjs/src/b
 import Component                 from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
 import Container                 from '../../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import ConversationController    from './Controller.mjs';
-import ConversationMessageRows   from './MessageRows.mjs';
 import ConversationMessageView   from './MessageView.mjs';
 import ConversationStateProvider from './StateProvider.mjs';
 import MessageList               from '../../../../../node_modules/neo.mjs/src/chat/MessageList.mjs';
@@ -290,11 +289,6 @@ class ConversationContainer extends Container {
                 module         : ConversationMessageView,
                 showCopyAction : true,
                 showRetryAction: false
-            },
-            items     : {
-                list: {
-                    module: ConversationMessageRows
-                }
             },
             listeners : {reachStart: 'onReachStart'},
             reference : 'message-list'

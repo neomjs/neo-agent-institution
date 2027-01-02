@@ -12,11 +12,9 @@ import * as core              from '../../../../../../../../node_modules/neo.mjs
 import '../../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
 import ConversationContainer       from '../../../../../../../../apps/agentos/view/fleet/conversation/Container.mjs';
 import ConversationInterrupt       from '../../../../../../../../apps/agentos/view/fleet/conversation/Interrupt.mjs';
-import ConversationMessageRows     from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageRows.mjs';
 import ConversationMessageView     from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageView.mjs';
 import EngineInterruptPart         from '../../../../../../../../node_modules/neo.mjs/src/chat/part/Interrupt.mjs';
 import FleetLifecycleIntentAdapter from '../../../../../../../../apps/agentos/util/FleetLifecycleIntentAdapter.mjs';
-import MotionSignal                from '../../../../../../../../node_modules/neo.mjs/src/dashboard/dock/projection/MotionSignal.mjs';
 import PlanPartComponent           from '../../../../../../../../apps/agentos/view/fleet/conversation/PlanPartComponent.mjs';
 import {installFleetBridge}    from '../../../../../../../../apps/agentos/fleet/installFleetBridge.mjs';
 import {
@@ -1757,37 +1755,6 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             expect(mock.openCalls.some(call => call.seatId === 'seat-b')).toBe(true)
         } finally {
             pane.destroy()
-        }
-    });
-
-    test('ConversationMessageRows defers bounding-rect measurements while dock motion is active', async () => {
-        const
-            rows     = Neo.create(ConversationMessageRows, {}),
-            fakeHost = {addCls() {}, id: 'fake-dock-host', isDestroyed: false, isDestroying: false, removeCls() {}};
-
-        let domRectCalls = 0;
-        const prevDomAccess = Neo.main?.DomAccess;
-
-        Neo.ns('Neo.main', true).DomAccess = {
-            ...(prevDomAccess || {}),
-            async getBoundingClientRect() {
-                domRectCalls++;
-                return []
-            }
-        };
-
-        try {
-            rows.mounted = true;
-            MotionSignal.enter(fakeHost);
-
-            await rows.measureMountedSlotsAndAnchor();
-
-            expect(domRectCalls).toBe(0);
-            expect(rows.motionRetryTimer).not.toBeNull()
-        } finally {
-            MotionSignal.leave(fakeHost);
-            rows.destroy();
-            if (prevDomAccess !== undefined) Neo.main.DomAccess = prevDomAccess
         }
     })
 });
