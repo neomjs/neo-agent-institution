@@ -1590,7 +1590,7 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
         }
     });
 
-    test('activating Start from the stopped bar moves focus to the message list once the seat resumes', async () => {
+    test('activating Start from the stopped bar moves focus immediately on press and never steals focus later when the seat goes live', async () => {
         const
             mock = createMockConversationBridge({
                 entriesBySession: {
@@ -1626,23 +1626,26 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             await settle();
             expect(focusCalls).toBe(0);
 
-            // Stop again, then activate Start via the stopped bar -> focus moves to the message list on resume
+            // Stop again, then press Start -> focus moves to the message list immediately before Start finishes
             pane.record.state = 'off';
             pane.onSelectedRecordUpdate();
 
             pane.on('lifecycleIntent', () => {
-                // Mirror CockpitController round-trip: pendingAction sets, clears on settle before roster refresh, then state flips to ok
                 pane.record.pendingAction = 'start';
-                pane.onSelectedRecordUpdate();
-                pane.record.pendingAction = null;
-                pane.record.controlReason = null;
-                pane.onSelectedRecordUpdate();
-                pane.record.state = 'ok';
                 pane.onSelectedRecordUpdate()
             });
 
             controller.onStartClick();
+            expect(focusCalls).toBe(1);
+
+            // Operator now focuses another pane/input while Start is still booting; going live must NOT steal focus back
+            pane.record.pendingAction = null;
+            pane.record.controlReason = null;
+            pane.onSelectedRecordUpdate();
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
             await settle();
+
             expect(focusCalls).toBe(1)
         } finally {
             pane.destroy()
@@ -1753,6 +1756,364 @@ test.describe('AgentOS.view.fleet.conversation.Container', () => {
             expect(store.items.map(r => r.parts[0].text)).toEqual(['Fresh Seat B history.']);
             expect(mock.openCalls.some(call => call.seatId === 'seat-a')).toBe(false);
             expect(mock.openCalls.some(call => call.seatId === 'seat-b')).toBe(true)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('switching away from a stopped or failed-Start seat clears pane-local stop state so background exit shows Ended by itself without stale timestamps or start errors', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-a': [
+                        {agentId: 'seat-a', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-a', text: 'Seat A history.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                        {agentId: 'seat-a', kind: 'turn_end', seq: 2, sessionId: 'sess-a', stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                    ],
+                    'sess-b': [
+                        {agentId: 'seat-b', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-b', text: 'Seat B history.', ts: '2027-01-01T12:05:00.000Z', turn: 1},
+                        {agentId: 'seat-b', kind: 'turn_end', seq: 2, sessionId: 'sess-b', stopReason: 'end_turn', ts: '2027-01-01T12:05:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    'seat-a': [{sessionId: 'sess-a', title: 'Seat A'}],
+                    'seat-b': [{sessionId: 'sess-b', title: 'Seat B'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider();
+
+            controller.now = () => Date.parse('2027-01-01T12:44:00.000Z');
+
+            // 1. Stop Seat A while watching -> records 12:44 stop instant
+            pane.record = {agentId: 'seat-a', displayName: 'Seat A', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+            expect(provider.getData('stoppedSinceTitle')).toBe('2027-01-01T12:44:00.000Z');
+
+            // Switch to Seat B; meanwhile Seat A restarts and exits on its own with code 3
+            pane.record = {agentId: 'seat-b', displayName: 'Seat B', harnessType: 'acp', state: 'ok'};
+            await settle();
+            expect(controller.observedStoppedAt).toBeNull();
+
+            pane.record = {
+                agentId      : 'seat-a',
+                controlReason: {
+                    action: 'start',
+                    kind  : 'failed',
+                    reason: 'the agent closed its output; it ended with code 3'
+                },
+                displayName  : 'Seat A',
+                harnessType  : 'acp',
+                state        : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('headerBadgeLabel')).toBe('Ended by itself');
+            expect(provider.getData('stoppedEndedByItself')).toBe(true);
+            expect(provider.getData('stoppedSince')).toBeNull();
+            expect(provider.getData('stoppedSinceTitle')).toBeNull();
+            expect(provider.getData('stoppedSummaryText')).toContain('the agent closed its output; it ended with code 3');
+            expect(provider.getData('stoppedSummaryText')).not.toContain('since');
+
+            // 2. Failed Start on Seat A -> switch to Seat B -> Seat A later runs & exits with code 3 -> return to Seat A
+            pane.record = {
+                agentId      : 'seat-a',
+                controlReason: null,
+                displayName  : 'Seat A',
+                harnessType  : 'acp',
+                state        : 'off'
+            };
+            await settle();
+
+            controller.onStartClick();
+            pane.record.controlReason = {
+                action: 'start',
+                kind  : 'failed',
+                reason: 'initialize: the agent closed its output; it ended with code 4'
+            };
+            pane.onSelectedRecordUpdate();
+
+            expect(provider.getData('stoppedBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedEndedByItself')).toBe(false);
+            expect(provider.getData('startError')).toBe('Start failed: initialize: the agent closed its output; it ended with code 4');
+
+            // Switch to Seat B, then return to Seat A after an unplanned exit with code 3
+            pane.record = {agentId: 'seat-b', displayName: 'Seat B', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            pane.record = {
+                agentId      : 'seat-a',
+                controlReason: {
+                    action: 'start',
+                    kind  : 'failed',
+                    reason: 'the agent closed its output; it ended with code 3'
+                },
+                displayName  : 'Seat A',
+                harnessType  : 'acp',
+                state        : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('headerBadgeLabel')).toBe('Ended by itself');
+            expect(provider.getData('stoppedBadgeLabel')).toBe('Ended by itself');
+            expect(provider.getData('stoppedEndedByItself')).toBe(true);
+            expect(provider.getData('startError')).toBeNull();
+            expect(provider.getData('showStartError')).toBe(false);
+
+            // 3. Reloading after a real failed Start keeps Stopped + Start failed without pane-local flags
+            pane.record = {
+                agentId      : 'seat-a',
+                controlReason: {
+                    action: 'start',
+                    kind  : 'failed',
+                    reason: 'initialize: the agent closed its output; it ended with code 4'
+                },
+                displayName  : 'Seat A',
+                harnessType  : 'acp',
+                state        : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('headerBadgeLabel')).toBe('Stopped');
+            expect(provider.getData('stoppedEndedByItself')).toBe(false);
+            expect(provider.getData('showStartError')).toBe(true);
+            expect(provider.getData('startError')).toBe('Start failed: initialize: the agent closed its output; it ended with code 4')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('stopping a live seat cuts a waiting permission tool call to stopped instead of leaving it Waiting', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-perm': [
+                        {agentId: 'alpha', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-perm', text: 'Run deploy script.', ts: '2027-01-01T11:00:00.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    alpha: [{sessionId: 'sess-perm', title: 'Permission test'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const store = pane.getStateProvider().getStore('messages');
+
+            pane.record = {agentId: 'alpha', displayName: 'Alpha', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            mock.emit('alpha', {data: {after: 1, seatId: 'alpha', sessionId: 'sess-perm'}, event: 'ready'});
+            mock.emit('alpha', {
+                data : {
+                    entries  : [{
+                        agentId  : 'alpha',
+                        asked    : {command: 'npm run deploy', kind: 'execute', summary: 'execute: npm run deploy'},
+                        kind     : 'permission',
+                        options  : [{kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'}],
+                        requestId: 'perm-live-1',
+                        seq      : 2,
+                        sessionId: 'sess-perm',
+                        toolCall : {kind: 'execute', rawInput: {command: 'npm run deploy'}, title: 'Deploy', toolCallId: 'tc-perm-live'},
+                        ts       : '2027-01-01T11:00:05.000Z',
+                        turn     : 1
+                    }],
+                    fromSeq  : 2,
+                    seatId   : 'alpha',
+                    sessionId: 'sess-perm',
+                    toSeq    : 2
+                },
+                event: 'entries'
+            });
+
+            const assistantRec = store.getAt(1);
+
+            expect(assistantRec.parts.find(p => p.type === 'toolCall')?.status).toBe('waiting');
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            expect(assistantRec.status).toBe('stopped');
+            expect(assistantRec.parts.find(p => p.type === 'toolCall')?.status).toBe('stopped')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('cold-loading a stopped seat interrupts unfinished streaming messages and waiting permission tool calls', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-cold-open': [
+                        {agentId: 'delta', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-cold-open', text: 'Plan and run checks.', ts: '2027-01-01T09:00:00.000Z', turn: 1},
+                        {
+                            agentId  : 'delta',
+                            entries  : [{content: 'Run tests', priority: 'high', status: 'in_progress'}],
+                            kind     : 'plan',
+                            seq      : 2,
+                            sessionId: 'sess-cold-open',
+                            ts       : '2027-01-01T09:00:01.000Z',
+                            turn     : 1
+                        },
+                        {
+                            agentId  : 'delta',
+                            asked    : {command: 'npm test', kind: 'execute', summary: 'execute: npm test'},
+                            decidedAt: '2027-01-01T09:00:02.000Z',
+                            kind     : 'permission',
+                            outcome  : 'cancelled',
+                            reason   : 'seat stopped',
+                            requestId: 'perm-cold-1',
+                            seq      : 3,
+                            sessionId: 'sess-cold-open',
+                            toolCall : {kind: 'execute', rawInput: {command: 'npm test'}, title: 'Run tests', toolCallId: 'tc-cold-perm'},
+                            ts       : '2027-01-01T09:00:02.000Z',
+                            turn     : 1
+                        },
+                        {agentId: 'delta', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-cold-open', text: 'Start second check.', ts: '2027-01-01T09:01:00.000Z', turn: 2},
+                        {
+                            agentId  : 'delta',
+                            entries  : [{content: 'Second check', priority: 'high', status: 'in_progress'}],
+                            kind     : 'plan',
+                            seq      : 5,
+                            sessionId: 'sess-cold-open',
+                            ts       : '2027-01-01T09:01:01.000Z',
+                            turn     : 2
+                        }
+                    ]
+                },
+                sessionsBySeat: {
+                    delta: [{sessionId: 'sess-cold-open', title: 'Interrupted session'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages');
+
+            pane.record = {agentId: 'delta', displayName: 'Delta', harnessType: 'acp', state: 'off'};
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(mock.openCalls).toHaveLength(0);
+
+            const
+                turn1Asst = store.getAt(1),
+                turn2Asst = store.getAt(3);
+
+            expect(turn1Asst.status).toBe('stopped');
+            expect(turn1Asst.parts.find(p => p.type === 'toolCall')?.status).toBe('stopped');
+            expect(turn2Asst.status).toBe('stopped');
+            expect(turn2Asst.metadata?.interrupted).toBe(true)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('record state changes while initial history is loading preserve the in-flight load and apply the final state on settle', async () => {
+        const
+            deferredStopLoad  = Promise.withResolvers(),
+            deferredStartLoad = Promise.withResolvers(),
+            mock              = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-a': [
+                        {agentId: 'seat-a', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-a', text: 'Run audit.', ts: '2027-01-01T10:00:00.000Z', turn: 1},
+                        {
+                            agentId  : 'seat-a',
+                            entries  : [{content: 'Audit workspace', status: 'in_progress'}],
+                            kind     : 'plan',
+                            seq      : 2,
+                            sessionId: 'sess-a',
+                            ts       : '2027-01-01T10:00:01.000Z',
+                            turn     : 1
+                        }
+                    ],
+                    'sess-b': [
+                        {agentId: 'seat-b', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-b', text: 'Prior stopped history.', ts: '2027-01-01T10:05:00.000Z', turn: 1},
+                        {agentId: 'seat-b', kind: 'turn_end', seq: 2, sessionId: 'sess-b', stopReason: 'end_turn', ts: '2027-01-01T10:05:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    'seat-a': [{sessionId: 'sess-a', title: 'Seat A'}],
+                    'seat-b': [{sessionId: 'sess-b', title: 'Seat B'}]
+                }
+            }),
+            baseRead          = mock.bridge.readTranscript;
+
+        mock.bridge.readTranscript = async params => {
+            if (params.agentId === 'seat-a') return deferredStopLoad.promise;
+            if (params.agentId === 'seat-b') return deferredStartLoad.promise;
+            return baseRead(params)
+        };
+
+        const pane = Neo.create(ConversationContainer, {
+            bridgeOverride  : mock.bridge,
+            reconnectDelayMs: 0
+        });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                store    = provider.getStore('messages');
+
+            // 1. Running seat stops while initial readTranscript is still in flight
+            pane.record = {agentId: 'seat-a', displayName: 'Seat A', harnessType: 'acp', state: 'ok'};
+            await settle();
+            expect(provider.getData('loadingHistory')).toBe(true);
+
+            pane.record.state = 'off';
+            pane.onSelectedRecordUpdate();
+
+            // In-flight load must stay alive (not cancelled into empty stopped card)
+            expect(provider.getData('loadingHistory')).toBe(true);
+            expect(provider.getData('isStopped')).toBe(true);
+
+            deferredStopLoad.resolve(await baseRead({agentId: 'seat-a', limit: 100, sessionId: 'sess-a'}));
+            await settle();
+
+            expect(provider.getData('loadingHistory')).toBe(false);
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(true);
+            expect(store.count).toBe(2);
+            expect(store.getAt(1).status).toBe('stopped');
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 2. Stopped seat starts running while initial readTranscript is still in flight
+            pane.record = {agentId: 'seat-b', displayName: 'Seat B', harnessType: 'acp', state: 'off'};
+            await settle();
+            expect(provider.getData('loadingHistory')).toBe(true);
+            expect(provider.getData('isStopped')).toBe(true);
+
+            pane.record.state = 'ok';
+            pane.onSelectedRecordUpdate();
+            expect(provider.getData('loadingHistory')).toBe(true);
+            expect(provider.getData('isStopped')).toBe(false);
+
+            deferredStartLoad.resolve(await baseRead({agentId: 'seat-b', limit: 100, sessionId: 'sess-b'}));
+            await settle();
+
+            expect(provider.getData('loadingHistory')).toBe(false);
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('showStoppedBar')).toBe(false);
+            expect(store.items.map(r => r.parts[0].text)).toEqual(['Prior stopped history.']);
+            expect(mock.openCalls).toEqual([{after: 2, seatId: 'seat-b', sessionId: 'sess-b'}])
         } finally {
             pane.destroy()
         }

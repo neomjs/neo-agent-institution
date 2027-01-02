@@ -1,6 +1,8 @@
 import EventReducer from '../../../node_modules/neo.mjs/src/chat/EventReducer.mjs';
 
-const turnPrefixRe = /^(.+:t\d+):/;
+const
+    openToolCallStatuses = new Set(['pending', 'running', 'streaming', 'waiting']),
+    turnPrefixRe         = /^(.+:t\d+):/;
 
 /**
  * @summary Thin subclass of {@link Neo.chat.EventReducer} adapting AG-UI events produced by
@@ -146,9 +148,10 @@ class SeatEventReducer extends EventReducer {
     }
 
     /**
-     * @summary Finalizes every still-streaming message and open tool/reasoning part in {@link #store}
-     * as `'stopped'` when the live seat stops mid-answer before a durable `turn_end` arrives, matching
-     * on-disk `turn_end interrupted` semantics.
+     * @summary Finalizes every still-streaming message and open tool/reasoning part (including
+     * `'waiting'` permission tool calls) in {@link #store} as `'stopped'` when the live seat stops
+     * mid-answer before a durable `turn_end` arrives, matching on-disk `turn_end interrupted`
+     * semantics.
      * @param {Object}      [options={}]
      * @param {String}      [options.stopReason='interrupted'] Recorded stop reason metadata
      * @param {String|null} [options.timestamp=null]           Optional ISO instant for open part end times
@@ -159,7 +162,7 @@ class SeatEventReducer extends EventReducer {
             {store}   = me,
             endedAt   = me.formatTimestamp(timestamp),
             updated   = 0,
-            i, len, metadata, parts, partsChanged, patch, rec;
+            completedTurn, i, len, parts, partsChanged, patch, rec;
 
         if (!store) return 0;
 
@@ -173,10 +176,7 @@ class SeatEventReducer extends EventReducer {
                 ? rec.parts.map(part => {
                     if (!part) return part;
 
-                    if (
-                        part.type === 'toolCall' &&
-                        (part.status === 'streaming' || part.status === 'pending' || part.status === 'running')
-                    ) {
+                    if (part.type === 'toolCall' && openToolCallStatuses.has(part.status)) {
                         partsChanged = true;
                         return {
                             ...part,
@@ -199,16 +199,20 @@ class SeatEventReducer extends EventReducer {
 
             if (rec.status !== 'streaming' && !partsChanged) continue;
 
-            metadata = {
-                ...(rec.metadata || {}),
-                interrupted: true,
-                stopReason
-            };
-            patch = {
-                metadata,
-                ...(partsChanged ? {parts} : {}),
-                ...(rec.status === 'streaming' ? {status: 'stopped'} : {})
-            };
+            completedTurn = rec.status !== 'streaming' && Boolean(rec.metadata?.stopReason) && !rec.metadata?.interrupted;
+            patch         = partsChanged ? {parts} : {};
+
+            if (!completedTurn) {
+                patch.metadata = {
+                    ...(rec.metadata || {}),
+                    interrupted: true,
+                    stopReason
+                };
+
+                if (rec.status !== 'failed') {
+                    patch.status = 'stopped'
+                }
+            }
 
             rec.set(patch);
             updated++
@@ -462,9 +466,22 @@ class SeatEventReducer extends EventReducer {
         if (event?.metadata) me.mergeMetadata(targetDraft, event.metadata);
 
         if (event?.outcome?.type === 'cancelled') {
+            let endedAt = me.formatTimestamp(event.timestamp),
+                i, part, target;
+
             if (targetDraft.status !== 'stopped') {
                 targetDraft.status = 'stopped';
                 targetDraft.dirtyFields.add('status')
+            }
+
+            for (i = 0; i < targetDraft.parts.length; i++) {
+                part = targetDraft.parts[i];
+
+                if (part?.type === 'toolCall' && openToolCallStatuses.has(part.status)) {
+                    target        = me.clonePartAt(targetDraft, i);
+                    target.status = 'stopped';
+                    if (endedAt && target.endedAt == null) target.endedAt = endedAt
+                }
             }
 
             me.mergeMetadata(targetDraft, {

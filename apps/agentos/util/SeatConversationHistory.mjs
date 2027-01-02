@@ -159,11 +159,6 @@ class SeatConversationHistory extends Base {
         });
         controller.refreshMessageChrome();
 
-        if (controller.focusListAfterStart) {
-            controller.focusListAfterStart = false;
-            void controller.focusMessageList()
-        }
-
         sessionId = controller.activeSessionId;
 
         if (typeof bridge?.listTranscripts === 'function') {

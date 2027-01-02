@@ -17,8 +17,8 @@ const defaultPageLimit = 100;
  * Enforces strict single-store ownership (`stores.messages`), tears down prior streams on seat
  * switches or destroy, fences async replies and stream frames by monotonic generation + seat id,
  * keeps stopped seats' recorded history readable above a compact status bar, finalizes cut live
- * turns on stop, moves keyboard focus to the message list when Start dismisses the stopped bar,
- * and delegates cross-page split-turn merging to {@link AgentOS.fleet.SeatEventReducer}.
+ * turns on stop, moves keyboard focus to the message list when Start is activated, and delegates
+ * cross-page split-turn merging to {@link AgentOS.fleet.SeatEventReducer}.
  *
  * @class AgentOS.view.fleet.conversation.Controller
  * @extends Neo.controller.Component
@@ -53,13 +53,6 @@ class ConversationController extends Controller {
      */
     firstLoadedSeq = null
     /**
-     * True while a Start activated from the stopped bar is awaiting the seat's return to running
-     * so keyboard focus moves to the message list when the Start button leaves the DOM.
-     * @member {Boolean} focusListAfterStart=false
-     * @protected
-     */
-    focusListAfterStart = false
-    /**
      * @member {Number} generation=0
      * @protected
      */
@@ -80,12 +73,12 @@ class ConversationController extends Controller {
      */
     loadingOlder = false
     /**
-     * ISO stop instants observed live by this pane when a running seat transitioned to stopped,
-     * keyed by `agentId` and cleared as soon as that seat runs again.
-     * @member {Map<String, String>|null} observedStoppedAtBySeat=null
+     * ISO stop instant observed live for the currently displayed seat when it transitioned from
+     * running to stopped; cleared whenever another seat is selected or the seat is no longer stopped.
+     * @member {String|null} observedStoppedAt=null
      * @protected
      */
-    observedStoppedAtBySeat = null
+    observedStoppedAt = null
     /**
      * @member {Number} reconnectAttempts=0
      * @protected
@@ -102,19 +95,6 @@ class ConversationController extends Controller {
      */
     reducer = null
     /**
-     * Seat ids whose latest observed Start attempt while stopped ended in a failure or refusal,
-     * distinguishing failed starts from unplanned exits on subsequent roster refreshes.
-     * @member {Set<String>|null} startFailedSeats=null
-     * @protected
-     */
-    startFailedSeats = null
-    /**
-     * Seat ids currently carrying an observed Start attempt initiated while stopped.
-     * @member {Set<String>|null} startPendingSeats=null
-     * @protected
-     */
-    startPendingSeats = null
-    /**
      * @member {Object|null} streamHandle=null
      * @protected
      */
@@ -124,20 +104,6 @@ class ConversationController extends Controller {
      * @protected
      */
     translator = null
-
-    /**
-     * @summary Initializes per-seat observed lifecycle tracking collections.
-     * @param {Object} config
-     */
-    construct(config) {
-        super.construct(config);
-
-        let me = this;
-
-        me.observedStoppedAtBySeat = new Map();
-        me.startFailedSeats        = new Set();
-        me.startPendingSeats       = new Set()
-    }
 
     /**
      * @summary Advances the async fence generation and unconditionally clears any in-flight
@@ -257,9 +223,7 @@ class ConversationController extends Controller {
 
         me.generation++;
         me.teardownStream();
-        me.observedStoppedAtBySeat?.clear();
-        me.startFailedSeats?.clear();
-        me.startPendingSeats?.clear();
+        me.observedStoppedAt = null;
         me.reducer?.destroy();
         me.reducer = null;
         me.translator?.destroy();
@@ -289,15 +253,11 @@ class ConversationController extends Controller {
         let me   = this,
             list = me.getReference('message-list')?.getList?.();
 
-        if (!list || list.isDestroyed) return false;
+        if (!list || list.isDestroyed || !list.mounted) return false;
 
         if ((list.store?.getCount?.() ?? 0) === 0) {
-            if (list.mounted) {
-                Neo.main.DomAccess.focus({id: list.id, preventScroll: true, windowId: list.windowId});
-                return true
-            }
-
-            return false
+            Neo.main.DomAccess.focus({id: list.id, preventScroll: true, windowId: list.windowId});
+            return true
         }
 
         if (list.followEnd) {
@@ -328,17 +288,16 @@ class ConversationController extends Controller {
     }
 
     /**
-     * @summary Returns the observed stop-moment and Start-failure options for `record`.
+     * @summary Returns the observed stop-moment option for the currently displayed seat.
      * @param {Object|null} record Selected FleetAgent record or field bag
-     * @returns {{startFailed: Boolean, stoppedAt: String|null}}
+     * @returns {{stoppedAt: String|null}}
      * @protected
      */
     getStoppedStatusOptions(record) {
         let agentId = record?.agentId ?? null;
 
         return {
-            startFailed: Boolean(agentId && this.startFailedSeats?.has(agentId)),
-            stoppedAt  : agentId ? (this.observedStoppedAtBySeat?.get(agentId) ?? null) : null
+            stoppedAt: agentId && agentId === this.activeSeatId ? this.observedStoppedAt : null
         }
     }
 
@@ -389,13 +348,13 @@ class ConversationController extends Controller {
         me.teardownStream();
 
         me.set({
-            activeSeatId       : record?.agentId ?? null,
-            activeSessionId    : null,
-            firstLoadedSeq     : null,
-            focusListAfterStart: false,
-            hasMoreHistory     : false,
-            historySessionId   : null,
-            reconnectAttempts  : 0
+            activeSeatId     : record?.agentId ?? null,
+            activeSessionId  : null,
+            firstLoadedSeq   : null,
+            hasMoreHistory   : false,
+            historySessionId : null,
+            observedStoppedAt: null,
+            reconnectAttempts: 0
         });
 
         me.reducer?.resetRun();
@@ -417,12 +376,6 @@ class ConversationController extends Controller {
             bridge    = me.getBridge(),
             pageLimit = Math.min(200, Math.max(1, Number(me.component?.pageLimit) || defaultPageLimit)),
             stopped   = me.isStoppedSeat(record);
-
-        if (!stopped) {
-            me.observedStoppedAtBySeat?.delete(agentId);
-            me.startFailedSeats?.delete(agentId);
-            me.startPendingSeats?.delete(agentId)
-        }
 
         if (!bridge || (typeof bridge.readTranscript !== 'function' && typeof bridge.openSeatStream !== 'function')) {
             return me.applyNonActiveState('error', record, {
@@ -497,7 +450,7 @@ class ConversationController extends Controller {
         stopped = me.isStoppedSeat(currentRecord);
 
         if ((me.getMessageStore()?.count ?? 0) > 0) {
-            if (stopped) me.reducer?.interruptOpenMessages();
+            if (stopped) me.reducer?.interruptOpenMessages({timestamp: me.observedStoppedAt});
 
             provider?.setData({
                 ...(stopped ? me.buildStoppedPatch(currentRecord) : me.clearStoppedPatch()),
@@ -659,23 +612,8 @@ class ConversationController extends Controller {
         stopped = me.isStoppedSeat(record);
 
         if (stopped) {
-            if (record.pendingAction === 'start') {
-                me.startPendingSeats.add(agentId);
-                me.startFailedSeats.delete(agentId)
-            } else if (me.startPendingSeats.has(agentId)) {
-                me.startPendingSeats.delete(agentId);
-                me.startFailedSeats.add(agentId);
-                if (record.controlReason) me.focusListAfterStart = false
-            } else if (record.controlReason) {
-                me.focusListAfterStart = false
-            } else {
-                me.startFailedSeats.delete(agentId)
-            }
-
-            if (!wasStopped) {
-                if (!record.exitReason?.exitedAt && !SeatStoppedStatus.isEndedByItself(record, me.getStoppedStatusOptions(record))) {
-                    me.observedStoppedAtBySeat.set(agentId, new Date(me.now()).toISOString())
-                }
+            if (!wasStopped && !record.exitReason?.exitedAt && !SeatStoppedStatus.isEndedByItself(record)) {
+                me.observedStoppedAt = new Date(me.now()).toISOString()
             }
 
             if (loading) {
@@ -689,7 +627,7 @@ class ConversationController extends Controller {
                     me.teardownStream();
                     me.reconnectAttempts = 0;
                     me.reducer?.interruptOpenMessages({
-                        timestamp: me.observedStoppedAtBySeat.get(agentId) ?? null
+                        timestamp: me.observedStoppedAt
                     })
                 }
 
@@ -715,9 +653,7 @@ class ConversationController extends Controller {
             return
         }
 
-        me.observedStoppedAtBySeat.delete(agentId);
-        me.startFailedSeats.delete(agentId);
-        me.startPendingSeats.delete(agentId);
+        me.observedStoppedAt = null;
 
         if (loading) {
             provider.setData({...me.clearStoppedPatch(), ...me.seatIdentityPatch(record)});
@@ -756,10 +692,8 @@ class ConversationController extends Controller {
             return null
         }
 
-        me.focusListAfterStart = true;
-        me.startPendingSeats.add(record.agentId);
-        me.startFailedSeats.delete(record.agentId);
         provider?.setData({startError: null, starting: true});
+        void me.focusMessageList();
 
         intent = {action: 'start', agentId: record.agentId};
         me.component.fire('lifecycleIntent', intent);

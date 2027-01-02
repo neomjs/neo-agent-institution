@@ -937,7 +937,7 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
             entriesBySession: {'sess-alpha': alphaEntries},
             rosterRows,
             sessionsBySeat  : {'acp-alpha': [{end: '2027-01-01T12:00:11.000Z', sessionId: 'sess-alpha', title: 'Parser audit'}]},
-            startRefusals   : {'acp-alpha': {count: 1, lifecycleFailure: true, reason: 'the agent closed its output; it ended with code 4'}}
+            startRefusals   : {'acp-alpha': {count: 1, lifecycleFailure: true, reason: 'initialize: the agent closed its output; it ended with code 4'}}
         });
 
         await expect(page.locator('.fm-agent-card').first()).toBeVisible({timeout: 30000});
@@ -1105,7 +1105,7 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
         await page.keyboard.press('Enter');
         await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toBeVisible({timeout: 10000});
         await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toHaveAttribute('role', 'alert');
-        await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toContainText('Start failed: the agent closed its output; it ended with code 4');
+        await expect(stoppedBar.locator('.fm-conversation-stopped-error')).toContainText('Start failed: initialize: the agent closed its output; it ended with code 4');
         await expect(pane.locator('.fm-conversation-badge')).toHaveText('Stopped');
         await expect(stoppedBar.locator('.fm-conversation-stopped-badge')).toHaveText('Stopped');
         await expect(stoppedBar).not.toHaveClass(/is-ended-by-itself/);

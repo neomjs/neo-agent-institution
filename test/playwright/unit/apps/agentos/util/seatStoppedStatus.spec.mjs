@@ -147,22 +147,21 @@ test.describe('AgentOS.util.SeatStoppedStatus', () => {
         expect(failedInit.badgeLabel).toBe('Stopped');
         expect(failedInit.startError).toBe('Start failed: initialize: the agent closed its output; it ended with code 4');
 
-        // Even when Brain reports an exit string right after a Stop -> Start attempt failed, startFailed keeps it honest
-        const failedAfterStopThenStart = SeatStoppedStatus.describe({
+        const failedSessionOpen = SeatStoppedStatus.describe({
             agentId      : 'delta',
             controlReason: {
                 action: 'start',
                 kind  : 'failed',
-                reason: 'the agent closed its output; it ended with code 3'
+                reason: 'session/new: the agent closed its output; it ended with code 4'
             },
             displayName  : 'Delta',
             state        : 'off'
-        }, {locale: 'en-GB', now: fixedNow, startFailed: true, timeZone: 'UTC'});
+        }, {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'});
 
-        expect(failedAfterStopThenStart.endedByItself).toBe(false);
-        expect(failedAfterStopThenStart.badgeLabel).toBe('Stopped');
-        expect(failedAfterStopThenStart.reason).toBeNull();
-        expect(failedAfterStopThenStart.startError).toBe('Start failed: the agent closed its output; it ended with code 3')
+        expect(failedSessionOpen.endedByItself).toBe(false);
+        expect(failedSessionOpen.badgeLabel).toBe('Stopped');
+        expect(failedSessionOpen.reason).toBeNull();
+        expect(failedSessionOpen.startError).toBe('Start failed: session/new: the agent closed its output; it ended with code 4')
     });
 
     test('formats operator-benched seats without shifting date-only participationSince', () => {

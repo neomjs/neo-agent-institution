@@ -119,22 +119,21 @@ class SeatStoppedStatus extends Base {
 
     /**
      * @summary Builds the complete stopped-seat presentation descriptor for the conversation pane.
-     * @param {Object|null} record                      Selected FleetAgent record or field bag
-     * @param {Object}      [options={}]                Formatting and observed-lifecycle options
-     * @param {String}      [options.locale]            Optional locale override forwarded to ViewerTime
-     * @param {Number}      [options.now]               Optional epoch ms reference for same-day formatting
-     * @param {Boolean}     [options.startFailed=false] True when the latest observed Start attempt failed
-     * @param {String|null} [options.stoppedAt=null]    ISO instant observed when a live seat stopped
-     * @param {String}      [options.timeZone]          Optional IANA time zone override forwarded to ViewerTime
+     * @param {Object|null} record                   Selected FleetAgent record or field bag
+     * @param {Object}      [options={}]             Formatting and observed-lifecycle options
+     * @param {String}      [options.locale]         Optional locale override forwarded to ViewerTime
+     * @param {Number}      [options.now]            Optional epoch ms reference for same-day formatting
+     * @param {String|null} [options.stoppedAt=null] ISO instant observed when a live seat stopped
+     * @param {String}      [options.timeZone]       Optional IANA time zone override forwarded to ViewerTime
      * @returns {Object}
      * @static
      */
     static describe(record, options={}) {
-        let endedByItself = SeatStoppedStatus.isEndedByItself(record, options),
+        let endedByItself = SeatStoppedStatus.isEndedByItself(record),
             badgeLabel    = endedByItself ? 'Ended by itself' : 'Stopped',
             since         = SeatStoppedStatus.formatSince(record, options),
             reason        = SeatStoppedStatus.resolveReason(record, options),
-            start         = SeatStoppedStatus.resolveStartState(record, options),
+            start         = SeatStoppedStatus.resolveStartState(record),
             summaryTitle  = [since.title, reason.title].filter(Boolean).join(' · ') || null;
 
         return {
@@ -207,15 +206,11 @@ class SeatStoppedStatus extends Base {
     /**
      * @summary Reports whether the seat ended on its own without a Stop from Fleet Manager,
      * excluding failed Start attempts so a failed Start never reads `'Ended by itself'`.
-     * @param {Object|null} record                      Selected FleetAgent record or field bag
-     * @param {Object}      [options={}]                Classification options
-     * @param {Boolean}     [options.startFailed=false] True when the latest observed Start attempt failed
+     * @param {Object|null} record Selected FleetAgent record or field bag
      * @returns {Boolean}
      * @static
      */
-    static isEndedByItself(record, options={}) {
-        if (options.startFailed) return false;
-
+    static isEndedByItself(record) {
         let exitReason    = record?.exitReason,
             controlReason = record?.controlReason;
 
@@ -306,8 +301,8 @@ class SeatStoppedStatus extends Base {
             controlReason && (
                 controlReason.kind === 'exited' ||
                 controlReason.kind === 'cleanup' ||
-                (controlReason.kind === 'unavailable' && !options.startFailed) ||
-                (controlReason.kind === 'failed' && SeatStoppedStatus.isEndedByItself(record, options))
+                controlReason.kind === 'unavailable' ||
+                (controlReason.kind === 'failed' && SeatStoppedStatus.isEndedByItself(record))
             )
         ) {
             reasonText = SeatStoppedStatus.trimmedString(controlReason.reason);
@@ -332,22 +327,20 @@ class SeatStoppedStatus extends Base {
     /**
      * @summary Resolves Start button availability, pending state, and honest Start refusal or
      * failure text without duplicating controller state.
-     * @param {Object|null} record                      Selected FleetAgent record or field bag
-     * @param {Object}      [options={}]                Start-classification options
-     * @param {Boolean}     [options.startFailed=false] True when the latest observed Start attempt failed
+     * @param {Object|null} record Selected FleetAgent record or field bag
      * @returns {{disabled: Boolean, error: String|null, starting: Boolean, title: String|null}}
      * @static
      */
-    static resolveStartState(record, options={}) {
+    static resolveStartState(record) {
         let pendingAction     = SeatStoppedStatus.trimmedString(record?.pendingAction),
             starting          = pendingAction === 'start',
             controlReason     = record?.controlReason ?? null,
-            endedByItself     = SeatStoppedStatus.isEndedByItself(record, options),
+            endedByItself     = SeatStoppedStatus.isEndedByItself(record),
             startControlError = null,
             refusal, hasSources, runtime, runtimeUnwired, disabled, error, title, detail;
 
         if (controlReason && !endedByItself) {
-            if (controlReason.kind === 'failed' || (options.startFailed && controlReason.kind === 'unavailable')) {
+            if (controlReason.kind === 'failed') {
                 detail            = SeatStoppedStatus.trimmedString(controlReason.reason);
                 startControlError = detail
                     ? (/^start failed\b/i.test(detail) ? detail : `Start failed: ${detail}`)

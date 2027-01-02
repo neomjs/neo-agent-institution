@@ -990,5 +990,72 @@ test.describe('AgentOS.util.SeatTranscriptTranslator + AgentOS.fleet.SeatEventRe
         dropBridge.openSeatStream('ada', {after: 0, onEvent: frame => dropFrames.push(frame)});
         await expect.poll(() => dropFrames.map(f => f.event)).toEqual(['closed']);
         expect(dropFrames[0].data.reason).toContain('Failed to fetch')
+    });
+
+    test('SeatEventReducer finalizes waiting permission tool calls to stopped on cancelled turn_end and interruptOpenMessages', () => {
+        const
+            translator = Neo.create(SeatTranscriptTranslator, {seatId}),
+            store      = Neo.create(MessagesStore, {}),
+            reducer    = Neo.create(SeatEventReducer, {store});
+
+        try {
+            // 1. Cut permission prompt followed by cancelled/interrupted turn_end
+            reducer.apply(translator.translateHistory([
+                {agentId: seatId, kind: 'message', role: 'user', seq: 1, sessionId, text: 'Run cleanup.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                {
+                    agentId  : seatId,
+                    asked    : {command: 'rm -rf dist', kind: 'execute', summary: 'execute: rm -rf dist'},
+                    decidedAt: '2027-01-01T12:00:02.000Z',
+                    kind     : 'permission',
+                    outcome  : 'cancelled',
+                    reason   : 'seat stopped',
+                    requestId: 'perm-cut-1',
+                    seq      : 2,
+                    sessionId,
+                    toolCall : {kind: 'execute', rawInput: {command: 'rm -rf dist'}, title: 'Clean dist', toolCallId: 'tc-cut-1'},
+                    ts       : '2027-01-01T12:00:02.000Z',
+                    turn     : 1
+                },
+                {agentId: seatId, interrupted: true, kind: 'turn_end', seq: 3, sessionId, stopReason: 'interrupted', ts: '2027-01-01T12:00:03.000Z', turn: 1}
+            ]));
+
+            const cancelledRec = store.getAt(1);
+
+            expect(cancelledRec.status).toBe('stopped');
+            expect(cancelledRec.parts.find(p => p.type === 'toolCall')?.status).toBe('stopped');
+
+            // 2. Open waiting permission prompt without turn_end finalized by interruptOpenMessages
+            reducer.apply(translator.translateHistory([
+                {agentId: seatId, kind: 'message', role: 'user', seq: 4, sessionId, text: 'Deploy build.', ts: '2027-01-01T12:01:00.000Z', turn: 2},
+                {
+                    agentId  : seatId,
+                    asked    : {command: 'npm run deploy', kind: 'execute', summary: 'execute: npm run deploy'},
+                    kind     : 'permission',
+                    requestId: 'perm-cut-2',
+                    seq      : 5,
+                    sessionId,
+                    toolCall : {kind: 'execute', rawInput: {command: 'npm run deploy'}, title: 'Deploy', toolCallId: 'tc-cut-2'},
+                    ts       : '2027-01-01T12:01:01.000Z',
+                    turn     : 2
+                }
+            ]));
+
+            const waitingRec = store.getAt(3);
+
+            expect(waitingRec.parts.find(p => p.type === 'toolCall')?.status).toBe('waiting');
+
+            const updated = reducer.interruptOpenMessages({timestamp: '2027-01-01T12:01:05.000Z'});
+
+            expect(updated).toBe(1);
+            expect(waitingRec.status).toBe('stopped');
+            expect(waitingRec.parts.find(p => p.type === 'toolCall')).toMatchObject({
+                endedAt: '2027-01-01T12:01:05.000Z',
+                status : 'stopped'
+            })
+        } finally {
+            reducer.destroy();
+            store.destroy();
+            translator.destroy()
+        }
     })
 });
