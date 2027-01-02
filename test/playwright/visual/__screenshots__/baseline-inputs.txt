@@ -57,7 +57,7 @@ apps/agentos/fleet/fleetWakeStreamConsumer.mjs
     539ffc51f48871c3b388bf54a6e9cd1b7213ffc2
 
 apps/agentos/fleet/installFleetBridge.mjs
-    3b8e1014ba7e8da408773bee238ccf06a38f6045
+    a9650c6955c6264ec1d66cade84f60932ecc5efa
 
 apps/agentos/fleet/instanceRosterStorage.mjs
     2e3defe9390396da338044724a6efcf6a0bfe53e

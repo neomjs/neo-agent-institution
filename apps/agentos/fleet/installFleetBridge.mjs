@@ -17,6 +17,19 @@ import {
 const FORBIDDEN_URL_CREDENTIAL_PARAMS = ['bearer', 'bearerToken', 'fleetBearer', 'token', 'authorization', 'mcAuthorization'];
 
 /**
+ * Maximum concurrent direct-browser seat SSE streams per bridge, keeping connection headroom
+ * under the browser HTTP/1.1 six-connections-per-origin limit for `/fleet/events` and `POST /fleet`.
+ * @type {Number}
+ */
+const MAX_BROWSER_SEAT_STREAMS = 4;
+
+/**
+ * Plain-language error reason emitted when a browser bridge reaches {@link MAX_BROWSER_SEAT_STREAMS}.
+ * @type {String}
+ */
+const BROWSER_SEAT_STREAM_LIMIT_REASON = 'A browser can follow four agents at a time. Close one, or use the app.';
+
+/**
  * Bounded local launch-state errors that may cross the injected shell transport verbatim. Every
  * other rejection collapses to the generic transport failure before reaching the pane.
  * @type {Readonly<Object>}
@@ -462,6 +475,8 @@ export function installFleetBridge({
             }
         })
     } else if (!shellTransport) {
+        let openBrowserSeatStreams = 0;
+
         Object.defineProperty(registryBridge, 'openSeatStream', {
             configurable: true,
             value       : (seatId, opts = {}) => {
@@ -477,9 +492,43 @@ export function installFleetBridge({
 
                 const
                     {after = 0, onEvent, sessionId = null} = opts,
-                    trimmedSeatId                          = seatId.trim(),
-                    abortController                        = new AbortController(),
-                    query                                  = new URLSearchParams({after: String(after)});
+                    trimmedSeatId                          = seatId.trim();
+
+                if (openBrowserSeatStreams >= MAX_BROWSER_SEAT_STREAMS) {
+                    let closed = false;
+
+                    queueMicrotask(() => {
+                        if (closed) return;
+
+                        onEvent?.({
+                            data      : {reason: BROWSER_SEAT_STREAM_LIMIT_REASON, status: 400},
+                            event     : 'error',
+                            id        : null,
+                            kind      : 'seat-stream',
+                            receivedAt: Date.now(),
+                            seatId    : trimmedSeatId
+                        })
+                    });
+
+                    return {
+                        close() {
+                            closed = true
+                        }
+                    }
+                }
+
+                openBrowserSeatStreams++;
+
+                let released = false;
+
+                const
+                    release         = () => {
+                        if (released) return;
+                        released = true;
+                        openBrowserSeatStreams--
+                    },
+                    abortController = new AbortController(),
+                    query           = new URLSearchParams({after: String(after)});
 
                 if (sessionId) query.set('sessionId', sessionId);
 
@@ -500,14 +549,19 @@ export function installFleetBridge({
                         }
 
                         if (!response?.ok || !response.body) {
-                            onEvent?.({
-                                data      : {reason: `stream refused: HTTP ${response?.status ?? 0}`, status: response?.status ?? 0},
-                                event     : 'error',
-                                id        : null,
-                                kind      : 'seat-stream',
-                                receivedAt: Date.now(),
-                                seatId    : trimmedSeatId
-                            });
+                            await response?.body?.cancel?.().catch(() => {});
+                            release();
+
+                            if (!abortController.signal.aborted) {
+                                onEvent?.({
+                                    data      : {reason: `stream refused: HTTP ${response?.status ?? 0}`, status: response?.status ?? 0},
+                                    event     : 'error',
+                                    id        : null,
+                                    kind      : 'seat-stream',
+                                    receivedAt: Date.now(),
+                                    seatId    : trimmedSeatId
+                                })
+                            }
                             return
                         }
 
@@ -562,7 +616,8 @@ export function installFleetBridge({
                                         const parsed = JSON.parse(dataLines.join('\n'));
 
                                         if (event === 'replaced' || event === 'gap') {
-                                            sawTerminalEvent = true
+                                            sawTerminalEvent = true;
+                                            release()
                                         }
 
                                         onEvent?.({
@@ -574,14 +629,17 @@ export function installFleetBridge({
                                             seatId    : trimmedSeatId
                                         })
                                     } catch {/* skip malformed JSON frame */}
+
+                                    if (sawTerminalEvent) break
                                 }
 
-                                if (abortController.signal.aborted) break
+                                if (abortController.signal.aborted || sawTerminalEvent) break
                             }
                         } catch (error) {
                             disconnectReason = error?.message || 'stream disconnected'
                         } finally {
                             await reader.cancel().catch(() => {});
+                            release();
 
                             if (!abortController.signal.aborted && !sawTerminalEvent) {
                                 onEvent?.({
@@ -595,6 +653,8 @@ export function installFleetBridge({
                             }
                         }
                     } catch (error) {
+                        release();
+
                         if (!abortController.signal.aborted) {
                             onEvent?.({
                                 data      : {reason: error?.message || 'stream disconnected'},
@@ -605,11 +665,14 @@ export function installFleetBridge({
                                 seatId    : trimmedSeatId
                             })
                         }
+                    } finally {
+                        release()
                     }
                 })();
 
                 return {
                     close() {
+                        release();
                         abortController.abort()
                     }
                 }
