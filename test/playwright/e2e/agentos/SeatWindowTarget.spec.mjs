@@ -21,7 +21,7 @@ const LIVE_SOURCES = {
 
 const BUILT_IN_DISPLAY = {
     displayUuid: 'uuid-builtin-retina',
-    displayId  : 1,
+    displayId  : '1',
     name       : 'Built-in Retina Display',
     isPrimary  : true,
     bounds     : {x: 0, y: 0, width: 1728, height: 1117},
@@ -30,7 +30,7 @@ const BUILT_IN_DISPLAY = {
 
 const STUDIO_DISPLAY = {
     displayUuid: 'uuid-studio-display',
-    displayId  : 2,
+    displayId  : '2',
     name       : 'Studio Display',
     isPrimary  : false,
     bounds     : {x: 1728, y: 0, width: 2560, height: 1440},
@@ -82,7 +82,7 @@ const ADOPT_PLAN = {
 
 /**
  * @summary Captures a deterministic screenshot to Playwright's output path and, when configured,
- * to `SEAT_WINDOW_CAPTURE_DIR` for human review.
+ * to `SEAT_WINDOW_CAPTURE_DIR` for review.
  * @param {Object} page
  * @param {Object} testInfo
  * @param {String} name
@@ -101,31 +101,31 @@ async function captureScreen(page, testInfo, name) {
 
 /**
  * @summary Mounted Fleet Manager E2E verification for external desktop-harness seat window places:
- * exercises Keep this place, Put window back, Forget place, persistence across seat switches and
- * page reload, missing-monitor and host-refusal plain-word copy without OS permission advice,
- * multi-seat isolation, older-Brain graceful fallback, and dark/light layout legibility.
+ * exercises Keep this place, already-there vs moved Put window back, missing-monitor disabled state,
+ * refusal scoping across subsequent Keep/Forget, external target change clearing feedback, stopped
+ * seat disabled actions, multi-seat isolation, older-Brain fallback, and dark/light themes.
  */
 test.describe('AgentOS Fleet Manager — seat window place controls', () => {
     test.setTimeout(120000);
 
-    test('completes the full multi-seat window place journey across reload, disconnected monitor, refusal, forget, and dark/light themes', async ({page}, testInfo) => {
+    test('completes the full multi-seat window place journey across already-there, moved, missing monitor, stopped seat, external forget, and themes', async ({page}, testInfo) => {
         const pageErrors = [];
 
         page.on('pageerror', error => pageErrors.push(error.message));
 
-    const
-        avatarDir = path.resolve(import.meta.dirname, '../../fixture/avatars'),
-        avatars   = new Map(fs.readdirSync(avatarDir)
-            .filter(file => /\.(png|jpg)$/.test(file))
-            .map(file => [`/${path.parse(file).name}.png`, path.join(avatarDir, file)]));
+        const
+            avatarDir = path.resolve(import.meta.dirname, '../../fixture/avatars'),
+            avatars   = new Map(fs.readdirSync(avatarDir)
+                .filter(file => /\.(png|jpg)$/.test(file))
+                .map(file => [`/${path.parse(file).name}.png`, path.join(avatarDir, file)]));
 
-    await page.context().route(/^https:\/\/github\.com\/[^/?]+\.png(?:\?|$)/, route => {
-        const file = avatars.get(new URL(route.request().url()).pathname);
+        await page.context().route(/^https:\/\/github\.com\/[^/?]+\.png(?:\?|$)/, route => {
+            const file = avatars.get(new URL(route.request().url()).pathname);
 
-        return file ? route.fulfill({path: file}) : route.abort()
-    });
+            return file ? route.fulfill({path: file}) : route.abort()
+        });
 
-    await page.emulateMedia({reducedMotion: 'reduce'});
+        await page.emulateMedia({reducedMotion: 'reduce'});
         await page.setViewportSize({width: 1440, height: 960});
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
@@ -167,7 +167,7 @@ test.describe('AgentOS Fleet Manager — seat window place controls', () => {
         await expect(page.locator('.fm-agent-detail .fm-detail-name')).toHaveText('Euclid');
         await expect(section).toBeHidden();
 
-        // Desktop seat (Ada) starts with no saved place, zero coordinate inputs, and Put/Forget disabled
+        // Desktop seat (Ada) starts empty with zero coordinate inputs
         await selectCard(adaCard);
         await expect(page.locator('.fm-agent-detail .fm-detail-name')).toHaveText('Ada');
         await expect(section).toBeVisible();
@@ -177,34 +177,41 @@ test.describe('AgentOS Fleet Manager — seat window place controls', () => {
         await expect(applyBtn).toBeDisabled();
         await expect(forgetBtn).toBeDisabled();
 
-        expect(await section.evaluate(el => el.scrollWidth > el.clientWidth + 1)).toBe(false);
-        await captureScreen(page, testInfo, '01-before-no-target-dark.png');
-
-        // 1. Keep this place on Ada
+        // 1. Keep this place on Ada -> immediately press Put window back -> "It's there already."
         await keepBtn.click();
         await expect(statusLine).toHaveText('Saved on Studio Display');
         await expect(feedback).toHaveText('Current window place saved.');
         await expect(applyBtn).toBeEnabled();
         await expect(forgetBtn).toBeEnabled();
-        await captureScreen(page, testInfo, '02-after-saved-place-dark.png');
 
-        // 2. Multi-seat isolation: switching to Grace shows her untouched empty place, then saves Grace independently
+        await applyBtn.click();
+        await expect(feedback).toHaveText("It's there already.");
+        await captureScreen(page, testInfo, '01-already-there-dark.png');
+
+        // 2. Move Ada's simulated window away -> Put window back moves it and returns desktop coordinates
+        await updateSeatWindowHost(page, {
+            currentRects: {'neo-opus-ada': {x: 100, y: 100, width: 900, height: 700}}
+        });
+        await applyBtn.click();
+        await expect(feedback).toHaveText('Put window back on Studio Display.');
+
+        const afterMovedApply = await readSeatWindowBridgeState(page);
+
+        expect(afterMovedApply.snapshot.placements['neo-opus-ada']?.rect).toEqual({
+            x     : STUDIO_DISPLAY.workArea.x + 80,
+            y     : STUDIO_DISPLAY.workArea.y + 40,
+            width : 1200,
+            height: 820
+        });
+
+        // 3. Multi-seat isolation: save Grace independently and survive reload
         await selectCard(graceCard);
-        await expect(page.locator('.fm-agent-detail .fm-detail-name')).toHaveText('Grace');
         await expect(statusLine).toHaveText('No saved place yet.');
-        await expect(applyBtn).toBeDisabled();
-
         await keepBtn.click();
         await expect(statusLine).toHaveText('Saved on Built-in Retina Display');
-        await expect(feedback).toHaveText('Current window place saved.');
 
-        // Capture persisted Brain state before a full page reload
-        const persistedBeforeReload = await readSeatWindowBridgeState(page);
+        const persisted = await readSeatWindowBridgeState(page);
 
-        expect(persistedBeforeReload.snapshot.targets['neo-opus-ada']?.displayUuid).toBe(STUDIO_DISPLAY.displayUuid);
-        expect(persistedBeforeReload.snapshot.targets['neo-opus-grace']?.displayUuid).toBe(BUILT_IN_DISPLAY.displayUuid);
-
-        // 3. Reload the cockpit and reconnect to the persisted server snapshot — both seats keep their independent places
         await page.reload();
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});
 
@@ -212,36 +219,25 @@ test.describe('AgentOS Fleet Manager — seat window place controls', () => {
             adoptPlan     : ADOPT_PLAN,
             displays      : [BUILT_IN_DISPLAY, STUDIO_DISPLAY],
             rows          : SAMPLE_ROWS,
-            seatPlacements: persistedBeforeReload.snapshot.placements,
-            seatTargets   : persistedBeforeReload.snapshot.targets
+            seatPlacements: persisted.snapshot.placements,
+            seatTargets   : persisted.snapshot.targets
         });
 
         await expect(adaCard).toBeVisible({timeout: 30000});
         await selectCard(adaCard);
         await expect(statusLine).toHaveText('Saved on Studio Display');
-        await expect(applyBtn).toBeEnabled();
-        await expect(forgetBtn).toBeEnabled();
 
-        // 4. Put window back on Ada — only touches Ada
-        await applyBtn.click();
-        await expect(feedback).toHaveText('Put window back on Studio Display.');
-
-        const afterApply = await readSeatWindowBridgeState(page);
-
-        expect(afterApply.calls.filter(call => call.method === 'applySeatWindowTarget')).toEqual([
-            {method: 'applySeatWindowTarget', params: {agentId: 'neo-opus-ada'}}
-        ]);
-
-        // 5. Disconnect Studio Display -> Put window back shows plain-word missing-monitor status & keeps saved target
+        // 4. Disconnect Studio Display -> Put window back refuses, then stays disabled with plain-word reason
         await updateSeatWindowHost(page, {displays: [BUILT_IN_DISPLAY]});
         await applyBtn.click();
         await expect(statusLine).toHaveText('Saved place · monitor disconnected');
         await expect(feedback).toContainText('not connected');
-        await expect(applyBtn).toBeEnabled();
+        await expect(applyBtn).toBeDisabled();
+        await expect(keepBtn).toBeEnabled();
         await expect(forgetBtn).toBeEnabled();
-        await captureScreen(page, testInfo, '03-after-missing-monitor-dark.png');
+        await captureScreen(page, testInfo, '02-missing-monitor-disabled-dark.png');
 
-        // Verify light theme legibility and zero horizontal overflow on the disconnected-monitor state
+        // Light theme legibility on missing-monitor disabled state
         const darkBg      = await page.locator('.fm-fleet-cockpit').evaluate(el => getComputedStyle(el).backgroundColor);
         const themeButton = page.locator('.agent-theme-button');
 
@@ -252,52 +248,50 @@ test.describe('AgentOS Fleet Manager — seat window place controls', () => {
         await expect(page.locator('.agent-os-viewport.neo-theme-neo-light')).toBeVisible({timeout: 15000});
         await expect.poll(async () => page.locator('.fm-fleet-cockpit').evaluate(el => getComputedStyle(el).backgroundColor), {timeout: 15000}).not.toBe(darkBg);
         expect(await section.evaluate(el => el.scrollWidth > el.clientWidth + 1)).toBe(false);
-        await captureScreen(page, testInfo, '04-after-missing-monitor-light.png');
+        await captureScreen(page, testInfo, '03-missing-monitor-disabled-light.png');
 
-        // Reconnect Studio Display and switch to Grace in light theme to capture healthy saved place in light theme
-        await updateSeatWindowHost(page, {displays: [BUILT_IN_DISPLAY, STUDIO_DISPLAY]});
-        await selectCard(graceCard);
-        await expect(statusLine).toHaveText('Saved on Built-in Retina Display');
-        await captureScreen(page, testInfo, '05-after-saved-place-light.png');
-
-        // 6. Host TCC refusal on Ada translates to honest plain words without Accessibility / Protection Override copy and retains target
-        await selectCard(adaCard);
-        await expect(statusLine).toHaveText('Saved on Studio Display');
+        // 5. While server still retains the older missing-monitor refusal, Keep on Built-in replaces it cleanly
         await updateSeatWindowHost(page, {
-            applyPlan: {
-                'neo-opus-ada': {
-                    refused: true,
-                    reason : 'osascript is not allowed assistive access (-25211)'
-                }
-            }
+            adoptPlan: {...ADOPT_PLAN, 'neo-opus-ada': {displayUuid: BUILT_IN_DISPLAY.displayUuid, rect: {x: 40, y: 20, width: 1120, height: 760}}}
         });
-        await applyBtn.click();
-        await expect(feedback).toHaveText('This computer refused window control for this seat.');
-
-        const sectionText = await section.innerText();
-
-        expect(sectionText).not.toMatch(/accessibility|protection override|osascript|-25211/i);
+        await keepBtn.click();
+        await expect(statusLine).toHaveText('Saved on Built-in Retina Display');
+        await expect(feedback).toHaveText('Current window place saved.');
         await expect(applyBtn).toBeEnabled();
-        await expect(forgetBtn).toBeEnabled();
 
-        // 7. Forget place on Ada clears ONLY Ada while leaving Grace's saved place intact
-        await forgetBtn.click();
+        // 6. Second window forgets Ada -> stale "Current window place saved." clears and retained refusal never leaks
+        await updateSeatWindowHost(page, {
+            reloadRoster: true,
+            targets     : {'neo-opus-ada': null}
+        });
         await expect(statusLine).toHaveText('No saved place yet.');
-        await expect(feedback).toHaveText('Saved place forgotten.');
+        await expect(feedback).toBeHidden();
         await expect(applyBtn).toBeDisabled();
         await expect(forgetBtn).toBeDisabled();
 
-        const afterForget = await readSeatWindowBridgeState(page);
+        // 7. Stopped seat with a saved target disables Keep and Put back while leaving Forget enabled
+        const stoppedRows = SAMPLE_ROWS.map(row => row.id === 'neo-opus-grace'
+            ? {...row, lifecycle: {source: 'fleet:runtimeStatus', state: 'stopped', confidence: 'observed'}}
+            : row);
 
-        expect(afterForget.calls.filter(call => call.method === 'setSeatWindowTarget')).toEqual([
-            {method: 'setSeatWindowTarget', params: {agentId: 'neo-opus-ada', target: null}}
-        ]);
-        expect(afterForget.snapshot.targets['neo-opus-ada']).toBeNull();
-        expect(afterForget.snapshot.targets['neo-opus-grace']?.displayUuid).toBe(BUILT_IN_DISPLAY.displayUuid);
-
+        await updateSeatWindowHost(page, {
+            displays    : [BUILT_IN_DISPLAY, STUDIO_DISPLAY],
+            reloadRoster: true,
+            rows        : stoppedRows
+        });
         await selectCard(graceCard);
         await expect(statusLine).toHaveText('Saved on Built-in Retina Display');
-        await expect(applyBtn).toBeEnabled();
+        await expect(feedback).toHaveText('Start this seat to save or move its window.');
+        await expect(keepBtn).toBeDisabled();
+        await expect(applyBtn).toBeDisabled();
+        await expect(forgetBtn).toBeEnabled();
+        await captureScreen(page, testInfo, '04-stopped-seat-disabled-light.png');
+
+        // Forget still works on a stopped seat
+        await forgetBtn.click();
+        await expect(statusLine).toHaveText('No saved place yet.');
+        await expect(feedback).toHaveText('Saved place forgotten.');
+        await expect(forgetBtn).toBeDisabled();
 
         expect(pageErrors).toEqual([])
     });
@@ -307,19 +301,19 @@ test.describe('AgentOS Fleet Manager — seat window place controls', () => {
 
         page.on('pageerror', error => pageErrors.push(error.message));
 
-    const
-        avatarDir = path.resolve(import.meta.dirname, '../../fixture/avatars'),
-        avatars   = new Map(fs.readdirSync(avatarDir)
-            .filter(file => /\.(png|jpg)$/.test(file))
-            .map(file => [`/${path.parse(file).name}.png`, path.join(avatarDir, file)]));
+        const
+            avatarDir = path.resolve(import.meta.dirname, '../../fixture/avatars'),
+            avatars   = new Map(fs.readdirSync(avatarDir)
+                .filter(file => /\.(png|jpg)$/.test(file))
+                .map(file => [`/${path.parse(file).name}.png`, path.join(avatarDir, file)]));
 
-    await page.context().route(/^https:\/\/github\.com\/[^/?]+\.png(?:\?|$)/, route => {
-        const file = avatars.get(new URL(route.request().url()).pathname);
+        await page.context().route(/^https:\/\/github\.com\/[^/?]+\.png(?:\?|$)/, route => {
+            const file = avatars.get(new URL(route.request().url()).pathname);
 
-        return file ? route.fulfill({path: file}) : route.abort()
-    });
+            return file ? route.fulfill({path: file}) : route.abort()
+        });
 
-    await page.emulateMedia({reducedMotion: 'reduce'});
+        await page.emulateMedia({reducedMotion: 'reduce'});
         await page.setViewportSize({width: 1280, height: 800});
         await page.goto('/apps/agentos/index.html');
         await expect(page.locator('.fm-fleet-cockpit')).toBeVisible({timeout: 60000});

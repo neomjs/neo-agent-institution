@@ -46,6 +46,12 @@
         .neo-button {
             max-width: 100%;
             min-width: 0;
+
+            &.neo-disabled,
+            &:disabled {
+                cursor : not-allowed;
+                opacity: 0.42;
+            }
         }
 
         .neo-button-text {

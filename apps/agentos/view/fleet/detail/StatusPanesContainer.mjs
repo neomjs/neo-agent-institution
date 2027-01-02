@@ -291,9 +291,8 @@ class StatusPanesContainer extends Container {
         let me = this;
 
         if (oldValue !== undefined && me.isConstructed && me.record) {
-            me.getReference('seat-runtime').now       = value;
-            me.getReference('seat-sleep').now         = value;
-            me.getReference('seat-window-target').now = value;
+            me.getReference('seat-runtime').now = value;
+            me.getReference('seat-sleep').now   = value;
             me.applyPaneFreshness()
         }
     }
@@ -420,7 +419,7 @@ class StatusPanesContainer extends Container {
 
         me.getReference('seat-runtime').updateRecord(record, me.now, me.rosterState);
         me.getReference('seat-sleep').updateRecord(record, me.now, me.rosterState);
-        me.getReference('seat-window-target').updateRecord(record, me.now, me.rosterState);
+        me.getReference('seat-window-target').updateRecord(record, me.rosterState);
 
         record && me.applyPaneFreshness()
     }

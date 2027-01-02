@@ -20,7 +20,7 @@ test.describe('AgentOS.util.SeatWindowTarget', () => {
     const
         studioDisplay = {
             displayUuid: 'uuid-studio-display',
-            displayId  : 2,
+            displayId  : '2',
             name       : 'Studio Display',
             isPrimary  : false,
             bounds     : {x: 1728, y: 0, width: 2560, height: 1440},
@@ -28,16 +28,21 @@ test.describe('AgentOS.util.SeatWindowTarget', () => {
         },
         builtInDisplay = {
             displayUuid: 'uuid-builtin-display',
-            displayId  : 1,
+            displayId  : '1',
             name       : 'Built-in Retina Display',
             isPrimary  : true,
             bounds     : {x: 0, y: 0, width: 1728, height: 1117},
             workArea   : {x: 0, y: 38, width: 1728, height: 1030}
         },
-        sampleTarget = {
+        studioTarget = {
             displayUuid: 'uuid-studio-display',
             rect       : {x: 120, y: 40, width: 1200, height: 820},
             setAt      : '2027-01-02T03:00:00.000Z'
+        },
+        newerBuiltInTarget = {
+            displayUuid: 'uuid-builtin-display',
+            rect       : {x: 60, y: 30, width: 1100, height: 760},
+            setAt      : '2027-01-02T03:06:00.000Z'
         };
 
     test.beforeAll(async () => {
@@ -55,49 +60,10 @@ test.describe('AgentOS.util.SeatWindowTarget', () => {
         expect(SeatWindowTarget.isDesktopHarness('unknown-harness')).toBe(false)
     });
 
-    test('normalizes monitor-anchored targets, displays, placement status, and full state snapshots', () => {
-        expect(SeatWindowTarget.normalizeTarget(sampleTarget)).toEqual(sampleTarget);
-        expect(SeatWindowTarget.normalizeTarget({displayUuid: '', rect: sampleTarget.rect})).toBeNull();
-        expect(SeatWindowTarget.normalizeTarget({displayUuid: 'uuid-1', rect: {x: 0, y: 0, width: 0, height: 400}})).toBeNull();
-        expect(SeatWindowTarget.normalizeTarget(null)).toBeNull();
+    test('explainReason translates known host refusals cleanly and keeps unknown server errors strictly in title', () => {
+        const forbidden = /accessibility|assistive|system\s*&\s*app\s*protection|system\s+settings|privacy\s*&\s*security|osascript|-25211|-1743|-10004/i;
 
-        expect(SeatWindowTarget.normalizePlacement({
-            state      : 'refused',
-            reason     : 'The target display is not currently connected.',
-            source     : 'target',
-            rect       : {x: 10.4, y: 20.6, width: 800, height: 600},
-            at         : '2027-01-02T03:05:00.000Z',
-            displayUuid: 'uuid-studio-display'
-        })).toEqual({
-            state      : 'refused',
-            reason     : 'The target display is not currently connected.',
-            source     : 'target',
-            rect       : {x: 10, y: 21, width: 800, height: 600},
-            at         : '2027-01-02T03:05:00.000Z',
-            displayUuid: 'uuid-studio-display'
-        });
-
-        const state = SeatWindowTarget.normalizeState({
-            agentId        : 'ada',
-            supported      : true,
-            displays       : [builtInDisplay, studioDisplay, {invalid: true}],
-            target         : sampleTarget,
-            windowPlacement: {state: 'applied', source: 'target', displayUuid: 'uuid-studio-display'}
-        });
-
-        expect(state).toMatchObject({
-            agentId  : 'ada',
-            supported: true,
-            degraded : false,
-            target   : sampleTarget
-        });
-        expect(state.displays).toHaveLength(2)
-    });
-
-    test('plainReason translates host refusals into plain words and never emits OS permission-override guidance or paths', () => {
-        const forbidden = /accessibility|assistive|system\s*&\s*app\s*protection|system\s+settings|privacy\s*&\s*security|osascript|-25211|-1743|-10004|\/Users\//i;
-
-        const cases = [
+        const knownCases = [
             'osascript is not allowed assistive access (-25211)',
             'osascript is not authorized to send Apple events to System Events (-1743)',
             'osascript privilege violation querying System Events (-10004)',
@@ -111,55 +77,158 @@ test.describe('AgentOS.util.SeatWindowTarget', () => {
             'The window did not take the requested frame (the display may have clamped or rejected it).',
             'Window placement is not supported on linux.',
             'Host display list is unavailable.',
-            'This seat does not have a managed desktop window.',
-            'Failed reading /Users/operator/.neo-ai/agents/ada/.neo-fleet-window.json while moving window'
+            'This seat does not have a managed desktop window.'
         ];
 
-        for (const raw of cases) {
-            const plain = SeatWindowTarget.plainReason(raw);
+        for (const raw of knownCases) {
+            const explained = SeatWindowTarget.explainReason(raw);
 
-            expect(plain, raw).toBeTruthy();
-            expect(plain, `safety guard failed for: ${raw}`).not.toMatch(forbidden)
+            expect(explained.text, raw).toBeTruthy();
+            expect(explained.title, raw).toBeNull();
+            expect(explained.text, `safety guard failed for: ${raw}`).not.toMatch(forbidden)
         }
 
-        expect(SeatWindowTarget.plainReason('osascript is not allowed assistive access (-25211)'))
+        expect(SeatWindowTarget.explainReason('osascript is not allowed assistive access (-25211)').text)
             .toBe('This computer refused window control for this seat.');
-        expect(SeatWindowTarget.plainReason('The target display is not currently connected.'))
+        expect(SeatWindowTarget.explainReason('macOS scripting tool (osascript) is unavailable.').text)
+            .toBe('Window placement is not available on this computer.');
+        expect(SeatWindowTarget.explainReason('The target display is not currently connected.').text)
             .toBe('The saved monitor is not connected right now. Your saved place is kept until it returns.');
-        expect(SeatWindowTarget.plainReason('The seat is not running.'))
-            .toBe('This seat is not running right now.');
-        expect(SeatWindowTarget.plainReason('No visible window was found for this seat.'))
-            .toBe('No open window was found for this seat.');
-        expect(SeatWindowTarget.plainReason('Window placement is not supported on linux.'))
-            .toBe('Window placement is not supported on this platform.')
+
+        // Unrecognized server error never reaches visible text; raw string lives only in title tooltip
+        const rawFsError = "EACCES: permission denied, open '/etc/secret'",
+              unknown    = SeatWindowTarget.explainReason(rawFsError, "The place couldn't be saved on this computer.");
+
+        expect(unknown).toEqual({
+            text : "The place couldn't be saved on this computer.",
+            title: rawFsError
+        });
+        expect(unknown.text).not.toContain('EACCES');
+        expect(unknown.text).not.toContain('/etc/secret')
     });
 
-    test('describe builds plain-word status for matched display, disconnected display, no target, refusal, and older Fleet', () => {
-        const matched = SeatWindowTarget.describe({
-            now        : Date.parse('2027-01-02T04:00:00.000Z'),
+    test('describe surfaces a placement refusal only when a target exists, source is target, and placement.at >= target.setAt', () => {
+        const olderMissingRefusal = {
+            state      : 'refused',
+            source     : 'target',
+            reason     : 'The target display is not currently connected.',
+            displayUuid: studioTarget.displayUuid,
+            at         : '2027-01-02T03:05:00.000Z'
+        };
+
+        // (a) Put back with monitor gone, then keep a newer place -> no stale refusal alongside the new display
+        const afterNewKeep = SeatWindowTarget.describe({
+            record     : {agentId: 'ada', state: 'ok', windowTarget: newerBuiltInTarget, windowPlacement: olderMissingRefusal},
             windowState: {
-                agentId  : 'ada',
-                supported: true,
-                displays : [builtInDisplay, studioDisplay],
-                target   : sampleTarget
+                agentId        : 'ada',
+                supported      : true,
+                displays       : [builtInDisplay],
+                target         : newerBuiltInTarget,
+                windowPlacement: olderMissingRefusal
             }
         });
 
-        expect(matched).toMatchObject({
+        expect(afterNewKeep).toMatchObject({
             detailReason  : null,
             displayMissing: false,
             hasTarget     : true,
-            statusText    : 'Saved on Studio Display',
+            statusText    : 'Saved on Built-in Retina Display',
             statusTone    : 'saved'
         });
 
-        const missing = SeatWindowTarget.describe({
+        // (b) Forget place while server retains the earlier refusal -> no stale refusal beside empty state
+        const afterForget = SeatWindowTarget.describe({
+            record     : {agentId: 'ada', state: 'ok', windowTarget: null, windowPlacement: olderMissingRefusal},
             windowState: {
-                agentId  : 'ada',
-                supported: true,
-                displays : [builtInDisplay],
-                target   : sampleTarget
+                agentId        : 'ada',
+                supported      : true,
+                displays       : [builtInDisplay],
+                target         : null,
+                windowPlacement: olderMissingRefusal
             }
+        });
+
+        expect(afterForget).toMatchObject({
+            detailReason  : null,
+            displayMissing: false,
+            hasTarget     : false,
+            statusText    : 'No saved place yet.',
+            statusTone    : 'empty'
+        });
+
+        // (c) Agent with no target + startup restore refusal -> never shown as a target refusal
+        const startupRestoreRefusal = {
+            state      : 'refused',
+            source     : 'last-captured',
+            reason     : 'osascript is not allowed assistive access (-25211)',
+            displayUuid: null,
+            at         : '2027-01-02T03:07:00.000Z'
+        };
+        const noTargetStartup = SeatWindowTarget.describe({
+            record     : {agentId: 'ada', state: 'ok', windowTarget: null, windowPlacement: startupRestoreRefusal},
+            windowState: {
+                agentId        : 'ada',
+                supported      : true,
+                displays       : [builtInDisplay],
+                target         : null,
+                windowPlacement: startupRestoreRefusal
+            }
+        });
+
+        expect(noTargetStartup).toMatchObject({
+            detailReason: null,
+            hasTarget   : false,
+            statusText  : 'No saved place yet.',
+            statusTone  : 'empty'
+        });
+
+        // Even after a target is later set, a last-captured refusal does not belong to it
+        const targetWithLastCapturedRefusal = SeatWindowTarget.describe({
+            windowState: {
+                agentId        : 'ada',
+                supported      : true,
+                displays       : [builtInDisplay],
+                target         : newerBuiltInTarget,
+                windowPlacement: startupRestoreRefusal
+            }
+        });
+
+        expect(targetWithLastCapturedRefusal.detailReason).toBeNull();
+
+        // (d) Active target refusal with at >= target.setAt IS shown
+        const activeRefusal = {
+            state      : 'refused',
+            source     : 'target',
+            reason     : 'osascript is not allowed assistive access (-25211)',
+            displayUuid: studioTarget.displayUuid,
+            at         : '2027-01-02T03:05:00.000Z'
+        };
+        const shownRefusal = SeatWindowTarget.describe({
+            record: {agentId: 'ada', state: 'ok', windowTarget: studioTarget, windowPlacement: activeRefusal}
+        });
+
+        expect(shownRefusal.hasTarget).toBe(true);
+        expect(shownRefusal.detailReason).toBe('This computer refused window control for this seat.');
+        expect(shownRefusal.detailTone).toBe('refused')
+    });
+
+    test('describe reports stopped seats, disconnected monitors, and older Fleets honestly', () => {
+        const stopped = SeatWindowTarget.describe({
+            record     : {agentId: 'ada', state: 'off', windowTarget: studioTarget},
+            windowState: {agentId: 'ada', supported: true, displays: [builtInDisplay, studioDisplay], target: studioTarget}
+        });
+
+        expect(stopped).toMatchObject({
+            detailReason: 'Start this seat to save or move its window.',
+            detailTone  : 'info',
+            hasTarget   : true,
+            statusText  : 'Saved on Studio Display',
+            stopped     : true
+        });
+
+        const missing = SeatWindowTarget.describe({
+            record     : {agentId: 'ada', state: 'ok', windowTarget: studioTarget},
+            windowState: {agentId: 'ada', supported: true, displays: [builtInDisplay], target: studioTarget}
         });
 
         expect(missing).toMatchObject({
@@ -170,20 +239,8 @@ test.describe('AgentOS.util.SeatWindowTarget', () => {
         });
         expect(missing.detailReason).toContain('not connected');
 
-        const empty = SeatWindowTarget.describe({
-            record     : {agentId: 'ada', windowTarget: null},
-            windowState: {agentId: 'ada', supported: true, displays: [builtInDisplay], target: null}
-        });
-
-        expect(empty).toMatchObject({
-            detailReason: null,
-            hasTarget   : false,
-            statusText  : 'No saved place yet.',
-            statusTone  : 'empty'
-        });
-
         const older = SeatWindowTarget.describe({
-            record     : {agentId: 'ada', windowTarget: null},
+            record     : {agentId: 'ada', state: 'ok', windowTarget: null},
             unsupported: true
         });
 
@@ -191,104 +248,66 @@ test.describe('AgentOS.util.SeatWindowTarget', () => {
             hasTarget : false,
             statusText: 'This Fleet does not offer window placement controls yet.',
             statusTone: 'unsupported'
-        });
-
-        const refused = SeatWindowTarget.describe({
-            record: {
-                agentId        : 'ada',
-                windowTarget   : sampleTarget,
-                windowPlacement: {
-                    state      : 'refused',
-                    reason     : 'osascript is not allowed assistive access (-25211)',
-                    source     : 'target',
-                    displayUuid: sampleTarget.displayUuid
-                }
-            }
-        });
-
-        expect(refused.hasTarget).toBe(true);
-        expect(refused.detailReason).toBe('This computer refused window control for this seat.')
+        })
     });
 
-    test('readState, adopt, apply, and forget wrap all four wire verbs safely without throwing', async () => {
+    test('invoke wraps read, adopt, apply (moved vs already there), and forget safely without throwing', async () => {
         const unsupportedErr = Object.assign(new Error('unsupported'), {fleetWireState: 'unsupported-method'});
 
-        expect(await SeatWindowTarget.readState(null, 'ada')).toMatchObject({ok: false, unsupported: true});
-        expect(await SeatWindowTarget.readState({getSeatWindowState: async () => { throw unsupportedErr }}, 'ada'))
+        expect(await SeatWindowTarget.invoke(null, 'read', 'ada')).toMatchObject({ok: false, unsupported: true});
+        expect(await SeatWindowTarget.invoke({getSeatWindowState: async () => { throw unsupportedErr }}, 'read', 'ada'))
             .toMatchObject({ok: false, unsupported: true});
 
-        const adopted = await SeatWindowTarget.adopt({
-            adoptSeatWindowTarget: async ({agentId}) => ({
-                status   : 'adopted',
-                agentId,
-                supported: true,
-                displays : [studioDisplay],
-                target   : sampleTarget
-            })
-        }, 'ada');
+        // Adopt unknown filesystem error maps to plain sentence + raw tooltip
+        const rawErr = "EACCES: permission denied, open '/etc/secret'",
+              failed = await SeatWindowTarget.invoke({
+                  adoptSeatWindowTarget: async () => ({status: 'rejected', reason: rawErr})
+              }, 'adopt', 'ada');
 
-        expect(adopted).toMatchObject({ok: true, status: 'adopted', target: sampleTarget});
-
-        const refusedAdopt = await SeatWindowTarget.adopt({
-            adoptSeatWindowTarget: async () => ({
-                status : 'refused',
-                reason : 'The seat is not running.',
-                agentId: 'ada',
-                target : sampleTarget
-            })
-        }, 'ada');
-
-        expect(refusedAdopt).toMatchObject({
-            ok    : false,
-            reason: 'This seat is not running right now.',
-            target: sampleTarget
+        expect(failed).toEqual({
+            ok         : false,
+            reason     : "The place couldn't be saved on this computer.",
+            title      : rawErr,
+            unsupported: false
         });
 
-        const applied = await SeatWindowTarget.apply({
+        // Apply moved
+        const applied = await SeatWindowTarget.invoke({
             applySeatWindowTarget: async () => ({
                 state      : 'applied',
                 source     : 'target',
                 reason     : null,
-                displayUuid: sampleTarget.displayUuid,
-                target     : sampleTarget,
-                rect       : sampleTarget.rect,
+                displayUuid: studioTarget.displayUuid,
+                target     : studioTarget,
+                rect       : {x: 1848, y: 65, width: 1200, height: 820},
                 at         : '2027-01-02T03:05:00.000Z'
             })
-        }, 'ada');
+        }, 'apply', 'ada');
 
-        expect(applied).toMatchObject({ok: true, state: 'applied', target: sampleTarget});
+        expect(applied).toMatchObject({ok: true, alreadyThere: false, target: studioTarget});
 
-        const refusedApply = await SeatWindowTarget.apply({
+        // Apply already there via state: 'kept'
+        const kept = await SeatWindowTarget.invoke({
             applySeatWindowTarget: async () => ({
-                state      : 'refused',
+                state      : 'kept',
                 source     : 'target',
-                reason     : 'The target display is not currently connected.',
-                displayUuid: sampleTarget.displayUuid,
-                target     : sampleTarget,
-                rect       : null,
-                at         : '2027-01-02T03:06:00.000Z'
+                reason     : null,
+                displayUuid: studioTarget.displayUuid,
+                target     : studioTarget,
+                rect       : {x: 1848, y: 65, width: 1200, height: 820},
+                at         : '2027-01-02T03:05:00.000Z'
             })
-        }, 'ada');
+        }, 'apply', 'ada');
 
-        expect(refusedApply).toMatchObject({
-            ok    : false,
-            state : 'refused',
-            target: sampleTarget
-        });
-        expect(refusedApply.reason).toContain('not connected');
+        expect(kept).toMatchObject({ok: true, alreadyThere: true});
 
-        const forgotten = await SeatWindowTarget.forget({
+        // Forget sends target: null
+        const forgotten = await SeatWindowTarget.invoke({
             setSeatWindowTarget: async params => {
                 expect(params).toEqual({agentId: 'ada', target: null});
-                return {
-                    status   : 'accepted',
-                    agentId  : 'ada',
-                    supported: true,
-                    displays : [studioDisplay],
-                    target   : null
-                }
+                return {status: 'accepted', agentId: 'ada', supported: true, displays: [studioDisplay], target: null}
             }
-        }, 'ada');
+        }, 'forget', 'ada');
 
         expect(forgotten).toMatchObject({ok: true, target: null})
     })

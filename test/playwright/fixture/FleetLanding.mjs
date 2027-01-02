@@ -320,12 +320,17 @@ class FleetLanding extends Base {
      */
     afterSetSeatWindowHost(value) {
         if (value && this.seatWindowServer) {
-            if (Object.hasOwn(value, 'displays'))   this.seatWindowServer.displays   = structuredClone(value.displays);
-            if (Object.hasOwn(value, 'adoptPlan'))  this.seatWindowServer.adoptPlan  = structuredClone(value.adoptPlan);
-            if (Object.hasOwn(value, 'applyPlan'))  this.seatWindowServer.applyPlan  = structuredClone(value.applyPlan);
-            if (Object.hasOwn(value, 'supported'))  this.seatWindowServer.supported  = Boolean(value.supported);
-            if (Object.hasOwn(value, 'degraded'))   this.seatWindowServer.degraded   = Boolean(value.degraded);
-            if (Object.hasOwn(value, 'reason'))     this.seatWindowServer.reason     = value.reason ?? null
+            if (Object.hasOwn(value, 'displays'))     this.seatWindowServer.displays     = structuredClone(value.displays);
+            if (Object.hasOwn(value, 'adoptPlan'))    this.seatWindowServer.adoptPlan    = structuredClone(value.adoptPlan);
+            if (Object.hasOwn(value, 'applyPlan'))    this.seatWindowServer.applyPlan    = structuredClone(value.applyPlan);
+            if (Object.hasOwn(value, 'currentRects')) Object.assign(this.seatWindowServer.currentRects, structuredClone(value.currentRects));
+            if (Object.hasOwn(value, 'placements'))   Object.assign(this.seatWindowServer.placements,   structuredClone(value.placements));
+            if (Object.hasOwn(value, 'targets'))      Object.assign(this.seatWindowServer.targets,      structuredClone(value.targets));
+            if (Object.hasOwn(value, 'rows'))         this.seatWindowServer.rows         = structuredClone(value.rows);
+            if (Object.hasOwn(value, 'supported'))    this.seatWindowServer.supported    = Boolean(value.supported);
+            if (Object.hasOwn(value, 'degraded'))     this.seatWindowServer.degraded     = Boolean(value.degraded);
+            if (Object.hasOwn(value, 'reason'))       this.seatWindowServer.reason       = value.reason ?? null;
+            if (value.reloadRoster)                   this.owner.loadRoster()
         }
     }
 
@@ -477,16 +482,18 @@ class FleetLanding extends Base {
         const
             me     = this,
             server = {
-                adoptPlan  : structuredClone(config.adoptPlan ?? {}),
-                applyPlan  : structuredClone(config.applyPlan ?? {}),
-                degraded   : Boolean(config.degraded),
-                displays   : structuredClone(config.displays ?? []),
-                placements : structuredClone(config.seatPlacements ?? {}),
-                reason     : config.reason ?? null,
-                rows       : structuredClone(config.rows ?? []),
-                supported  : config.supported !== false,
-                targets    : structuredClone(config.seatTargets ?? {}),
-                unsupported: Boolean(config.unsupported)
+                adoptPlan   : structuredClone(config.adoptPlan ?? {}),
+                applyPlan   : structuredClone(config.applyPlan ?? {}),
+                clockMs     : Date.parse('2027-01-02T03:00:00.000Z'),
+                currentRects: structuredClone(config.currentRects ?? {}),
+                degraded    : Boolean(config.degraded),
+                displays    : structuredClone(config.displays ?? []),
+                placements  : structuredClone(config.seatPlacements ?? {}),
+                reason      : config.reason ?? null,
+                rows        : structuredClone(config.rows ?? []),
+                supported   : config.supported !== false,
+                targets     : structuredClone(config.seatTargets ?? {}),
+                unsupported : Boolean(config.unsupported)
             };
 
         me.seatWindowCalls  = [];
@@ -494,6 +501,21 @@ class FleetLanding extends Base {
 
         const
             desktopHarnesses = new Set(['antigravity', 'claude-desktop', 'codex-desktop']),
+            nextIso          = () => new Date((server.clockMs += 1000)).toISOString(),
+            wireDisplay      = display => ({
+                ...structuredClone(display),
+                displayId: display.displayId == null ? null : String(display.displayId)
+            }),
+            toDesktopRect    = (relRect, display) => {
+                const area   = display?.workArea ?? display?.bounds ?? {x: 0, y: 0, width: 1728, height: 1117},
+                      width  = Math.min(Math.round(relRect.width), area.width),
+                      height = Math.min(Math.round(relRect.height), area.height),
+                      x      = area.x + Math.max(0, Math.min(Math.round(relRect.x), area.width - width)),
+                      y      = area.y + Math.max(0, Math.min(Math.round(relRect.y), area.height - height));
+
+                return {x, y, width, height}
+            },
+            sameRect         = (a, b) => Boolean(a && b) && ['x', 'y', 'width', 'height'].every(key => Math.round(a[key]) === Math.round(b[key])),
             buildState       = agentId => {
                 const row = server.rows.find(entry => entry.id === agentId);
 
@@ -518,7 +540,7 @@ class FleetLanding extends Base {
                     supported      : server.supported,
                     ...(server.degraded ? {degraded: true} : {}),
                     ...(server.reason   ? {reason: server.reason} : {}),
-                    displays       : structuredClone(server.displays),
+                    displays       : server.displays.map(wireDisplay),
                     target         : structuredClone(server.targets[agentId] ?? null),
                     lastCaptured   : null,
                     windowPlacement: structuredClone(server.placements[agentId] ?? null)
@@ -565,6 +587,7 @@ class FleetLanding extends Base {
                     case 'adoptSeatWindowTarget': {
                         const
                             agentId = request.params?.agentId,
+                            row     = server.rows.find(entry => entry.id === agentId),
                             plan    = server.adoptPlan[agentId];
 
                         if (plan?.refused) {
@@ -576,9 +599,6 @@ class FleetLanding extends Base {
                             })
                         }
 
-                        const
-                            display = server.displays.find(d => d.displayUuid === plan?.displayUuid) ?? server.displays[0] ?? null;
-
                         if (!server.supported) {
                             return ok({
                                 status : 'unavailable',
@@ -587,6 +607,18 @@ class FleetLanding extends Base {
                                 target : structuredClone(server.targets[agentId] ?? null)
                             })
                         }
+
+                        if (row?.lifecycle?.state !== 'running') {
+                            return ok({
+                                status : 'refused',
+                                reason : 'The seat is not running.',
+                                agentId,
+                                target : structuredClone(server.targets[agentId] ?? null)
+                            })
+                        }
+
+                        const
+                            display = server.displays.find(d => d.displayUuid === plan?.displayUuid) ?? server.displays[0] ?? null;
 
                         if (!display) {
                             return ok({
@@ -597,11 +629,14 @@ class FleetLanding extends Base {
                             })
                         }
 
+                        const relRect = structuredClone(plan?.rect ?? {x: 80, y: 60, width: 1120, height: 780});
+
                         server.targets[agentId] = {
                             displayUuid: display.displayUuid,
-                            rect       : structuredClone(plan?.rect ?? {x: 80, y: 60, width: 1120, height: 780}),
-                            setAt      : plan?.setAt ?? '2027-01-02T03:00:00.000Z'
+                            rect       : relRect,
+                            setAt      : plan?.setAt ?? nextIso()
                         };
+                        server.currentRects[agentId] = toDesktopRect(relRect, display);
 
                         return ok({status: 'adopted', ...buildState(agentId)})
                     }
@@ -609,9 +644,10 @@ class FleetLanding extends Base {
                     case 'applySeatWindowTarget': {
                         const
                             agentId = request.params?.agentId,
+                            row     = server.rows.find(entry => entry.id === agentId),
                             target  = structuredClone(server.targets[agentId] ?? null),
                             plan    = server.applyPlan[agentId],
-                            nowIso  = '2027-01-02T03:05:00.000Z';
+                            nowIso  = nextIso();
 
                         if (!target) {
                             return ok({
@@ -623,6 +659,21 @@ class FleetLanding extends Base {
                                 rect       : null,
                                 at         : nowIso
                             })
+                        }
+
+                        if (row?.lifecycle?.state !== 'running') {
+                            const placement = {
+                                state      : 'refused',
+                                source     : 'target',
+                                reason     : 'The seat is not running.',
+                                displayUuid: target.displayUuid,
+                                rect       : null,
+                                at         : nowIso
+                            };
+
+                            server.placements[agentId] = placement;
+
+                            return ok({...placement, target})
                         }
 
                         if (plan?.refused) {
@@ -657,16 +708,21 @@ class FleetLanding extends Base {
                             return ok({...placement, target})
                         }
 
-                        const placement = {
-                            state      : 'applied',
-                            source     : 'target',
-                            reason     : null,
-                            displayUuid: target.displayUuid,
-                            rect       : structuredClone(target.rect),
-                            at         : nowIso
-                        };
+                        const
+                            desktopRect  = toDesktopRect(target.rect, matched),
+                            alreadyThere = plan?.alreadyThere === true
+                                || (plan?.alreadyThere !== false && sameRect(server.currentRects[agentId], desktopRect)),
+                            placement    = {
+                                state      : alreadyThere ? 'kept' : 'applied',
+                                source     : 'target',
+                                reason     : null,
+                                displayUuid: target.displayUuid,
+                                rect       : desktopRect,
+                                at         : nowIso
+                            };
 
-                        server.placements[agentId] = placement;
+                        server.currentRects[agentId] = desktopRect;
+                        server.placements[agentId]   = placement;
 
                         return ok({...placement, target})
                     }
@@ -674,11 +730,9 @@ class FleetLanding extends Base {
                     case 'setSeatWindowTarget': {
                         const agentId = request.params?.agentId;
 
-                        server.targets[agentId] = request.params?.target ? structuredClone(request.params.target) : null;
-
-                        if (!server.targets[agentId]) {
-                            server.placements[agentId] = null
-                        }
+                        server.targets[agentId] = request.params?.target
+                            ? {...structuredClone(request.params.target), setAt: nextIso()}
+                            : null;
 
                         return ok({status: 'accepted', ...buildState(agentId)})
                     }
