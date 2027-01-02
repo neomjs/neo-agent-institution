@@ -101,7 +101,7 @@ An agent asks a person before it acts, signs in through its vendor, and takes it
 
 **Its limit.** This is custody of a process, never ownership of a seat. It is no principal and no grant. `operatesSeat`, the assignment and transfer of a seat, the operator of a definition and the manual family acts refuse it. What the plane stores about a seat stays with the principal that operates it. The record names `local:<viewer>`, which is a display and no verified person.
 
-**The residual.** An agent that can read this computer's bearer can approve its own request. A seat is never given the bearer, but it stands in the environment of the server's process, where every program of the same user can read it; #1423 takes it out of there. What remains is the limit §2.3.1 already names: loopback is not same-user isolation.
+**The residual.** An agent has two ways to approve its own request. It can read this computer's bearer: a seat is never given it, but it stands in the environment of the server's process, where every program of the same user can read it; #1423 takes it out of there. And it can press the button: the cockpit joins a running Neural Link bridge (`useAiClient`), and an agent connected there calls what a click calls. That way opens with the first view that offers an answer (#1422). Whether the cockpit gets an origin of its own, away from that bridge, is open as `F0` in [D23934](https://github.com/orgs/neomjs/discussions/23934). What remains after both is the limit §2.3.1 already names: loopback is not same-user isolation.
 
 ### 2.4 The truth-rendering cockpit (the presence contract, recorded)
 
