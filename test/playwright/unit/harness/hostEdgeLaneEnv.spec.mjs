@@ -1,7 +1,9 @@
+import * as acorn                            from 'acorn';
 import {expect, test}                        from '@playwright/test';
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir}                                  from 'node:os';
 import path                                      from 'node:path';
+import {fileURLToPath}                           from 'node:url';
 import {resolveHostEdgeLmsLaneRecordEnv}         from '../../../../harness/brain.mjs';
 
 async function createStubBrainRoot(root, {omitLaneKey = false, omitLeaseModule = false} = {}) {
@@ -245,13 +247,84 @@ test.describe('harness host-edge model-lane record path forwarding', () => {
         }
     });
 
-    test('harness/main.mjs forwards planeBase into resolveHostEdgeLmsLaneRecordEnv without redefining directory or filename', async () => {
+    test('harness/main.mjs wires planeBase and returned hostEdgeLaneEnv into both Fleet start call sites without redefining directory or filename', async () => {
         const
-            mainSource  = await readFile(path.resolve('harness/main.mjs'), 'utf8'),
-            brainSource = await readFile(path.resolve('harness/brain.mjs'), 'utf8');
+            mainSource  = await readFile(fileURLToPath(new URL('../../../../harness/main.mjs', import.meta.url)), 'utf8'),
+            brainSource = await readFile(fileURLToPath(new URL('../../../../harness/brain.mjs', import.meta.url)), 'utf8'),
+            ast         = acorn.parse(mainSource, {ecmaVersion: 'latest', sourceType: 'module'}),
+            walk        = (node, visitor) => {
+                if (!node || typeof node !== 'object') return;
+                visitor(node);
+                for (const value of Object.values(node)) {
+                    if (Array.isArray(value)) value.forEach(item => walk(item, visitor));
+                    else if (value && typeof value === 'object' && 'type' in value) walk(value, visitor)
+                }
+            },
+            findProp    = (obj, key) => obj?.type === 'ObjectExpression'
+                ? obj.properties.find(p => p.type === 'Property' && (p.key?.name === key || p.key?.value === key)) ?? null
+                : null,
+            memberPath  = node => node?.type === 'MemberExpression' && !node.computed && node.object?.type === 'Identifier' && node.property?.type === 'Identifier'
+                ? `${node.object.name}.${node.property.name}`
+                : null;
 
-        expect(mainSource).toContain('resolveHostEdgeLmsLaneRecordEnv');
-        expect(mainSource).toMatch(/resolveHostEdgeLmsLaneRecordEnv\(\{[\s\S]*?planeBase\s*:\s*plan\.planeBase/);
+        const verifyFleetCallSite = (fnName, expectedPlaneBase) => {
+            const fnNode = ast.body.find(n => n.type === 'FunctionDeclaration' && n.id?.name === fnName);
+            expect(fnNode, `${fnName} declaration must exist in harness/main.mjs`).toBeTruthy();
+
+            const
+                bindings   = [],
+                fleetCalls = [];
+
+            walk(fnNode, node => {
+                if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+                    const resolverCalls = [];
+                    walk(node.init, inner => {
+                        if (inner.type === 'CallExpression' && inner.callee?.type === 'Identifier' && inner.callee.name === 'resolveHostEdgeLmsLaneRecordEnv') {
+                            resolverCalls.push(inner)
+                        }
+                    });
+                    if (resolverCalls.length > 0) {
+                        bindings.push({calls: resolverCalls, name: node.id.name})
+                    }
+                }
+                if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'startBrainChild') {
+                    const arg   = node.arguments[0],
+                          entry = findProp(arg, 'entry');
+                    if (entry?.value?.type === 'Identifier' && entry.value.name === 'FLEET_SERVER_ENTRY') {
+                        fleetCalls.push(arg)
+                    }
+                }
+            });
+
+            expect(bindings, `${fnName} must bind resolveHostEdgeLmsLaneRecordEnv() once`).toHaveLength(1);
+            expect(bindings[0].calls, `${fnName} must invoke resolveHostEdgeLmsLaneRecordEnv() once`).toHaveLength(1);
+
+            const
+                optionsArg    = bindings[0].calls[0].arguments[0],
+                planeBaseProp = findProp(optionsArg, 'planeBase'),
+                envProp       = findProp(optionsArg, 'env'),
+                homeDirProp   = findProp(optionsArg, 'homeDir'),
+                runtimeProp   = findProp(optionsArg, 'runtimeRoot');
+
+            expect(memberPath(planeBaseProp?.value), `${fnName} must forward planeBase: ${expectedPlaneBase}`).toBe(expectedPlaneBase);
+            expect(envProp, `${fnName} must forward env`).toBeTruthy();
+            expect(homeDirProp, `${fnName} must forward homeDir`).toBeTruthy();
+            expect(runtimeProp, `${fnName} must forward runtimeRoot`).toBeTruthy();
+
+            expect(fleetCalls, `${fnName} must start one FLEET_SERVER_ENTRY child`).toHaveLength(1);
+
+            const
+                childEnv     = findProp(fleetCalls[0], 'env')?.value,
+                spreadsBound = childEnv?.type === 'ObjectExpression' && childEnv.properties.some(
+                    p => p.type === 'SpreadElement' && p.argument?.type === 'Identifier' && p.argument.name === bindings[0].name
+                );
+
+            expect(spreadsBound, `${fnName} must spread ${bindings[0].name} into startBrainChild({entry: FLEET_SERVER_ENTRY}).env`).toBe(true)
+        };
+
+        verifyFleetCallSite('bootProductBrain', 'plan.planeBase');
+        verifyFleetCallSite('bootUiFleetTransport', 'uiPaths.fleetPlaneBase');
+
         expect(mainSource).not.toContain('lms-model-lanes.json');
         expect(brainSource).not.toContain('lms-model-lanes.json');
         expect(brainSource).not.toContain('Application Support');

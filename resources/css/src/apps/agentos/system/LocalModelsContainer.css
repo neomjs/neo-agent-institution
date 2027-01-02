@@ -151,7 +151,7 @@
         padding    : 4px 11px;
         white-space: nowrap;
 
-        &:hover:not(.neo-disabled) {
+        &:hover:not(.neo-disabled):not(.is-pending) {
             border-color: var(--fm-signal);
             background  : color-mix(in srgb, var(--fm-signal) 12%, var(--fm-panel-2));
         }

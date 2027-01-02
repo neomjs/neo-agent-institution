@@ -6,6 +6,9 @@ import ViewerTime                                    from './ViewerTime.mjs';
 const
     localTransportErrors = Object.freeze(new Set(Object.values(localErrors))),
     laneKeys             = Object.freeze(['embedding', 'chat']),
+    isLaneActive         = d => typeof d?.status === 'string' && d.status.trim() !== '' && d.status.trim() !== 'idle',
+    laneQueued           = d => Number.isInteger(d?.queued) && d.queued > 0 ? d.queued : 0,
+    laneLastUsed         = d => typeof d?.lastUsedTime === 'number' && Number.isFinite(d.lastUsedTime) && d.lastUsedTime > 0 ? d.lastUsedTime : null,
     notApplicableCopy    = 'Local model switches do not apply to this connection. They appear when the plane and its local models run on this machine.',
     operatorOnlyCopy     = 'Only an operator account can switch local models. Connect with an operator session to change them.',
     laneDefinitions      = Object.freeze({
@@ -43,7 +46,7 @@ const
  * @summary Pure normalization, formatting, and Fleet read helpers for System view's local model switches.
  *
  * Projects `getModelLaneState` and `setModelLaneState` answers into plain-language row descriptors,
- * paints hung loaded models in trouble styling, and scopes transient notices to the state they belong to.
+ * distinguishes active busy models from stalled ones across reads, and scopes transient notices to the state they belong to.
  *
  * @class AgentOS.util.ModelLanes
  * @extends Neo.core.Base
@@ -64,11 +67,11 @@ class ModelLanes extends Base {
 
     /**
      * @summary Builds the render-ready descriptor for one local model row from observed host state and pending intent.
-     * @param {Object} [data={}] Inputs `{lane, options, pending, readStatus, snapshot}`.
+     * @param {Object} [data={}] Inputs `{busyObserved, lane, options, pending, readStatus, snapshot}`.
      * @returns {Object} Render-ready lane descriptor.
      */
     static describeLane(data={}) {
-        let {lane, options = {}, pending = null, readStatus = null, snapshot = null} = data,
+        let {busyObserved = null, lane, options = {}, pending = null, readStatus = null, snapshot = null} = data,
             def       = laneDefinitions[lane] ?? {costLine: '', shortName: String(lane ?? ''), title: String(lane ?? '')},
             d         = snapshot?.applicable === true ? snapshot.lanes?.[lane] ?? null : null,
             broken    = snapshot?.brokenRecord === true,
@@ -78,7 +81,7 @@ class ModelLanes extends Base {
             modelText = typeof d?.model === 'string' && d.model.trim() ? d.model.trim() : null,
             row       = (statusKind, tone, statusText, {actionLabel = null, busy = false, statusTitle = baseTitle, targetEnabled = null} = {}) => ({
                 actionAriaLabel: actionLabel ? `${actionLabel} ${def.shortName} model` : null,
-                actionLabel, actionVisible: Boolean(actionLabel), busy, disabled: busy || broken || !actionLabel,
+                actionLabel, actionVisible: Boolean(actionLabel), busy, disabled: broken || !actionLabel,
                 modelText, statusKind, statusText, statusTitle, targetEnabled, tone
             });
 
@@ -95,22 +98,31 @@ class ModelLanes extends Base {
                 : row('off', 'is-off', offPart, {actionLabel: 'Turn on', targetEnabled: true})
         }
         if (d.loaded === true) {
-            let nowMs    = options.now instanceof Date ? options.now.getTime() : (options.now ?? Date.now()),
-                active   = typeof d.status === 'string' && d.status.trim() !== '' && d.status.trim() !== 'idle',
-                queued   = Number.isInteger(d.queued) && d.queued > 0 ? d.queued : 0,
-                lastUsed = typeof d.lastUsedTime === 'number' && Number.isFinite(d.lastUsedTime) && d.lastUsedTime > 0 ? ViewerTime.formatViewerTime(d.lastUsedTime, options) : null,
-                memPart  = mem ? ` · ${mem}` : '',
-                offBtn   = {actionLabel: 'Turn off', targetEnabled: false};
+            let nowMs        = options.now instanceof Date ? options.now.getTime() : (options.now ?? Date.now()),
+                active       = isLaneActive(d),
+                queued       = laneQueued(d),
+                lastUsedTime = laneLastUsed(d),
+                lastUsed     = lastUsedTime !== null ? ViewerTime.formatViewerTime(lastUsedTime, options) : null,
+                offBtn       = {actionLabel: 'Turn off', targetEnabled: false};
 
-            if (active && (!lastUsed || nowMs - d.lastUsedTime >= ModelLanes.stalledPromptMs)) {
-                let text = lastUsed
-                    ? `Loaded, no answer since ${lastUsed.text}${queued ? ` · ${queued} queued` : ''}${memPart}`
-                    : `Loaded, not answering${queued ? ` (${queued} queued)` : ''}${memPart}`;
-                return row('hung', 'is-bad', text, {...offBtn, statusTitle: lastUsed?.title ?? baseTitle})
+            if (active || queued > 0) {
+                let observedEnd = Number.isFinite(busyObserved?.seenAt) ? busyObserved.seenAt : nowMs,
+                    stalled     = Boolean(
+                        busyObserved &&
+                        busyObserved.lastUsedTime === lastUsedTime &&
+                        Number.isFinite(busyObserved.observedAt) &&
+                        observedEnd - busyObserved.observedAt >= ModelLanes.stalledPromptMs
+                    );
+
+                if (stalled) {
+                    let parts = ['Loaded, no answer for 5 min', ...(queued ? [`${queued} queued`] : []), ...(mem ? [mem] : [])];
+                    return row('hung', 'is-bad', parts.join(' · '), {...offBtn, statusTitle: lastUsed?.title ?? baseTitle})
+                }
+
+                let parts = ['Loaded, busy', ...(lastUsed ? [`last answer ${lastUsed.text}`] : []), ...(queued ? [`${queued} queued`] : []), ...(mem ? [mem] : [])];
+                return row('busy', 'is-warn', parts.join(' · '), {...offBtn, statusTitle: lastUsed?.title ?? baseTitle})
             }
-            return queued > 0
-                ? row('busy', 'is-warn', `Loaded, busy (${queued} queued)${memPart}`, offBtn)
-                : row('loaded', 'is-loaded', mem ? `Loaded · ${mem}` : 'Loaded', offBtn)
+            return row('loaded', 'is-loaded', mem ? `Loaded · ${mem}` : 'Loaded', offBtn)
         }
         return d.loaded === false
             ? row('on-idle', 'is-idle', 'On · not loaded, loads by itself on the next pass', {actionLabel: 'Turn off', targetEnabled: false})
@@ -131,7 +143,7 @@ class ModelLanes extends Base {
                 ? {kind: 'saved-on-demand', text: 'Turn-on was saved. The model loads by itself on the next pass.', tone: 'is-info'}
                 : {kind: 'late-change', text: 'Turn-on was saved, but the host has not confirmed the change yet. Asked again with the next snapshot.', tone: 'is-warn'}
         }
-        if (timedOut) return {kind: 'timeout', text: 'No answer from the host yet — nothing changed here. Asked again with the next snapshot.', tone: 'is-warn'};
+        if (timedOut) return {kind: 'timeout', text: 'No answer yet. The question may still be open.', tone: 'is-warn'};
         if (result?.status === 'not-confirmed') return {kind: 'not-confirmed', text: 'Not confirmed — nothing changed.', tone: 'is-info'};
         if (result?.status === 'busy') return {kind: 'busy', text: 'Another confirmation window is already open — finish that one first.', tone: 'is-info'};
         if (result?.status === 'confirmation-required') {
@@ -194,6 +206,29 @@ class ModelLanes extends Base {
         let rawLanes = Neo.isObject(raw.lanes) ? raw.lanes : {}, lanes = {};
         laneKeys.forEach(k => { lanes[k] = Neo.isObject(rawLanes[k]) && typeof rawLanes[k].enabled === 'boolean' ? rawLanes[k] : null });
         return {applicable: true, brokenRecord: raw.recordHealth?.status === 'broken' || raw.brokenRecord === true, lanes, lmsReachable: typeof raw.lmsReachable === 'boolean' ? raw.lmsReachable : null}
+    }
+
+    /**
+     * @summary Tracks per-lane continuous busy observation across reads, clearing on idle and resetting when `lastUsedTime` advances.
+     * @param {Object}      [observedByLane={}] Previous `{[lane]: {lastUsedTime, observedAt, seenAt}}` map.
+     * @param {Object|null} [snapshot=null]     Normalized host state.
+     * @param {Number|Date} [now=Date.now()]    Current timestamp (epoch ms or `Date`).
+     * @returns {Object} Next per-lane busy observation map.
+     */
+    static observeBusy(observedByLane={}, snapshot=null, now=Date.now()) {
+        if (snapshot?.applicable !== true) return {};
+        let nowMs = now instanceof Date ? now.getTime() : now,
+            next  = {};
+        laneKeys.forEach(lane => {
+            let d = snapshot.lanes?.[lane];
+            if (!d || d.enabled !== true || d.loaded !== true || (!isLaneActive(d) && laneQueued(d) === 0)) return;
+            let lastUsedTime = laneLastUsed(d),
+                prev         = observedByLane?.[lane];
+            next[lane] = prev && prev.lastUsedTime === lastUsedTime && Number.isFinite(prev.observedAt)
+                ? {lastUsedTime, observedAt: prev.observedAt, seenAt: nowMs}
+                : {lastUsedTime, observedAt: nowMs, seenAt: nowMs}
+        });
+        return next
     }
 
     /**

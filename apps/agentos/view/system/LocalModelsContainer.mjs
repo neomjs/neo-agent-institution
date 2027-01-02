@@ -11,7 +11,9 @@ const
  *
  * Reads live state from `getModelLaneState()` and submits changes through `setModelLaneState({lane, enabled})`
  * so Electron main owns the confirmation sheet. Notices expire as soon as observed host state moves on,
- * lost Fleet contact clears stale loaded rows and buttons immediately, and keyboard focus returns to the switch.
+ * late toggle replies after a local wait timeout trigger a fresh read, lost Fleet contact clears stale
+ * loaded rows and buttons immediately, and in-flight switches use `aria-disabled`/`aria-busy` so keyboard
+ * focus stays on the button natively without stealing focus.
  *
  * @class AgentOS.view.system.LocalModelsContainer
  * @extends Neo.container.Base
@@ -72,18 +74,24 @@ class LocalModelsContainer extends Container {
          * @reactive
          */
         modelLaneState_: null,
+        /**
+         * Optional injected wall-clock (epoch ms) for busy-duration tracking; `null` reads `Date.now()`.
+         * @member {Number|null} now=null
+         */
+        now: null,
         /** @member {Object} _vdom */
         _vdom: {tag: 'section', cn: []}
     }
 
-    activeBridge      = null
-    lastReadStatus    = null
-    noticesByLane     = {}
-    opGen             = 0
-    pendingByLane     = {}
-    restoreFocusLane  = null
-    timerId           = null
-    unsupportedServer = false
+    activeBridge       = null
+    busyObservedByLane = {}
+    lastReadStatus     = null
+    noticesByLane      = {}
+    opGen              = 0
+    pendingByLane      = {}
+    sessionGen         = 0
+    timerId            = null
+    unsupportedServer  = false
 
     /**
      * @summary Resets per-instance state and refreshes when System view switches bound profile.
@@ -105,12 +113,16 @@ class LocalModelsContainer extends Container {
      * @protected
      */
     afterSetModelLaneState(value, oldValue) {
-        oldValue !== undefined && this.isConstructed && this.applyState()
+        if (oldValue !== undefined && this.isConstructed) {
+            this.busyObservedByLane = ModelLanes.observeBusy(this.busyObservedByLane, ModelLanes.normalizeState(value), this.now ?? Date.now());
+            this.applyState()
+        }
     }
 
     /** @summary Projects observed host state, pending transitions, and state-scoped notices into child rows. */
     applyState() {
         let me = this, snapshot = ModelLanes.normalizeState(me.modelLaneState),
+            now = me.now ?? Date.now(),
             naBlock = me.getReference('not-applicable'), rowsBox = me.getReference('rows'),
             scopeEl = me.getReference('scope'), warningEl = me.getReference('record-warning'),
             notApp = snapshot?.applicable === false,
@@ -123,7 +135,7 @@ class LocalModelsContainer extends Container {
         if (notApp) {
             naBlock.set({hidden: false, text: ModelLanes.notApplicableCopy});
             rowsBox.hidden = warningEl.hidden = true;
-            me.set({noticesByLane: {}, restoreFocusLane: null});
+            me.set({busyObservedByLane: {}, noticesByLane: {}});
             return
         }
 
@@ -141,7 +153,7 @@ class LocalModelsContainer extends Container {
             }
             if (me.noticesByLane[lane]?.stateKey !== ModelLanes.laneStateKey(lane, snapshot)) delete me.noticesByLane[lane];
 
-            let d = ModelLanes.describeLane({lane, pending: me.pendingByLane[lane] ?? null, readStatus, snapshot}),
+            let d = ModelLanes.describeLane({busyObserved: me.busyObservedByLane[lane] ?? null, lane, options: {now}, pending: me.pendingByLane[lane] ?? null, readStatus, snapshot}),
                 row = ref('row'), statusEl = ref('status'), costEl = ref('cost'), noticeEl = ref('notice'), btn = ref('switch'),
                 notice = me.noticesByLane[lane] ?? null;
             if (!row || !statusEl || !costEl || !noticeEl || !btn) return;
@@ -153,17 +165,9 @@ class LocalModelsContainer extends Container {
             btn.set({ariaLabel: d.actionAriaLabel ?? null, disabled: d.disabled, hidden: !d.actionVisible, text: d.actionLabel ?? ''});
             btn.toggleCls('is-pending', d.busy);
             btn.changeVdomRootKey('aria-describedby', d.actionVisible ? `${statusEl.id} ${costEl.id}` : null);
+            btn.changeVdomRootKey('aria-disabled', d.busy ? 'true' : null);
             btn.changeVdomRootKey('aria-busy', d.busy ? 'true' : null);
-            noticeEl.set({cls: ['fm-local-model-notice', ...(notice?.tone ? [notice.tone] : [])], hidden: !notice, text: notice?.text ?? ''});
-
-            if (me.restoreFocusLane === lane) {
-                if (!d.actionVisible) me.restoreFocusLane = null;
-                else if (!d.disabled && !d.busy) {
-                    let focusNow = () => !me.isDestroyed && !btn.isDestroyed && !btn.disabled && !btn.hidden && Neo.main?.DomAccess?.focus && btn.focus({preventScroll: true});
-                    me.restoreFocusLane = null;
-                    btn.mounted ? btn.promiseUpdate().then(focusNow, () => {}) : focusNow()
-                }
-            }
+            noticeEl.set({cls: ['fm-local-model-notice', ...(notice?.tone ? [notice.tone] : [])], hidden: !notice, text: notice?.text ?? ''})
         })
     }
 
@@ -195,6 +199,7 @@ class LocalModelsContainer extends Container {
             let row = me.getReference(`lane-${lane}-row`), title = me.getReference(`lane-${lane}-title`);
             row && title?.id && row.changeVdomRootKey('aria-labelledby', title.id)
         });
+        me.busyObservedByLane = ModelLanes.observeBusy(me.busyObservedByLane, ModelLanes.normalizeState(me.modelLaneState), me.now ?? Date.now());
         me.applyState();
         typeof globalThis.AgentOS?.fleet?.registryBridge?.getModelLaneState === 'function' && me.refresh()
     }
@@ -269,10 +274,12 @@ class LocalModelsContainer extends Container {
         }
         let generation = ++me.opGen, read = await ModelLanes.readState(bridge);
         if (me.isDestroyed || generation !== me.opGen || bridge !== (globalThis.AgentOS?.fleet?.registryBridge ?? null)) return null;
-        me.set({lastReadStatus: read.ok ? 'ok' : read.reason, modelLaneState: read.ok ? read.snapshot : null, unsupportedServer: read.unsupported});
+        let snapshot = read.ok ? read.snapshot : null;
+        me.busyObservedByLane = ModelLanes.observeBusy(me.busyObservedByLane, snapshot, me.now ?? Date.now());
+        me.set({lastReadStatus: read.ok ? 'ok' : read.reason, modelLaneState: snapshot, unsupportedServer: read.unsupported});
         me.applyState();
         me.scheduleTimer();
-        return read.ok ? read.snapshot : null
+        return snapshot
     }
 
     /**
@@ -284,7 +291,8 @@ class LocalModelsContainer extends Container {
         let me = this;
         if (me.timerId !== null) { clearTimeout(me.timerId); me.timerId = null }
         me.opGen++;
-        me.set({lastReadStatus: readStatus, modelLaneState: null, noticesByLane: {}, pendingByLane: {}, restoreFocusLane: null, unsupportedServer: false})
+        me.sessionGen++;
+        me.set({busyObservedByLane: {}, lastReadStatus: readStatus, modelLaneState: null, noticesByLane: {}, pendingByLane: {}, unsupportedServer: false})
     }
 
     /** @summary Schedules or clears the single timer covering active write deadlines and settle polls. */
@@ -308,14 +316,16 @@ class LocalModelsContainer extends Container {
     async toggleLane(lane) {
         let me = this, snapshot = ModelLanes.normalizeState(me.modelLaneState),
             bridge = globalThis.AgentOS?.fleet?.registryBridge ?? null, live = me.getReference('live-region'),
-            current = snapshot?.applicable === true && !snapshot.brokenRecord && !me.pendingByLane[lane] ? ModelLanes.describeLane({lane, snapshot}) : null;
-        if (!current?.actionVisible || current.disabled || typeof current.targetEnabled !== 'boolean') return false;
+            current = snapshot?.applicable === true && !snapshot.brokenRecord && !me.pendingByLane[lane]
+                ? ModelLanes.describeLane({busyObserved: me.busyObservedByLane[lane] ?? null, lane, options: {now: me.now ?? Date.now()}, snapshot})
+                : null;
+        if (!current?.actionVisible || current.disabled || current.busy || typeof current.targetEnabled !== 'boolean') return false;
 
-        let targetEnabled = current.targetEnabled, generation = ++me.opGen,
+        let targetEnabled = current.targetEnabled, generation = ++me.opGen, sessionGen = me.sessionGen,
             result = null, error = null;
 
         delete me.noticesByLane[lane];
-        me.set({activeBridge: bridge, pendingByLane: {...me.pendingByLane, [lane]: {generation, phase: 'requesting', startedAt: Date.now(), targetEnabled}}, restoreFocusLane: lane});
+        me.set({activeBridge: bridge, pendingByLane: {...me.pendingByLane, [lane]: {generation, phase: 'requesting', startedAt: Date.now(), targetEnabled}}});
         me.applyState();
         me.scheduleTimer();
         if (live) live.text = `${targetEnabled ? 'Turning on' : 'Turning off'} ${ModelLanes.laneDefinitions[lane].shortName} model…`;
@@ -323,7 +333,22 @@ class LocalModelsContainer extends Container {
         if (typeof bridge?.setModelLaneState !== 'function') error = {fleetWireState: 'unsupported-method'};
         else { try { result = await bridge.setModelLaneState({enabled: targetEnabled, lane}) } catch (err) { error = err } }
 
-        if (me.isDestroyed || me.pendingByLane[lane]?.generation !== generation || bridge !== (globalThis.AgentOS?.fleet?.registryBridge ?? null)) return false;
+        if (me.isDestroyed || sessionGen !== me.sessionGen || bridge !== (globalThis.AgentOS?.fleet?.registryBridge ?? null)) return false;
+        if (me.pendingByLane[lane]?.generation !== generation) {
+            if (me.pendingByLane[lane]) return false;
+            if (me.noticesByLane[lane]?.kind === 'timeout') delete me.noticesByLane[lane];
+            let refreshed = await me.refresh();
+            if (!error && result?.ok === true && !me.isDestroyed && sessionGen === me.sessionGen && !me.pendingByLane[lane] && refreshed) {
+                if (ModelLanes.isTransitionSettled({lane, snapshot: refreshed, targetEnabled})) {
+                    if (live) live.text = `${ModelLanes.laneDefinitions[lane].shortName} model is now ${targetEnabled ? 'loaded' : 'off'}.`
+                } else {
+                    me.pendingByLane[lane] = {generation: ++me.opGen, phase: 'settling', startedAt: Date.now(), targetEnabled};
+                    me.applyState();
+                    me.scheduleTimer()
+                }
+            }
+            return Boolean(!error && result?.ok === true)
+        }
         delete me.pendingByLane[lane];
 
         if (error || result?.ok !== true) {

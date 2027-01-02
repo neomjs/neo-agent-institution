@@ -101,8 +101,10 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
         setBridge(origBridge)
     });
 
-    test('renders live GiB state, accurate Chat copy, hung model in danger tone, and clears Loaded + buttons when Fleet stops answering', async () => {
-        const view = makeView();
+    test('renders live GiB state, two-read busy vs stalled classification, and clears Loaded + buttons when Fleet stops answering', async () => {
+        const
+            t0   = Date.parse('2027-01-02T16:00:00Z'),
+            view = makeView({now: t0});
 
         try {
             // Without bridge: honest unknown with accurate copy and no live switches
@@ -113,14 +115,14 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
             expect(view.getReference('lane-embedding-switch').hidden).toBe(true);
             expect(view.getReference('lane-chat-switch').hidden).toBe(true);
 
-            // Real data with healthy embedding + hung chat model
+            // Rested model (lastUsedTime 10 min ago) receiving a new question -> busy in hint tone, NOT trouble
             let failRead = false;
             const snap   = makeLoadedSnapshot();
             snap.lanes.chat = {
                 ...snap.lanes.chat,
                 status      : 'processingPrompt',
                 queued      : 1,
-                lastUsedTime: Date.now() - 5 * 86_400_000
+                lastUsedTime: t0 - 10 * 60_000
             };
 
             setBridge({
@@ -133,13 +135,54 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
 
             expect(view.getReference('lane-embedding-status').text).toBe('Loaded · 1.2 GiB');
             expect(view.getReference('lane-embedding-row').cls).toContain('is-loaded');
-            expect(view.getReference('lane-chat-status').text).toContain('Loaded, no answer since');
+            expect(view.getReference('lane-chat-status').text).toContain('Loaded, busy · last answer');
+            expect(view.getReference('lane-chat-status').text).toContain('1 queued');
             expect(view.getReference('lane-chat-status').text).toContain('15.7 GiB');
-            expect(view.getReference('lane-chat-row').cls).toContain('is-bad');
+            expect(view.getReference('lane-chat-row').cls).toContain('is-warn');
+            expect(view.getReference('lane-chat-row').cls).not.toContain('is-bad');
             expect(view.getReference('lane-chat-row').cls).not.toContain('is-loaded');
             expect(view.getReference('lane-chat-switch').hidden).toBe(false);
             expect(view.getReference('lane-chat-switch').disabled).toBe(false);
             expect(view.getReference('lane-chat-switch').text).toBe('Turn off');
+
+            // Without a second read, merely advancing the clock does not mark the lane stalled
+            view.now = t0 + ModelLanes.stalledPromptMs;
+            view.applyState();
+            expect(view.getReference('lane-chat-row').cls).toContain('is-warn');
+            expect(view.getReference('lane-chat-row').cls).not.toContain('is-bad');
+
+            // Second read >= 5 min later with unchanged lastUsedTime -> trouble tone
+            await view.refresh();
+            expect(view.getReference('lane-chat-status').text).toBe('Loaded, no answer for 5 min · 1 queued · 15.7 GiB');
+            expect(view.getReference('lane-chat-row').cls).toContain('is-bad');
+            expect(view.getReference('lane-chat-row').cls).not.toContain('is-loaded');
+
+            // Advancing lastUsedTime while busy resets the 5-min clock back to busy in hint tone
+            view.now = t0 + ModelLanes.stalledPromptMs + 10_000;
+            snap.lanes.chat.lastUsedTime = view.now - 1_000;
+            await view.refresh();
+            expect(view.getReference('lane-chat-status').text).toContain('Loaded, busy · last answer');
+            expect(view.getReference('lane-chat-row').cls).toContain('is-warn');
+            expect(view.getReference('lane-chat-row').cls).not.toContain('is-bad');
+
+            // Freshly loaded model with no lastUsedTime on first question -> busy in hint tone without last answer
+            snap.lanes.chat = {
+                ...snap.lanes.chat,
+                status      : 'idle',
+                queued      : 0,
+                lastUsedTime: null
+            };
+            await view.refresh();
+            snap.lanes.chat = {
+                ...snap.lanes.chat,
+                status      : 'processingPrompt',
+                queued      : 1,
+                lastUsedTime: null
+            };
+            await view.refresh();
+            expect(view.getReference('lane-chat-status').text).toBe('Loaded, busy · 1 queued · 15.7 GiB');
+            expect(view.getReference('lane-chat-row').cls).toContain('is-warn');
+            expect(view.getReference('lane-chat-row').cls).not.toContain('is-bad');
 
             // When Fleet stops answering, Loaded clears immediately and live buttons disappear
             failRead = true;
@@ -164,7 +207,7 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
         }
     });
 
-    test('RA-1: clicking Turn off sends no confirmed flag, lets fleetCapability render Brain impact prompt in consentPrompt, and replays confirmed: true on approval', async () => {
+    test('clicking Turn off sends no confirmed flag, lets fleetCapability render Brain impact prompt in consentPrompt, and replays confirmed: true on approval', async () => {
         const
             renderedSheets = [],
             wireRequests   = [],
@@ -267,7 +310,7 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
         }
     });
 
-    test('RA-4: transient notices expire automatically as soon as host state changes (unloading -> Off since, and timeout -> actual flip)', async () => {
+    test('transient notices expire on state change and late confirmation replies trigger a fresh read', async () => {
         ModelLanes.pollMs   = 10;
         ModelLanes.settleMs = 30;
         ModelLanes.writeMs  = 30;
@@ -301,7 +344,7 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
             await expect.poll(() => view1.getReference('lane-chat-notice').text).toContain('still unloading the model');
             expect(view1.getReference('lane-chat-notice').hidden).toBe(false);
 
-            // Host finishes unloading -> "Off since today" arrives -> stale "still unloading" notice MUST vanish!
+            // Host finishes unloading -> "Off since today" arrives -> stale "still unloading" notice vanishes
             currentState.lanes.chat = {
                 ...currentState.lanes.chat,
                 loaded               : false,
@@ -317,23 +360,31 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
             view1.destroy()
         }
 
-        // Case 2: Write timeout ("nothing changed here") vanishes once host later reflects the change
-        let pollState = makeLoadedSnapshot();
+        // Case 2: Confirmation times out, then operator clicks "Change it" late -> fresh read updates row and clears notice
+        let pollState = makeLoadedSnapshot(),
+            readCount = 0;
+        const lateYesGate = createDeferred();
+
         setBridge({
-            getModelLaneState: async () => structuredClone(pollState),
-            setModelLaneState: () => new Promise(() => {})
+            getModelLaneState: async () => {
+                readCount++;
+                return structuredClone(pollState)
+            },
+            setModelLaneState: () => lateYesGate.promise
         });
 
         const view2 = makeView();
 
         try {
             await expect.poll(() => view2.getReference('lane-chat-status').text).toBe('Loaded · 15.7 GiB');
-            view2.toggleLane('chat');
+            const togglePromise = view2.toggleLane('chat');
 
-            await expect.poll(() => view2.getReference('lane-chat-switch').disabled).toBe(false);
-            expect(view2.getReference('lane-chat-notice').text).toBe('No answer from the host yet — nothing changed here. Asked again with the next snapshot.');
+            await expect.poll(() => view2.getReference('lane-chat-notice').text).toBe('No answer yet. The question may still be open.');
+            expect(view2.getReference('lane-chat-switch').getVdomRoot()['aria-busy']).toBeUndefined();
+            expect(view2.getReference('lane-chat-switch').getVdomRoot()['aria-disabled']).toBeUndefined();
 
-            // Confirmation happened right after the timeout -> next poll shows model is now Off -> stale notice vanishes!
+            // Wait for any timeout-triggered refresh to settle, then deliver the late confirmation
+            const readsBeforeLateReply = readCount;
             pollState.lanes.chat = {
                 ...pollState.lanes.chat,
                 enabled    : false,
@@ -341,17 +392,54 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
                 loaded     : false,
                 memoryBytes: 0
             };
-            await view2.refresh();
+            lateYesGate.resolve({ok: true, status: 'ok', changed: true, ...structuredClone(pollState)});
+            const outcome = await togglePromise;
 
+            expect(outcome).toBe(true);
+            expect(readCount).toBeGreaterThan(readsBeforeLateReply);
             expect(view2.getReference('lane-chat-status').text).toContain('Off since today');
+            expect(view2.getReference('lane-chat-switch').text).toBe('Turn on');
             expect(view2.getReference('lane-chat-notice').hidden).toBe(true);
             expect(view2.getReference('lane-chat-notice').text).toBe('')
         } finally {
             view2.destroy()
         }
+
+        // Case 3: Confirmation times out, then operator cancels late -> fresh read runs and clears the timeout notice
+        let cancelState   = makeLoadedSnapshot(),
+            cancelReads   = 0;
+        const lateNoGate  = createDeferred();
+
+        setBridge({
+            getModelLaneState: async () => {
+                cancelReads++;
+                return structuredClone(cancelState)
+            },
+            setModelLaneState: () => lateNoGate.promise
+        });
+
+        const view3 = makeView();
+
+        try {
+            await expect.poll(() => view3.getReference('lane-chat-status').text).toBe('Loaded · 15.7 GiB');
+            const togglePromise = view3.toggleLane('chat');
+
+            await expect.poll(() => view3.getReference('lane-chat-notice').text).toBe('No answer yet. The question may still be open.');
+            const readsBeforeCancel = cancelReads;
+            lateNoGate.resolve({ok: false, status: 'not-confirmed'});
+            const outcome = await togglePromise;
+
+            expect(outcome).toBe(false);
+            expect(cancelReads).toBeGreaterThan(readsBeforeCancel);
+            expect(view3.getReference('lane-chat-status').text).toBe('Loaded · 15.7 GiB');
+            expect(view3.getReference('lane-chat-notice').hidden).toBe(true);
+            expect(view3.getReference('lane-chat-notice').text).toBe('')
+        } finally {
+            view3.destroy()
+        }
     });
 
-    test('RA-5: brokenRecord preserves disabled AND neo-disabled across repeated paints, and keyboard focus restores after switch finishes', async () => {
+    test('brokenRecord keeps native disabled, while in-flight toggles use aria-disabled/aria-busy without disabling or pulling focus', async () => {
         const view = makeView({modelLaneState: makeLoadedSnapshot()});
 
         try {
@@ -369,7 +457,7 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
             expect(embBtn.getVdomRoot().disabled).toBe(true);
             expect(chatBtn.getVdomRoot().disabled).toBe(true);
 
-            // Second paint with brokenRecord STILL true (next poll): neo-disabled MUST NOT be stripped!
+            // Second paint with brokenRecord STILL true (next poll): neo-disabled MUST NOT be stripped
             view.modelLaneState = makeLoadedSnapshot({brokenRecord: true, recordHealth: {status: 'broken', error: 'bad json'}});
             expect(embBtn.disabled).toBe(true);
             expect(chatBtn.disabled).toBe(true);
@@ -380,28 +468,42 @@ test.describe('AgentOS.view.system.LocalModelsContainer — local embedding & ch
             expect(embBtn.getVdomRoot().disabled).toBe(true);
             expect(chatBtn.getVdomRoot().disabled).toBe(true);
 
-            // Focus restoration when switch re-enables after not-confirmed
+            // In-flight toggle keeps button enabled with aria-disabled/aria-busy, ignores second press, and never pulls focus
             const
                 gate       = createDeferred(),
                 focusCalls = [];
+            let setCalls   = 0;
 
             Neo.main = {DomAccess: {focus: () => {}}};
             embBtn.focus = opts => focusCalls.push(opts);
             setBridge({
                 getModelLaneState: async () => makeLoadedSnapshot(),
-                setModelLaneState: async () => gate.promise
+                setModelLaneState: async () => {
+                    setCalls++;
+                    return gate.promise
+                }
             });
 
             await view.refresh();
             const togglePromise = view.toggleLane('embedding');
-            expect(embBtn.disabled).toBe(true);
-            expect(focusCalls).toHaveLength(0);
+            expect(embBtn.disabled).toBe(false);
+            expect(embBtn.getVdomRoot().disabled).toBeUndefined();
+            expect(embBtn.getVdomRoot()['aria-disabled']).toBe('true');
+            expect(embBtn.getVdomRoot()['aria-busy']).toBe('true');
+            expect(embBtn.cls).toContain('is-pending');
+
+            // Second activation while in flight is ignored cleanly
+            expect(await view.toggleLane('embedding')).toBe(false);
+            expect(setCalls).toBe(1);
 
             gate.resolve({ok: false, status: 'not-confirmed'});
             await togglePromise;
 
-            await expect.poll(() => focusCalls.length).toBe(1);
-            expect(focusCalls[0]).toEqual({preventScroll: true});
+            expect(embBtn.disabled).toBe(false);
+            expect(embBtn.getVdomRoot()['aria-disabled']).toBeUndefined();
+            expect(embBtn.getVdomRoot()['aria-busy']).toBeUndefined();
+            expect(embBtn.cls).not.toContain('is-pending');
+            expect(focusCalls).toHaveLength(0);
             expect(view.getReference('lane-embedding-notice').text).toBe('Not confirmed — nothing changed.')
         } finally {
             delete Neo.main;

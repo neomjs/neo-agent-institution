@@ -66,7 +66,7 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
         expect(normalized.lanes.chat).toMatchObject({enabled: false, loaded: false, since: '2027-01-01T14:30:00Z'})
     });
 
-    test('describeLane formats GiB via SetupAsks, uses accurate Chat/reload copy, and renders hung models in trouble tone', () => {
+    test('describeLane formats GiB via SetupAsks, distinguishes busy vs stalled across reads, and leaves in-flight switches enabled', () => {
         const
             opts     = {locale: 'en-GB', now: fixedNow, timeZone: 'UTC'},
             snapshot = ModelLanes.normalizeState({
@@ -96,11 +96,10 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
             tone           : 'is-loaded'
         });
 
-        // Hung loaded model with stale lastUsedTime (e.g. stuck since 28 Dec) renders in danger tone (NEVER green!)
-        const hungSinceDate = ModelLanes.describeLane({
-            lane    : 'chat',
-            options : opts,
-            snapshot: ModelLanes.normalizeState({
+        // Rested model (lastUsedTime 10 min ago) receiving a new question -> busy in hint tone, NOT trouble
+        const
+            restedLastUsed = fixedNow - 10 * 60_000,
+            restedBusySnap = ModelLanes.normalizeState({
                 applicable  : true,
                 lmsReachable: true,
                 lanes       : {
@@ -112,29 +111,52 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
                         model       : 'google/gemma-4-26b-a4b',
                         status      : 'processingPrompt',
                         queued      : 1,
-                        lastUsedTime: Date.parse('2026-12-28T14:30:00Z')
+                        lastUsedTime: restedLastUsed
                     }
                 }
-            })
-        });
-        expect(hungSinceDate).toMatchObject({
+            }),
+            observedFirst = ModelLanes.observeBusy({}, restedBusySnap, fixedNow),
+            restedFirst   = ModelLanes.describeLane({
+                busyObserved: observedFirst.chat,
+                lane        : 'chat',
+                options     : opts,
+                snapshot    : restedBusySnap
+            });
+
+        expect(restedFirst).toMatchObject({
             actionLabel  : 'Turn off',
             actionVisible: true,
             disabled     : false,
-            statusKind   : 'hung',
-            statusTitle  : '2026-12-28T14:30:00.000Z',
+            statusKind   : 'busy',
+            statusText   : 'Loaded, busy · last answer 15:50 · 1 queued · 15.7 GiB',
+            statusTitle  : '2027-01-02T15:50:00.000Z',
             targetEnabled: false,
-            tone         : 'is-bad'
+            tone         : 'is-warn'
         });
-        expect(hungSinceDate.statusText).toContain('Loaded, no answer since 28 Dec 14:30');
-        expect(hungSinceDate.statusText).toContain('1 queued');
-        expect(hungSinceDate.statusText).toContain('15.7 GiB');
 
-        // Hung loaded model with null lastUsedTime renders in danger tone with live Turn off
-        const hungNeverAnswered = ModelLanes.describeLane({
-            lane    : 'chat',
-            options : opts,
-            snapshot: ModelLanes.normalizeState({
+        // Same rested model with 0 queued omits queued segment cleanly
+        const restedBusyNoQueue = ModelLanes.describeLane({
+            busyObserved: observedFirst.chat,
+            lane        : 'chat',
+            options     : opts,
+            snapshot    : ModelLanes.normalizeState({
+                applicable  : true,
+                lmsReachable: true,
+                lanes       : {
+                    embedding: {enabled: true, loaded: true, status: 'idle'},
+                    chat     : {enabled: true, loaded: true, memoryBytes: Math.round(15.7 * 1024 ** 3), status: 'processingPrompt', queued: 0, lastUsedTime: restedLastUsed}
+                }
+            })
+        });
+        expect(restedBusyNoQueue).toMatchObject({
+            statusKind: 'busy',
+            statusText: 'Loaded, busy · last answer 15:50 · 15.7 GiB',
+            tone      : 'is-warn'
+        });
+
+        // Freshly loaded model with no lastUsedTime on first question -> busy in hint tone, omitting last answer
+        const
+            freshBusySnap = ModelLanes.normalizeState({
                 applicable  : true,
                 lmsReachable: true,
                 lanes       : {
@@ -148,30 +170,116 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
                         lastUsedTime: null
                     }
                 }
-            })
+            }),
+            observedFresh = ModelLanes.observeBusy({}, freshBusySnap, fixedNow),
+            freshBusy     = ModelLanes.describeLane({
+                busyObserved: observedFresh.chat,
+                lane        : 'chat',
+                options     : opts,
+                snapshot    : freshBusySnap
+            });
+
+        expect(freshBusy).toMatchObject({
+            actionLabel  : 'Turn off',
+            actionVisible: true,
+            disabled     : false,
+            statusKind   : 'busy',
+            statusText   : 'Loaded, busy · 1 queued · 15.7 GiB',
+            tone         : 'is-warn'
         });
-        expect(hungNeverAnswered).toMatchObject({
+        expect(freshBusy.statusText).not.toContain('last answer');
+
+        // Unchanged lastUsedTime remaining busy just under 5 min stays busy; at >= 5 min becomes trouble
+        const
+            underFiveMin     = fixedNow + ModelLanes.stalledPromptMs - 1,
+            atFiveMin        = fixedNow + ModelLanes.stalledPromptMs,
+            observedUnder    = ModelLanes.observeBusy(observedFirst, restedBusySnap, underFiveMin),
+            stillBusy        = ModelLanes.describeLane({
+                busyObserved: observedUnder.chat,
+                lane        : 'chat',
+                options     : {...opts, now: underFiveMin},
+                snapshot    : restedBusySnap
+            }),
+            observedStalled  = ModelLanes.observeBusy(observedUnder, restedBusySnap, atFiveMin),
+            stalledDesc      = ModelLanes.describeLane({
+                busyObserved: observedStalled.chat,
+                lane        : 'chat',
+                options     : {...opts, now: atFiveMin},
+                snapshot    : restedBusySnap
+            }),
+            observedNullHung = ModelLanes.observeBusy(observedFresh, freshBusySnap, atFiveMin),
+            nullHungDesc     = ModelLanes.describeLane({
+                busyObserved: observedNullHung.chat,
+                lane        : 'chat',
+                options     : {...opts, now: atFiveMin},
+                snapshot    : freshBusySnap
+            });
+
+        expect(stillBusy).toMatchObject({statusKind: 'busy', tone: 'is-warn'});
+        expect(stalledDesc).toMatchObject({
             actionLabel  : 'Turn off',
             actionVisible: true,
             disabled     : false,
             statusKind   : 'hung',
-            statusText   : 'Loaded, not answering (1 queued) · 15.7 GiB',
+            statusText   : 'Loaded, no answer for 5 min · 1 queued · 15.7 GiB',
+            statusTitle  : '2027-01-02T15:50:00.000Z',
+            targetEnabled: false,
             tone         : 'is-bad'
         });
+        expect(nullHungDesc).toMatchObject({
+            statusKind: 'hung',
+            statusText: 'Loaded, no answer for 5 min · 1 queued · 15.7 GiB',
+            tone      : 'is-bad'
+        });
 
-        // Quiet idle model with old lastUsedTime stays green (idle is NOT hung!)
-        const quietIdle = ModelLanes.describeLane({
-            lane    : 'chat',
-            options : opts,
-            snapshot: ModelLanes.normalizeState({
+        // Advancing lastUsedTime while still busy resets the 5-min clock back to busy in hint tone
+        const
+            afterAdvance     = atFiveMin + 10_000,
+            advancedLastUsed = atFiveMin + 9_000,
+            advancedBusySnap = ModelLanes.normalizeState({
+                applicable  : true,
+                lmsReachable: true,
+                lanes       : {
+                    embedding: {enabled: true, loaded: true, status: 'idle'},
+                    chat     : {
+                        enabled     : true,
+                        loaded      : true,
+                        memoryBytes : Math.round(15.7 * 1024 ** 3),
+                        status      : 'processingPrompt',
+                        queued      : 1,
+                        lastUsedTime: advancedLastUsed
+                    }
+                }
+            }),
+            observedReset = ModelLanes.observeBusy(observedStalled, advancedBusySnap, afterAdvance),
+            resetDesc     = ModelLanes.describeLane({
+                busyObserved: observedReset.chat,
+                lane        : 'chat',
+                options     : {...opts, now: afterAdvance},
+                snapshot    : advancedBusySnap
+            });
+
+        expect(observedReset.chat).toEqual({lastUsedTime: advancedLastUsed, observedAt: afterAdvance, seenAt: afterAdvance});
+        expect(resetDesc).toMatchObject({
+            statusKind: 'busy',
+            statusText: 'Loaded, busy · last answer 16:05 · 1 queued · 15.7 GiB',
+            tone      : 'is-warn'
+        });
+
+        // Returning to idle clears the busy observation so the next question starts fresh
+        const
+            idleSnap     = ModelLanes.normalizeState({
                 applicable  : true,
                 lmsReachable: true,
                 lanes       : {
                     embedding: {enabled: true, loaded: true, status: 'idle'},
                     chat     : {enabled: true, loaded: true, memoryBytes: Math.round(15.7 * 1024 ** 3), status: 'idle', queued: 0, lastUsedTime: Date.parse('2026-12-28T14:30:00Z')}
                 }
-            })
-        });
+            }),
+            clearedObs   = ModelLanes.observeBusy(observedReset, idleSnap, afterAdvance + 1_000),
+            quietIdle    = ModelLanes.describeLane({lane: 'chat', options: opts, snapshot: idleSnap});
+
+        expect(clearedObs.chat).toBeUndefined();
         expect(quietIdle).toMatchObject({statusKind: 'loaded', statusText: 'Loaded · 15.7 GiB', tone: 'is-loaded'});
 
         // Off since yesterday
@@ -204,11 +312,11 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
             tone       : 'is-idle'
         });
 
-        // Pending request & unloading host
+        // Pending request & unloading host stay busy without setting native disabled (brokenRecord alone disables)
         expect(ModelLanes.describeLane({lane: 'embedding', options: opts, pending: {phase: 'requesting', targetEnabled: false}, snapshot})).toMatchObject({
             actionLabel: 'Turning off…',
             busy       : true,
-            disabled   : true,
+            disabled   : false,
             statusKind : 'unloading',
             tone       : 'is-pending'
         });
@@ -228,11 +336,27 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
         expect(unloadingHost).toMatchObject({
             actionLabel: 'Unloading…',
             busy       : true,
-            disabled   : true,
+            disabled   : false,
             statusKind : 'unloading',
             statusText : 'Unloading… · 15.8 GiB',
             tone       : 'is-pending'
         });
+
+        // Broken record disables the button
+        const brokenDesc = ModelLanes.describeLane({
+            lane    : 'embedding',
+            options : opts,
+            snapshot: ModelLanes.normalizeState({
+                applicable  : true,
+                brokenRecord: true,
+                lmsReachable: true,
+                lanes       : {
+                    embedding: {enabled: true, loaded: true, memoryBytes: 1024 ** 3, status: 'idle'},
+                    chat     : {enabled: true, loaded: true, memoryBytes: 1024 ** 3, status: 'idle'}
+                }
+            })
+        });
+        expect(brokenDesc).toMatchObject({actionVisible: true, busy: false, disabled: true});
 
         // Unknown variants
         expect(ModelLanes.describeLane({lane: 'embedding', options: opts, snapshot: null})).toMatchObject({
@@ -267,7 +391,7 @@ test.describe('AgentOS.util.ModelLanes — normalization, hung-model detection, 
         expect(ModelLanes.describeWriteOutcome({result: {ok: false, status: 'refused', code: 'seat-credential-refused'}}).text).toContain('operator');
         expect(ModelLanes.describeWriteOutcome({error: {fleetWireState: 'unsupported-method'}}).text).toContain('does not support');
         expect(ModelLanes.describeWriteOutcome({error: {fleetConnectionState: 'unreachable'}}).text).toContain('unreachable');
-        expect(ModelLanes.describeWriteOutcome({timedOut: true}).text).toBe('No answer from the host yet — nothing changed here. Asked again with the next snapshot.');
+        expect(ModelLanes.describeWriteOutcome({timedOut: true}).text).toBe('No answer yet. The question may still be open.');
         expect(ModelLanes.describeWriteOutcome({laneData: {enabled: true}, settleExpired: true, targetEnabled: true}).text)
             .toBe('Turn-on was saved. The model loads by itself on the next pass.');
 

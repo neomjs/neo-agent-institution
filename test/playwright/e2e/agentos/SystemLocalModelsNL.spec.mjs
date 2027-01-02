@@ -224,20 +224,45 @@ test.describe('System keeper-view — local embedding & chat model switches', ()
                 sectionHeight: document.querySelector('.fm-local-models').getBoundingClientRect().height
             }));
 
-            // Hung chat model renders in danger styling (is-bad, NOT green) with Turn off still live
+            // Two-read busy -> stalled classification: first busy read on a rested model stays in hint tone
+            const panelId = await refreshLocalModels(app),
+                  t0      = Date.parse('2027-01-02T16:00:00Z');
+
+            await app.setProperties(panelId, {now: t0});
             fleet.controller.state.lanes.chat = {
                 ...fleet.controller.state.lanes.chat,
                 status      : 'processingPrompt',
                 queued      : 1,
-                lastUsedTime: Date.now() - 5 * 86_400_000
+                lastUsedTime: t0 - 10 * 60_000
             };
+            await refreshLocalModels(app);
+            await expect(chatRow).toHaveClass(/\bis-warn\b/);
+            await expect(chatRow).not.toHaveClass(/\bis-bad\b/);
+            await expect(chatRow).not.toHaveClass(/\bis-loaded\b/);
+            await expect(chatRow).toContainText('Loaded, busy · last answer');
+            await expect(chatButton).toBeEnabled();
+
+            // Same lastUsedTime still busy 5 min later -> trouble styling (is-bad) with Turn off still live
+            await app.setProperties(panelId, {now: t0 + 300_000});
             await refreshLocalModels(app);
             await expect(chatRow).toHaveClass(/\bis-bad\b/);
             await expect(chatRow).not.toHaveClass(/\bis-loaded\b/);
-            await expect(chatRow).toContainText('Loaded, no answer since');
+            await expect(chatRow).toContainText('Loaded, no answer for 5 min');
             await expect(chatButton).toBeEnabled();
 
-            // Restore healthy idle before toggle flow
+            // Advancing lastUsedTime while busy resets the clock back to busy in hint tone
+            await app.setProperties(panelId, {now: t0 + 310_000});
+            fleet.controller.state.lanes.chat = {
+                ...fleet.controller.state.lanes.chat,
+                lastUsedTime: t0 + 309_000
+            };
+            await refreshLocalModels(app);
+            await expect(chatRow).toHaveClass(/\bis-warn\b/);
+            await expect(chatRow).not.toHaveClass(/\bis-bad\b/);
+            await expect(chatRow).toContainText('Loaded, busy · last answer');
+
+            // Restore live clock and healthy idle before toggle flow
+            await app.setProperties(panelId, {now: null});
             fleet.controller.state.lanes.chat = {
                 ...fleet.controller.state.lanes.chat,
                 status      : 'idle',
@@ -260,16 +285,39 @@ test.describe('System keeper-view — local embedding & chat model switches', ()
             fleet.controller.state.recordHealth = {status: 'ok', error: null};
             await refreshLocalModels(app);
 
-            // Keyboard Enter -> not-confirmed restores focus to the button (never stranded on document.body!)
-            fleet.controller.nextSetHandler = async () => fleetE2ESuccess({ok: false, status: 'not-confirmed'});
+            // Keyboard Enter keeps focus on the button while in flight (aria-disabled/aria-busy, never native disabled)
+            // and ignores a second Enter cleanly
+            let releaseEmb;
+            const embGate         = new Promise(resolve => { releaseEmb = resolve }),
+                  setCountBefore  = fleet.requests.filter(r => r.method === 'setModelLaneState').length;
+
+            fleet.controller.nextSetHandler = async () => {
+                await embGate;
+                return fleetE2ESuccess({ok: false, status: 'not-confirmed'})
+            };
             await embButton.focus();
             await expect(embButton).toBeFocused();
             await page.keyboard.press('Enter');
+
+            const embSwitch = embRow.locator('.fm-local-model-switch');
+            await expect(embSwitch).toHaveText('Turning off…');
+            await expect(embSwitch).toHaveJSProperty('disabled', false);
+            await expect(embSwitch).toHaveAttribute('aria-disabled', 'true');
+            await expect(embSwitch).toHaveAttribute('aria-busy', 'true');
+            await expect(embSwitch).toBeFocused();
+
+            // Second Enter while in flight is ignored
+            await page.keyboard.press('Enter');
+            expect(fleet.requests.filter(r => r.method === 'setModelLaneState')).toHaveLength(setCountBefore + 1);
+
+            releaseEmb();
             await expect(embRow.locator('.fm-local-model-notice')).toHaveText('Not confirmed — nothing changed.');
             await expect(embButton).toBeEnabled();
+            await expect(embButton).not.toHaveAttribute('aria-disabled', 'true');
+            await expect(embButton).not.toHaveAttribute('aria-busy', 'true');
             await expect(embButton).toBeFocused();
 
-            // Keyboard Enter on Chat -> Turning off -> Unloading -> Off since yesterday -> focus returns to Turn on button!
+            // Keyboard Enter on Chat -> tab away while in flight -> reply settling MUST NOT yank focus back
             let releaseUnload;
             const unloadGate = new Promise(resolve => { releaseUnload = resolve });
 
@@ -296,8 +344,16 @@ test.describe('System keeper-view — local embedding & chat model switches', ()
             await expect(chatButton).toBeFocused();
             await page.keyboard.press('Enter');
 
+            const chatSwitch = chatRow.locator('.fm-local-model-switch');
             await expect(chatRow).toContainText('Turning off…');
-            await expect(chatRow.locator('.fm-local-model-switch')).toBeDisabled();
+            await expect(chatSwitch).toHaveJSProperty('disabled', false);
+            await expect(chatSwitch).toHaveAttribute('aria-disabled', 'true');
+            await expect(chatSwitch).toHaveAttribute('aria-busy', 'true');
+            await expect(chatSwitch).toBeFocused();
+
+            // Move focus elsewhere while the toggle is in flight
+            await embButton.focus();
+            await expect(embButton).toBeFocused();
 
             releaseUnload();
             await expect(chatRow).toContainText('Unloading… · 15.7 GiB');
@@ -312,7 +368,9 @@ test.describe('System keeper-view — local embedding & chat model switches', ()
             const turnOnChatBtn = chatRow.getByRole('button', {name: 'Turn on Chat model'});
             await expect(chatRow).toContainText('Off since yesterday,');
             await expect(turnOnChatBtn).toBeEnabled();
-            await expect(turnOnChatBtn).toBeFocused();
+            await expect(turnOnChatBtn).not.toHaveAttribute('aria-disabled', 'true');
+            await expect(turnOnChatBtn).not.toHaveAttribute('aria-busy', 'true');
+            await expect(embButton).toBeFocused();
             await expect(section.locator('.fm-sr-only')).toHaveText('Chat model is now off.');
 
             // Reload page — persisted off state survives restart
