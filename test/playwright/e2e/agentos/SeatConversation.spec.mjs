@@ -805,8 +805,15 @@ test.describe('AgentOS Fleet Cockpit — Seat Conversation Pane', () => {
             const isInert = await planRow.getAttribute('inert');
 
             if (isInert === null) break;
+
+            const prevRowId = await page.evaluate(() => document.activeElement?.id ?? null);
+
             await page.keyboard.press('ArrowUp');
-            await page.waitForTimeout(40)
+            await expect.poll(() => page.evaluate(prevId => {
+                const el = document.activeElement;
+
+                return Boolean(el?.classList?.contains('neo-chat-message-row') && el.id && el.id !== prevId)
+            }, prevRowId), {timeout: 3000}).toBe(true)
         }
 
         await expect(planRow).not.toHaveAttribute('inert', /.*/);
