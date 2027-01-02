@@ -45,7 +45,7 @@ apps/agentos/config/deploymentServiceLabels.mjs
     ca835ee2fed7789f7f49c7ba7e3f34acd3570a44
 
 apps/agentos/fleet/SeatEventReducer.mjs
-    781b7c366b8b14b8615df3da6b8fca04df5c3282
+    a31cb6c402d15a7ee2c2d8f49a8d7ef08bf04ddb
 
 apps/agentos/fleet/connectionProfiles.mjs
     1406bca1c43d6c0c944b6b80a18042dff988ea99
@@ -369,7 +369,7 @@ apps/agentos/util/RosterRow.mjs
     4c989bd0cadd8d5abbc8e5a1789abbe9a4e107dc
 
 apps/agentos/util/SeatConversationHistory.mjs
-    c4415d0e8f1a5b30269daf07d0a2a2ce8a6ac969
+    08b2ecab13e68de0962987fbc481992b349df8a7
 
 apps/agentos/util/SeatConversationStream.mjs
     a444202788cec09445e19a43ba3335b58b47c201
@@ -399,7 +399,7 @@ apps/agentos/util/SeatSleep.mjs
     9903d8ddc9331df58311b972e11bbc6246a3a4e6
 
 apps/agentos/util/SeatStoppedStatus.mjs
-    bef55162a64d99202f3c0d016c89815030de73b9
+    c0047cd2bbd1b9b057e9a463209eca865fd3553f
 
 apps/agentos/util/SeatStreamReconciler.mjs
     4a862659825ae334dcce56a8edbe981fb5d05398
@@ -510,7 +510,7 @@ apps/agentos/view/fleet/conversation/Container.mjs
     2851fa4638d33cb35b51a4406ae1389b17f1f48a
 
 apps/agentos/view/fleet/conversation/Controller.mjs
-    37b8fc7ec4c3621d6dff633c74b6408602965316
+    de6a602aa8caa381422a3214e8fb8e4e3166f879
 
 apps/agentos/view/fleet/conversation/Interrupt.mjs
     a5552af60226edbe92a6fc7dda12b7c10ba267d5
