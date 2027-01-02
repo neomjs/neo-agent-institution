@@ -37,6 +37,9 @@ test.describe('harness content policy', () => {
         const files = [
             'apps/agentos/index.html',
             'dist/development/css/src/Global.css',
+            'dist/development/resources/fonts/source-code-pro/source-code-pro-latin.woff2',
+            'dist/development/resources/fonts/source-sans-3/source-sans-3-latin.woff2',
+            'dist/development/resources/theme-hooks.json',
             'node_modules/@fortawesome/fontawesome-free/css/all.min.css',
             'node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid-900.woff2',
             'node_modules/neo.mjs/src/Neo.mjs',
@@ -151,6 +154,8 @@ test.describe('harness content policy', () => {
         for (const url of [
             'app://neo/apps/agentos/index.html',
             'app://neo/dist/development/css/src/Global.css',
+            'app://neo/dist/development/resources/fonts/source-code-pro/source-code-pro-latin.woff2',
+            'app://neo/dist/development/resources/fonts/source-sans-3/source-sans-3-latin.woff2',
             'app://neo/node_modules/@fortawesome/fontawesome-free/css/all.min.css',
             'app://neo/node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid-900.woff2',
             'app://neo/node_modules/neo.mjs/src/Neo.mjs',
@@ -161,8 +166,42 @@ test.describe('harness content policy', () => {
             expect((await resolveAsset(url)).ok, url).toBe(true)
         }
 
+        await expect(resolveAsset('app://neo/dist/development/resources/fonts/source-sans-3/source-sans-3-latin.woff2')).resolves.toMatchObject({
+            contentType: 'font/woff2',
+            ok         : true,
+            reason     : 'allowed'
+        });
+        await expect(resolveAsset('app://neo/dist/development/resources/fonts/source-code-pro/source-code-pro-latin.woff2')).resolves.toMatchObject({
+            contentType: 'font/woff2',
+            ok         : true,
+            reason     : 'allowed'
+        });
+        await expect(resolveAsset('app://neo/dist/development/resources/theme-hooks.json')).resolves.toMatchObject({
+            ok    : false,
+            reason: 'not-allowlisted'
+        });
+        await expect(resolveAsset('app://neo/dist/development/resources/fonts/.hidden.woff2')).resolves.toMatchObject({
+            ok    : false,
+            reason: 'path'
+        });
+
         expect(isAllowedHarnessAssetPath('/ai/config.mjs')).toBe(false);
         expect(isAllowedHarnessAssetPath('/package.json')).toBe(false)
+    });
+
+    test('every font URL referenced by the installed Engine Global.css is allowlisted when resolved from dist/development/css/src', async () => {
+        const
+            globalCssPath = path.resolve(import.meta.dirname, '../../../../node_modules/neo.mjs/resources/css/src/Global.css'),
+            css           = await readFile(globalCssPath, 'utf8'),
+            urls          = [...css.matchAll(/url\(['"]?([^'")]+)['"]?\)/g)].map(match => match[1]);
+
+        expect(urls.length, 'Engine Global.css declares font URLs').toBeGreaterThan(0);
+
+        for (const relUrl of urls) {
+            const resolved = path.posix.resolve('/dist/development/css/src', relUrl);
+
+            expect(isAllowedHarnessAssetPath(resolved), `${relUrl} -> ${resolved}`).toBe(true)
+        }
     });
 
     test('requires the paired theme-neo global stylesheet instead of retired split dark/light theme assets', () => {
