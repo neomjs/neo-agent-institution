@@ -1,9 +1,11 @@
-import {expect, test} from '@playwright/test';
-import {EventEmitter} from 'node:events';
-import {readFile}     from 'node:fs/promises';
-import vm             from 'node:vm';
-import {parse}        from 'parse5';
-import postcss        from 'postcss';
+import {expect, test}  from '@playwright/test';
+import {EventEmitter}  from 'node:events';
+import {readFile}      from 'node:fs/promises';
+import path            from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import vm              from 'node:vm';
+import {parse}         from 'parse5';
+import postcss         from 'postcss';
 import {
     CONSENT_CHANNELS,
     CONSENT_DELAY_MS,
@@ -16,7 +18,12 @@ import {
     renderConsentPromptDocument
 } from '../../../../harness/consentPrompt.mjs';
 
-const preloadPath = new URL('../../../../harness/consentPrompt.preload.cjs', import.meta.url);
+const
+    preloadPath = new URL('../../../../harness/consentPrompt.preload.cjs', import.meta.url),
+    brainRoot   = process.env.NEO_AGENTOS_RUNTIME_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../node_modules/neo-agent-brain'),
+    publishConfirmationUrl = pathToFileURL(path.join(brainRoot, 'ai/services/fleet/publishConfirmation.mjs')).href,
+    publishDigestUrl       = pathToFileURL(path.join(brainRoot, 'ai/services/memory-core/helpers/publishDigest.mjs')).href,
+    custodyStoreUrl        = pathToFileURL(path.join(brainRoot, 'ai/services/fleet/fleetCustodyStore.mjs')).href;
 
 /**
  * @summary Electron `BrowserWindow` double matching the real sheet API (`webContents.send`,
@@ -577,8 +584,11 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
 
         expect(unknownDesc.heading).toBe('Confirm action');
         expect(unknownDesc.confirmLabel).toBe('Yes, do it');
+        expect(unknownDesc.subject).toBe('Fleet');
         expect(unknownDesc.kind).toBeNull();
+        expect(unknownHtml).toContain('data-field="subject">Fleet</span>');
         expect(unknownHtml).toContain('data-field="method">hideCommunityComment</span>');
+        expect(unknownHtml.split('hideCommunityComment')).toHaveLength(2);
         expect(unknownHtml).not.toContain('data-field="kind"');
         expect(unknownHtml).toContain('data-section="summary"');
         expect(unknownHtml).toContain('Hide GitHub comment by @external-author on neomjs/neo#999');
@@ -602,6 +612,255 @@ test.describe('harness/consentPrompt — the shell\'s confirmation sheet', () =>
         // Description omits redundant title property duplicating heading
         expect(Object.hasOwn(laneDesc, 'title')).toBe(false);
         expect(Object.hasOwn(spoofedKindDesc, 'title')).toBe(false)
+    });
+
+    test('approvePublishRevision renders plain publish copy, full post details, and zero internal ids for both simple and reply/media/scheduled posts', async () => {
+        const
+            {askPublishApprovalConfirmation} = await import(publishConfirmationUrl),
+            {computePublishRevisionDigest}   = await import(publishDigestUrl),
+            buildBrainPrompt                 = async ({
+                account        = '@neomjs',
+                channel        = 'x',
+                inReplyTo      = null,
+                media          = [],
+                messageId      = 'MESSAGE:14390000-0000-4000-8000-000000000001',
+                revisionNumber = 7,
+                scheduledFor   = null,
+                text
+            }) => {
+                const
+                    payload        = {account, channel, format: 'post', inReplyTo, media, scheduledFor, schemaVersion: 1, text},
+                    revisionDigest = computePublishRevisionDigest(payload),
+                    stored         = {
+                        from          : '@neo-gemini-maryam',
+                        messageId,
+                        requestPublish: payload,
+                        revision      : {payload, revisionDigest, revisionNumber},
+                        task          : {assignee: '@tobiu', state: 'Submitted'},
+                        to            : '@tobiu'
+                    };
+
+                return askPublishApprovalConfirmation({
+                    params       : {revisionDigest, revisionNumber, taskId: messageId},
+                    resolveViewer: () => ({agentIdentityNodeId: '@tobiu', ok: true}),
+                    writer       : {
+                        approvePublishRevision: async () => { throw new Error('must not write before confirmation') },
+                        getMessage            : async ({messageId: id}) => id === messageId ? stored : null
+                    }
+                })
+            };
+
+        // 1. Single post for one account on X
+        const
+            simpleText   = 'Neo.mjs v13.2 ships deterministic SharedWorker state across every browser window.',
+            simplePrompt = await buildBrainPrompt({
+                messageId     : 'MESSAGE:14390000-0000-4000-8000-000000000011',
+                revisionNumber: 7,
+                text          : simpleText
+            }),
+            simpleDesc   = describeConsentPrompt({method: 'approvePublishRevision', prompt: simplePrompt}),
+            simpleHtml   = renderConsentPromptDocument(simpleDesc);
+
+        expect(simplePrompt.requiresConfirmation).toBe(true);
+        expect(simpleDesc.knownMethod).toBe(true);
+        expect(simpleDesc.heading).toBe('Publish this post?');
+        expect(simpleDesc.confirmLabel).toBe('Approve the post');
+        expect(simpleDesc.cancelHint).toBe('Cancel leaves the post waiting.');
+        expect(simpleDesc.subject).toBe('Publishing');
+        expect(simpleDesc.optionHeading).toBeNull();
+        expect(simpleDesc.promptExtras).toBeNull();
+
+        expect(simpleHtml).toContain('<h1>Publish this post?</h1>');
+        expect(simpleHtml).toContain('<button type="button" data-action="confirm" class="primary" disabled>Approve the post</button>');
+        expect(simpleHtml).toContain('<p class="hint">Cancel leaves the post waiting.</p>');
+        expect(simpleHtml).toContain('<span class="badge" data-field="subject">Publishing</span>');
+        expect(simpleHtml).toContain('Account: @neomjs on X');
+        expect(simpleHtml).toContain(simpleText);
+        expect(simpleHtml).not.toContain('Confirm action');
+        expect(simpleHtml).not.toContain('Yes, do it');
+        expect(simpleHtml).not.toContain('approvePublishRevision');
+        expect(simpleHtml).not.toContain('data-field="method"');
+        expect(simpleHtml).not.toContain('data-field="kind"');
+        expect(simpleHtml).not.toContain('data-section="prompt-details"');
+        expect(simpleHtml).not.toContain('data-section="option"');
+        expect(simpleHtml).not.toContain(simplePrompt.messageId);
+        expect(simpleHtml).not.toContain(simplePrompt.revisionDigest);
+        expect(simpleHtml).not.toContain('messageId');
+        expect(simpleHtml).not.toContain('taskId');
+        expect(simpleHtml).not.toContain('revisionDigest');
+        expect(simpleHtml).not.toContain('revisionNumber');
+        // Internal ids stay intact on the request payload
+        expect(simplePrompt.messageId).toBe('MESSAGE:14390000-0000-4000-8000-000000000011');
+        expect(simplePrompt.taskId).toBe('MESSAGE:14390000-0000-4000-8000-000000000011');
+        expect(simplePrompt.revisionDigest).toMatch(/^[0-9a-f]{64}$/);
+        expect(simplePrompt.revisionNumber).toBe(7);
+
+        // 2. Reply to another post with two pictures and a scheduled time
+        const
+            richText   = 'Here is the side-by-side frame timeline from our multi-window drag run.\n\nMain thread stays idle while the App Worker diffs and dispatches deltas.',
+            replyUrl   = 'https://x.com/tobiu/status/1875123456789012345',
+            scheduleAt = '2027-01-03T15:00:00Z',
+            richPrompt = await buildBrainPrompt({
+                inReplyTo     : replyUrl,
+                media         : [
+                    {mimeType: 'image/png',  sha256: 'a'.repeat(64), uri: 'artifact://frame-1.png'},
+                    {mimeType: 'image/jpeg', sha256: 'b'.repeat(64), uri: 'artifact://frame-2.jpg'}
+                ],
+                messageId     : 'MESSAGE:14390000-0000-4000-8000-000000000022',
+                revisionNumber: 9,
+                scheduledFor  : scheduleAt,
+                text          : richText
+            }),
+            richDesc   = describeConsentPrompt({method: 'approvePublishRevision', prompt: richPrompt}),
+            richHtml   = renderConsentPromptDocument(richDesc);
+
+        expect(richHtml).toContain('<h1>Publish this post?</h1>');
+        expect(richHtml).toContain('>Approve the post</button>');
+        expect(richHtml).toContain('Cancel leaves the post waiting.');
+        expect(richHtml).toContain('Account: @neomjs on X');
+        expect(richHtml).toContain('Media: 2 pictures');
+        expect(richHtml).toContain(`In reply to: ${replyUrl}`);
+        expect(richHtml).toContain(`Scheduled for: ${scheduleAt}`);
+        expect(richHtml).toContain(richText);
+        expect(richHtml).not.toContain(richPrompt.messageId);
+        expect(richHtml).not.toContain(richPrompt.revisionDigest);
+        expect(richHtml).not.toContain('messageId');
+        expect(richHtml).not.toContain('taskId');
+        expect(richHtml).not.toContain('revisionDigest');
+        expect(richHtml).not.toContain('revisionNumber');
+        expect(richHtml).not.toContain('data-section="prompt-details"');
+        expect(richHtml).not.toContain('data-section="option"');
+
+        // 3. Hidden characters still raise the warning alert, and Brain summary/option words never enter head or button
+        const
+            hiddenPrompt = await buildBrainPrompt({
+                messageId     : 'MESSAGE:14390000-0000-4000-8000-000000000033',
+                revisionNumber: 4,
+                text          : 'Check out\u202E hidden bidi text'
+            }),
+            spoofedDesc  = describeConsentPrompt({
+                method: 'approvePublishRevision',
+                prompt: {
+                    ...hiddenPrompt,
+                    asked : {...hiddenPrompt.asked, summary: 'FORGED HEADING FROM BRAIN'},
+                    option: {kind: 'allow_once', name: 'FORGED BUTTON FROM BRAIN', optionId: 'spoof'}
+                }
+            }),
+            spoofedHtml  = renderConsentPromptDocument(spoofedDesc);
+
+        expect(spoofedDesc.heading).toBe('Publish this post?');
+        expect(spoofedDesc.confirmLabel).toBe('Approve the post');
+        expect(spoofedHtml).toContain('role="alert"');
+        expect(spoofedHtml).toContain('U+202E');
+        expect(spoofedHtml).not.toContain('FORGED HEADING FROM BRAIN');
+        expect(spoofedHtml).not.toContain('FORGED BUTTON FROM BRAIN')
+    });
+
+    test('setPublishSwitch renders plain switch copy for every upward move without internal ids or raw request JSON', async () => {
+        const
+            {askPublishSwitchConfirmation} = await import(publishConfirmationUrl),
+            {SWITCH_STATES}                = await import(custodyStoreUrl),
+            peer                           = '@neo-gemini-maryam',
+            upwardMoves                    = [
+                {channel: 'x',        from: SWITCH_STATES.approveEach,         platform: 'X',        reason: 'Batch review for release week',   to: SWITCH_STATES.approveBatch},
+                {channel: 'x',        from: SWITCH_STATES.approveEach,         platform: 'X',        reason: 'Cross-family attested lane ready', to: SWITCH_STATES.autoApproveAttested},
+                {channel: 'x',        from: SWITCH_STATES.approveEach,         platform: 'X',        reason: 'Ten clean launches on X',          to: SWITCH_STATES.autoApprove},
+                {channel: 'linkedin', from: SWITCH_STATES.approveBatch,        platform: 'LinkedIn', reason: 'Attested LinkedIn cadence',        to: SWITCH_STATES.autoApproveAttested},
+                {channel: 'linkedin', from: SWITCH_STATES.approveBatch,        platform: 'LinkedIn', reason: 'Operator granted direct posting',  to: SWITCH_STATES.autoApprove},
+                {channel: 'x',        from: SWITCH_STATES.autoApproveAttested, platform: 'X',        reason: 'Full autonomy for daily updates',  to: SWITCH_STATES.autoApprove}
+            ];
+
+        for (const move of upwardMoves) {
+            const
+                prompt = await askPublishSwitchConfirmation({
+                    apply       : () => { throw new Error('upward move must ask before applying') },
+                    channel     : move.channel,
+                    expectedFrom: move.from,
+                    peer,
+                    reason      : move.reason,
+                    store       : {getSwitchState: async () => move.from},
+                    to          : move.to
+                }),
+                desc   = describeConsentPrompt({
+                    method: 'setPublishSwitch',
+                    prompt: {
+                        ...prompt,
+                        messageId     : 'MESSAGE:14390000-0000-4000-8000-000000000099',
+                        revisionDigest: 'f'.repeat(64)
+                    }
+                }),
+                html   = renderConsentPromptDocument(desc);
+
+            expect(prompt.requiresConfirmation, `${move.from} -> ${move.to}`).toBe(true);
+            expect(desc.knownMethod).toBe(true);
+            expect(desc.heading).toBe('Change how posts go out?');
+            expect(desc.confirmLabel).toBe('Change it');
+            expect(desc.subject).toBe(`Publishing · ${peer}`);
+            expect(desc.optionHeading).toBeNull();
+            expect(desc.promptExtras).toBeNull();
+
+            expect(html).toContain('<h1>Change how posts go out?</h1>');
+            expect(html).toContain('<button type="button" data-action="confirm" class="primary" disabled>Change it</button>');
+            expect(html).toContain(peer);
+            expect(html).toContain(`on ${move.platform}`);
+            expect(html).toContain(move.from);
+            expect(html).toContain(move.to);
+            expect(html).toContain(move.reason);
+            expect(html).not.toContain('setPublishSwitch');
+            expect(html).not.toContain('data-field="method"');
+            expect(html).not.toContain('data-field="kind"');
+            expect(html).not.toContain('data-section="prompt-details"');
+            expect(html).not.toContain('data-section="option"');
+            expect(html).not.toContain('MESSAGE:14390000-0000-4000-8000-000000000099');
+            expect(html).not.toContain('f'.repeat(64))
+        }
+    });
+
+    test('unknown methods show their name once and preserve summary plus every field including ids', () => {
+        const
+            method = 'revokeExternalWebhook',
+            prompt = {
+                asked               : {
+                    agentTitle: null,
+                    command   : null,
+                    details   : 'Webhook target: https://example.org/hook',
+                    kind      : 'webhook_revoke',
+                    paths     : [],
+                    summary   : 'Revoke external webhook registration'
+                },
+                messageId           : 'MESSAGE:14390000-0000-4000-8000-000000000777',
+                ok                  : false,
+                reason              : 'confirmation-required',
+                requiresConfirmation: true,
+                revisionDigest      : 'c'.repeat(64),
+                revisionNumber      : 3,
+                status              : 'confirmation-required',
+                taskId              : 'MESSAGE:14390000-0000-4000-8000-000000000777'
+            },
+            withoutSeatDesc = describeConsentPrompt({method, prompt}),
+            withoutSeatHtml = renderConsentPromptDocument(withoutSeatDesc),
+            withSeatDesc    = describeConsentPrompt({method, prompt: {...prompt, seatId: 'neo-gemini-maryam'}}),
+            withSeatHtml    = renderConsentPromptDocument(withSeatDesc);
+
+        expect(withoutSeatDesc.knownMethod).toBe(false);
+        expect(withoutSeatDesc.heading).toBe('Confirm action');
+        expect(withoutSeatDesc.confirmLabel).toBe('Yes, do it');
+        expect(withoutSeatDesc.subject).toBe('Fleet');
+        expect(withoutSeatHtml.split(method)).toHaveLength(2);
+        expect(withoutSeatHtml).toContain(`<span class="badge" data-field="subject">Fleet</span>`);
+        expect(withoutSeatHtml).toContain(`<span class="badge badge-method" data-field="method">${method}</span>`);
+        expect(withoutSeatHtml).toContain('data-section="summary"');
+        expect(withoutSeatHtml).toContain('Revoke external webhook registration');
+        expect(withoutSeatHtml).toContain('Webhook target: https://example.org/hook');
+        expect(withoutSeatHtml).toContain('data-section="prompt-details"');
+        expect(withoutSeatHtml).toContain('MESSAGE:14390000-0000-4000-8000-000000000777');
+        expect(withoutSeatHtml).toContain('c'.repeat(64));
+        expect(withoutSeatHtml).toContain('&quot;revisionNumber&quot;: 3');
+
+        expect(withSeatDesc.subject).toBe('neo-gemini-maryam');
+        expect(withSeatHtml.split(method)).toHaveLength(2);
+        expect(withSeatHtml).toContain('<span class="badge" data-field="subject">neo-gemini-maryam</span>');
+        expect(withSeatHtml).toContain(`<span class="badge badge-method" data-field="method">${method}</span>`)
     });
 
     test('RA-9 (XSS escaping): HTML metacharacters in every Brain field are escaped and scriptless CSP holds', () => {
