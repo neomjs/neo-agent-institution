@@ -141,7 +141,7 @@ apps/agentos/model/SessionTurn.mjs
     0d28c6cae46d823db0ca5badcb516a18a04eb65d
 
 apps/agentos/model/SetupStep.mjs
-    776b620460e5f659ef9964c1f8c98c3d1c12c359
+    c71fbfbe9d5d8dc8e015a8f63059b7ccdb1e2669
 
 apps/agentos/model/WakeRouteSeat.mjs
     02132c9f2c3a8f1d3885ed0b1ad7147e102881a5
@@ -408,7 +408,7 @@ apps/agentos/util/SessionRotation.mjs
     1e8bac5e921ca801e85a939eb1a225f59b92064f
 
 apps/agentos/util/SetupAsks.mjs
-    4e5f23ad0a466321c2117b2d3bb9d929ca6ab084
+    40247e4cb919d59ef04ec81c6b2b52d303c608f9
 
 apps/agentos/util/SourceHealth.mjs
     1738d9057112b4c5ee566a4ad0f0886bddaab87f
@@ -783,7 +783,7 @@ apps/agentos/view/setup/ConnectContainer.mjs
     c34f840252fbeccf3220951e71e1e58f97571e83
 
 apps/agentos/view/setup/CreateContainer.mjs
-    37adac7a458a77cad69014b26814fbe7d79848d8
+    0d1234a2ecab88d3ab3699c615f35179d0ed213b
 
 apps/agentos/view/setup/CreateController.mjs
     adbf4ae16d5ca5aa952ab5eeada89fd5bacea881
@@ -795,7 +795,7 @@ apps/agentos/view/setup/PresetCardsContainer.mjs
     62afe91df0e43ed0767364ba2e0acecc530005fb
 
 apps/agentos/view/setup/StepList.mjs
-    b3a65365396eed60358b5af6a00352b6e3f94799
+    5ad9f5ea40632a84011e59fcd6c65cfa6a3907ea
 
 apps/agentos/view/system/Container.mjs
     1b9e9cd89c265fa4aa0690d3e37a515a1b1aeb68
