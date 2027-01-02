@@ -29,6 +29,7 @@ import {
 import {createAppLifecycle}                                                                              from './appLifecycle.mjs';
 import {loadRuntimeGenerationReferences, loadRuntimeGenerationVerifier, loadRuntimeMaintenanceContracts} from './runtimeGeneration.mjs';
 import {retireRuntimeGenerations, runtimeMaintenanceReporter, startRuntimeMaintenance}                   from './runtimeMaintenance.mjs';
+import {createConsentPrompt}                                                                             from './consentPrompt.mjs';
 import {createCredentialPrompt}                                                                          from './credentialPrompt.mjs';
 import {createAbsentFleetCapability, createFleetCapability}                                              from './fleetCapability.mjs';
 import {FLEET_EVENT_CHANNELS, createFleetEventHub, createFleetEventStream}                               from './fleetEventStream.mjs';
@@ -685,6 +686,12 @@ const promptFleetCredential = createCredentialPrompt({
     preloadPath: path.join(harnessDir, 'credentialPrompt.preload.cjs')
 });
 
+// One confirmation window serves every Fleet verb the Brain marks `requiresConfirmation: true`.
+const promptFleetConsent = createConsentPrompt({
+    BrowserWindow,
+    preloadPath: path.join(harnessDir, 'consentPrompt.preload.cjs')
+});
+
 /**
  * @summary Lazily initializes the single renderer→Fleet IPC capability once runtime verification settles,
  * keeping the window unblocked at launch and falling back to `createAbsentFleetCapability` when
@@ -700,6 +707,7 @@ function resolveFleetCapability() {
                 .then(() => fleetRuntimeContracts
                     ? createFleetCapability({
                         bearerToken        : fleetBearerToken,
+                        confirmProvider    : promptFleetConsent,
                         createWireOffer    : fleetRuntimeContracts.createFleetWireOffer,
                         createWireRequest  : fleetRuntimeContracts.createFleetWireRequest,
                         createWireResponse : fleetRuntimeContracts.createFleetWireResponse,

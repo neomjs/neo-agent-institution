@@ -416,6 +416,7 @@ test.describe('harness pack stage', () => {
             'brain.mjs',
             'codexHookLauncher.mjs',
             'codexWakeArtifact.mjs',
+            'consentPrompt.mjs',
             'contentPolicy.mjs',
             'credentialPrompt.mjs',
             'dockerProbe.mjs',
@@ -438,10 +439,44 @@ test.describe('harness pack stage', () => {
             'seatRootMove.mjs',
             'seatRootRecord.mjs',
             'setupBroker.mjs',
+            'sheetPrompt.mjs',
             'wakeReceiver.mjs',
             'walkControl.mjs'
         ]);
         expect(() => assertPackagedMainModulesDeclared({builderConfig, modules})).not.toThrow();
+        // Preload scripts are CJS strings (not ESM imports) so assert every preload referenced by main.mjs is packaged
+        const declaredFiles = new Set(yaml.load(builderConfig).files);
+        for (const preloadFile of ['preload.cjs', 'credentialPrompt.preload.cjs', 'consentPrompt.preload.cjs']) {
+            expect(declaredFiles.has(preloadFile), `electron-builder.yml files must declare ${preloadFile}`).toBe(true)
+        }
+        // AST-verify main.mjs wires createConsentPrompt(consentPrompt.preload.cjs) into createFleetCapability({confirmProvider})
+        const mainAst = acorn.parse(mainSource, {ecmaVersion: 'latest', sourceType: 'module'});
+        let consentPromptBinding = null,
+            consentPreloadWired  = false,
+            confirmProviderValue = null;
+        const inspectConsentWiring = node => {
+            if (!node || typeof node !== 'object') return;
+            if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' &&
+                node.init?.type === 'CallExpression' && node.init.callee?.name === 'createConsentPrompt') {
+                consentPromptBinding = node.id.name;
+                consentPreloadWired  = mainSource.slice(node.init.start, node.init.end).includes("'consentPrompt.preload.cjs'")
+            }
+            if (node.type === 'CallExpression' && node.callee?.name === 'createFleetCapability') {
+                const arg  = node.arguments[0],
+                      prop = arg?.type === 'ObjectExpression'
+                          ? arg.properties.find(p => p.type === 'Property' && p.key?.name === 'confirmProvider')
+                          : null;
+                confirmProviderValue = prop?.value?.type === 'Identifier' ? prop.value.name : null
+            }
+            for (const value of Object.values(node)) {
+                if (Array.isArray(value)) value.forEach(inspectConsentWiring);
+                else if (value && typeof value === 'object' && 'type' in value) inspectConsentWiring(value)
+            }
+        };
+        inspectConsentWiring(mainAst);
+        expect(consentPromptBinding, 'main.mjs must bind createConsentPrompt(...)').toBeTruthy();
+        expect(consentPreloadWired, 'createConsentPrompt must bind consentPrompt.preload.cjs').toBe(true);
+        expect(confirmProviderValue, 'createFleetCapability must wire confirmProvider to the createConsentPrompt binding').toBe(consentPromptBinding);
         expect(mainSource).toContain('loadFleetRuntimeContracts({productRoot, runtimeRoot: agentosRuntimeRoot})');
         // the settled wake receiver is logged with its origin, and reaches the Fleet child, its only consumer
         expect(mainSource).toContain('receiver => console.log(`HARNESS_WAKE_RECEIVER ${JSON.stringify(receiver)}`)');

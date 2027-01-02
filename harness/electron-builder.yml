@@ -17,6 +17,8 @@ files:
     - contentPolicy.mjs
     - codexHookLauncher.mjs
     - codexWakeArtifact.mjs
+    - consentPrompt.mjs
+    - consentPrompt.preload.cjs
     - credentialPrompt.mjs
     - credentialPrompt.preload.cjs
     - dockerProbe.mjs
@@ -39,6 +41,7 @@ files:
     - seatRootMove.mjs
     - seatRootRecord.mjs
     - setupBroker.mjs
+    - sheetPrompt.mjs
     - wakeReceiver.mjs
     - walkControl.mjs
     - package.json

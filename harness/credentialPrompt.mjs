@@ -10,6 +10,16 @@
  * window's own `webContents.ipc`, and main destroys the window on every settle path.
  */
 
+import {
+    acceptContentHeight,
+    escapeHtml,
+    openSheetWindow,
+    PROMPT_SIZE,
+    renderSheetDocument
+} from './sheetPrompt.mjs';
+
+export {acceptContentHeight, PROMPT_SIZE};
+
 /**
  * @type {Number}
  */
@@ -25,25 +35,6 @@ export const PROMPT_CHANNELS = Object.freeze({
     size  : 'credential-prompt-size',
     submit: 'credential-prompt-submit'
 });
-
-/**
- * The window's content area in CSS pixels. The height starts at a value the known content fits, and
- * is then set to the document's own measured height, within `minHeight`…`maxHeight`.
- * @type {{height: Number, maxHeight: Number, minHeight: Number, width: Number}}
- */
-export const PROMPT_SIZE = Object.freeze({height: 320, maxHeight: 720, minHeight: 200, width: 540});
-
-/**
- * @summary The content height a size report may set: the measured height rounded up and clamped to
- * the band, or `null` for anything that is not a positive finite number.
- * @param {*} value What the window's preload reported.
- * @returns {Number|null}
- */
-export function acceptContentHeight(value) {
-    if (!Number.isFinite(value) || value <= 0) return null;
-
-    return Math.min(PROMPT_SIZE.maxHeight, Math.max(PROMPT_SIZE.minHeight, Math.ceil(value)))
-}
 
 /**
  * What the field asks for. A plane signs in with the forge its repositories live on, so the label
@@ -102,10 +93,6 @@ export function acceptSubmittedCredential(value) {
     const credential = value.trim();
 
     return credential && credential.length <= MAX_CREDENTIAL_LENGTH ? credential : null
-}
-
-function escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"]/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[char])
 }
 
 function formatPlaneTarget(plane) {
@@ -228,36 +215,22 @@ export function renderCredentialPromptDocument({label, submit, heading = `Enter 
         safeHint    = escapeHtml(hint),
         safeLabel   = escapeHtml(label),
         safeSubmit  = escapeHtml(submit),
-        safeTitle   = escapeHtml(title);
-
-    return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>${safeTitle}</title><style>
-*{box-sizing:border-box}
-body{background:#151922;color:#edf2ff;font:14px/1.5 system-ui,sans-serif;margin:0;padding:28px 32px}
-h1{font-size:18px;font-weight:600;margin:0 0 6px}
-p{color:#b9c4d8;margin:0 0 18px}
-label{display:block;font-size:12px;font-weight:600;margin:0 0 6px}
-.field{display:flex;gap:8px}
-input{background:#0e1118;border:1px solid #3a4458;border-radius:6px;color:#edf2ff;flex:1;font:inherit;height:36px;padding:0 12px}
-input:focus{border-color:#4f7cff;box-shadow:0 0 0 3px rgba(79,124,255,.25);outline:none}
-input::placeholder{color:#8ea4c8}
-button{background:#232a38;border:1px solid #3a4458;border-radius:6px;color:#edf2ff;cursor:pointer;font:inherit;padding:5px 14px}
-button:hover{background:#2c3547}
-button:disabled{cursor:default;opacity:.45}
-footer{display:flex;gap:10px;justify-content:flex-end;margin-top:22px}
-.primary{background:#4f7cff;border-color:#4f7cff;font-weight:600}
-.primary:hover:not(:disabled){background:#3d6af0}
-</style></head><body>
-<form>
+        styles      = [
+            'label{display:block;font-size:12px;font-weight:600;margin:0 0 6px}',
+            '.field{display:flex;gap:8px}',
+            'input{background:#0e1118;border:1px solid #3a4458;border-radius:6px;color:#edf2ff;flex:1;font:inherit;height:36px;padding:0 12px}',
+            'input:focus{border-color:#4f7cff;box-shadow:0 0 0 3px rgba(79,124,255,.25);outline:none}',
+            'input::placeholder{color:#8ea4c8}'
+        ].join('\n'),
+        bodyHtml    = `<form>
 <h1>${safeHeading}</h1>
 <p>${safeHint}</p>
 <label for="credential">${safeLabel}</label>
 <div class="field"><input id="credential" type="password" autocomplete="off" spellcheck="false" maxlength="${MAX_CREDENTIAL_LENGTH}" placeholder="Paste with ⌘V, or type" autofocus><button type="button" data-action="paste">Paste</button></div>
 <footer><button type="button" data-action="cancel">Cancel</button><button type="submit" class="primary" disabled>${safeSubmit}</button></footer>
-</form>
-</body></html>`
+</form>`;
+
+    return renderSheetDocument({bodyHtml, styles, title})
 }
 
 /**
@@ -271,74 +244,34 @@ footer{display:flex;gap:10px;justify-content:flex-end;margin-top:22px}
  */
 export function createCredentialPrompt({BrowserWindow, Menu, getPlane = null, preloadPath}) {
     return function promptCredential({event, intent = null, method, plane = null}) {
-        const
-            text   = describeCredentialPrompt({intent, method, plane: plane ?? getPlane?.() ?? null}),
-            parent = BrowserWindow.fromWebContents(event.sender),
-            win    = new BrowserWindow({
-                backgroundColor: '#151922',
-                fullscreenable : false,
-                height         : PROMPT_SIZE.height,
-                maximizable    : false,
-                minimizable    : false,
-                modal          : Boolean(parent),
-                parent         : parent?.isDestroyed() ? undefined : parent,
-                resizable      : false,
-                show           : false,
-                title          : text.title,
-                // the size is the page's, with or without a title bar (modal on macOS is a sheet)
-                useContentSize : true,
-                width          : PROMPT_SIZE.width,
-                webPreferences : {
-                    contextIsolation: true,
-                    nodeIntegration : false,
-                    preload         : preloadPath,
-                    sandbox         : true,
-                    webSecurity     : true
-                }
-            }),
-            contents = win.webContents;
+        const text = describeCredentialPrompt({intent, method, plane: plane ?? getPlane?.() ?? null});
 
-        return new Promise(resolve => {
-            let settled = false;
+        return openSheetWindow({
+            BrowserWindow,
+            cancelValue: null,
+            event,
+            html       : renderCredentialPromptDocument(text),
+            onSetup({complete, contents, win}) {
+                contents.ipc.on(PROMPT_CHANNELS.submit, (ipcEvent, value) => {
+                    const credential = acceptSubmittedCredential(value);
 
-            const complete = value => {
-                if (settled) return;
+                    credential && complete(credential)
+                });
 
-                settled = true;
-                !win.isDestroyed() && win.destroy();
-                resolve(value)
-            };
+                contents.ipc.on(PROMPT_CHANNELS.action, (ipcEvent, action) => {
+                    if (action === 'cancel') complete(null);
+                    // the browser's own Paste command, the one ⌘V reaches through the Edit menu
+                    else if (action === 'paste') contents.paste()
+                });
 
-            contents.ipc.on(PROMPT_CHANNELS.submit, (ipcEvent, value) => {
-                const credential = acceptSubmittedCredential(value);
-
-                credential && complete(credential)
-            });
-
-            // the window fits its content, so no wording, font or label length scrolls the page
-            contents.ipc.once(PROMPT_CHANNELS.size, (ipcEvent, value) => {
-                const height = acceptContentHeight(value);
-
-                height && !win.isDestroyed() && win.setContentSize(PROMPT_SIZE.width, height)
-            });
-
-            contents.ipc.on(PROMPT_CHANNELS.action, (ipcEvent, action) => {
-                if (action === 'cancel') complete(null);
-                // the browser's own Paste command, the one ⌘V reaches through the Edit menu
-                else if (action === 'paste') contents.paste()
-            });
-
-            contents.on('context-menu', () => {
-                Menu.buildFromTemplate([{role: 'paste'}, {role: 'selectAll'}]).popup({window: win})
-            });
-
-            win.once('closed', () => complete(null));
-            contents.once('render-process-gone', () => complete(null));
-            win.once('ready-to-show', () => {
-                win.show();
-                win.focus()
-            });
-            win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(renderCredentialPromptDocument(text))).catch(() => complete(null))
+                contents.on('context-menu', () => {
+                    Menu.buildFromTemplate([{role: 'paste'}, {role: 'selectAll'}]).popup({window: win})
+                })
+            },
+            preloadPath,
+            size       : PROMPT_SIZE,
+            sizeChannel: PROMPT_CHANNELS.size,
+            title      : text.title
         })
     }
 }

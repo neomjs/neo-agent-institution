@@ -5,6 +5,21 @@ function isRecord(value) {
 }
 
 /**
+ * @summary Removes any page-supplied `confirmed` flag before a renderer request reaches the Brain
+ * so only Electron main can attach `confirmed: true` after a person answers the confirmation sheet.
+ * @param {*} params
+ * @returns {*}
+ */
+export function stripConfirmedParam(params) {
+    if (!isRecord(params) || !Object.hasOwn(params, 'confirmed')) return params;
+
+    const clean = {...params};
+
+    delete clean.confirmed;
+    return clean
+}
+
+/**
  * @summary Finds a sensitive string in any JSON-shaped key or value without relying on serialized
  * spelling. Direct value comparison remains correct when quotes, slashes, or control characters are
  * escaped by JSON serialization.
@@ -154,6 +169,10 @@ export function createAbsentFleetCapability({isTrustedSender, reason}) {
  * @param {Function} options.isTrustedSender Validates a real Electron IPC event.
  * @param {Object} options.responseStates Canonical finite response-state vocabulary.
  * @param {String[]} options.wireMethods Canonical app↔Fleet method allowlist.
+ * @param {Function|null} [options.confirmProvider=null] Main-owned async confirmation sheet provider
+ * invoked whenever the Brain returns `requiresConfirmation: true`. Receives `{event, method, params,
+ * prompt}` (where `prompt` is the Brain's reply for this call) and resolves to `'confirm'`, `'cancel'`,
+ * or `'busy'`.
  * @param {Function|null} [options.credentialProvider=null] Main-owned async credential ingress. It
  * receives only `{event, intent, method}` after all public validation; Body-supplied secret fields
  * are projected away before invocation.
@@ -164,6 +183,7 @@ export function createAbsentFleetCapability({isTrustedSender, reason}) {
  */
 export function createFleetCapability({
     bearerToken,
+    confirmProvider = null,
     createWireOffer,
     createWireRequest,
     createWireResponse,
@@ -193,9 +213,10 @@ export function createFleetCapability({
         !isRecord(responseStates) ||
         typeof responseStates.ok !== 'string' ||
         typeof responseStates.refused !== 'string' ||
+        !(confirmProvider === null || typeof confirmProvider === 'function') ||
         !(credentialProvider === null || typeof credentialProvider === 'function') ||
         !(onAdmitted === null || typeof onAdmitted === 'function')) {
-        throw new TypeError('createFleetCapability requires the canonical wire contract, bearerToken, method allowlists, getBrain, isTrustedSender, fetchImpl, and optional credentialProvider/onAdmitted hooks')
+        throw new TypeError('createFleetCapability requires the canonical wire contract, bearerToken, method allowlists, getBrain, isTrustedSender, fetchImpl, and optional confirmProvider/credentialProvider/onAdmitted hooks')
     }
 
     const
@@ -265,9 +286,11 @@ export function createFleetCapability({
             return envelope
         }
 
-        try {
-            onAdmitted?.({method: request.method})
-        } catch {/* receipt instrumentation never owns the product response */}
+        if (envelope.result?.requiresConfirmation !== true) {
+            try {
+                onAdmitted?.({method: request.method})
+            } catch {/* receipt instrumentation never owns the product response */}
+        }
 
         return envelope
     };
@@ -375,7 +398,52 @@ export function createFleetCapability({
                 return send(request.method, {...intent, credential}, [credential])
             }
 
-            return send(request.method, request.params)
+            const
+                cleanParams = stripConfirmedParam(request.params),
+                envelope    = await send(request.method, cleanParams);
+
+            if (envelope?.state !== responseStates.ok || envelope.result?.requiresConfirmation !== true) {
+                return envelope
+            }
+
+            if (!confirmProvider) {
+                return createWireResponse(responseStates.ok, {
+                    protocol: envelope.protocol,
+                    result  : {ok: false, status: 'not-confirmed'}
+                })
+            }
+
+            let decision = 'cancel';
+
+            try {
+                decision = await confirmProvider({
+                    event,
+                    method: request.method,
+                    params: cleanParams,
+                    prompt: envelope.result
+                })
+            } catch {
+                decision = 'cancel'
+            }
+
+            if (decision === 'busy') {
+                return createWireResponse(responseStates.ok, {
+                    protocol: envelope.protocol,
+                    result  : {ok: false, status: 'busy'}
+                })
+            }
+
+            if (decision !== 'confirm') {
+                return createWireResponse(responseStates.ok, {
+                    protocol: envelope.protocol,
+                    result  : {ok: false, status: 'not-confirmed'}
+                })
+            }
+
+            return send(request.method, {
+                ...(isRecord(cleanParams) ? cleanParams : {}),
+                confirmed: true
+            })
         }
     }
 }
