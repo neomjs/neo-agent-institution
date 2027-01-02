@@ -1,0 +1,330 @@
+/* AgentOS.view.fleet.conversation.Container — live seat conversation pane in the cockpit's south
+   register (and, torn out, in its own window). Bridges Neo.chat tokens onto the cockpit's --fm-*
+   token vocabulary so both dark and light skins read cohesively, handles narrow (360px) widths via
+   container queries with zero horizontal overflow, and keeps non-active states calm and legible. */
+.fm-conversation-pane {
+    container-name: fm-conversation-pane;
+    container-type: inline-size;
+    gap           : var(--fm-space-2);
+    min-height    : 0;
+    min-width     : 0;
+    overflow      : hidden;
+
+    /* Align Neo.chat semantic surfaces and borders onto the cockpit's --fm-* token layer across
+       both neo-theme-neo-dark and neo-theme-neo-light. */
+    --neo-chat-message-list-background-color    : var(--fm-ground);
+    --neo-chat-message-list-color               : var(--fm-ink);
+    --neo-chat-message-background-color         : var(--fm-panel);
+    --neo-chat-message-assistant-background-color: var(--fm-panel);
+    --neo-chat-message-assistant-border-color   : var(--fm-line);
+    --neo-chat-message-assistant-rail-color     : var(--fm-signal);
+    --neo-chat-message-border                   : 1px solid var(--fm-line);
+    --neo-chat-message-color                    : var(--fm-ink);
+    --neo-chat-message-timestamp-color          : var(--fm-ink-dim);
+    --neo-chat-message-user-background-color    : color-mix(in srgb, var(--fm-signal) 12%, var(--fm-panel));
+    --neo-chat-message-user-border-color        : color-mix(in srgb, var(--fm-signal) 38%, var(--fm-line));
+    --neo-chat-message-system-background-color  : var(--fm-panel-2);
+    --neo-chat-jump-button-background-color     : var(--fm-panel);
+    --neo-chat-jump-button-border-color         : var(--fm-line);
+    --neo-chat-jump-button-color                : var(--fm-ink);
+    --neo-chat-jump-button-shadow               : var(--fm-shadow-overlay);
+    --neo-chat-part-interrupt-resolved-background-color: var(--fm-panel-2);
+    --neo-chat-part-interrupt-resolved-border-color    : var(--fm-line);
+    --neo-chat-part-interrupt-resolved-accent-color    : var(--fm-state-ok);
+
+    .fm-conversation-head {
+        gap      : var(--fm-space-2);
+        min-width: 0;
+    }
+
+    .fm-conversation-title {
+        color        : var(--fm-ink);
+        font         : var(--fm-text-display);
+        margin       : 0;
+        min-width    : 0;
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .fm-conversation-subtitle {
+        color        : var(--fm-ink-dim);
+        flex         : 1 1 auto;
+        font         : var(--fm-text-micro);
+        min-width    : 0;
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .fm-conversation-badge {
+        align-items  : center;
+        background   : var(--fm-panel-2);
+        border       : 1px solid var(--fm-line);
+        border-radius: var(--fm-chip-radius, 4px);
+        color        : var(--fm-ink-dim);
+        display      : inline-flex;
+        flex         : none;
+        font         : var(--fm-text-micro);
+        gap          : var(--fm-space-1);
+        padding      : var(--fm-chip-pad-y, 2px) var(--fm-chip-pad-x, 8px);
+        white-space  : nowrap;
+
+        &::before {
+            background   : var(--fm-state-off);
+            border-radius: 50%;
+            content      : '';
+            display      : inline-block;
+            flex         : none;
+            height       : 6px;
+            width        : 6px;
+        }
+
+        &.is-active.is-live-live,
+        &.is-no-session.is-live-live {
+            background  : color-mix(in srgb, var(--fm-state-ok) 14%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-ok) 45%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-ok);
+            }
+        }
+
+        &.is-live-connecting,
+        &.is-live-reconnecting {
+            border-color: color-mix(in srgb, var(--fm-state-starting) 45%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-starting);
+            }
+        }
+
+        &.is-stopped {
+            &::before {
+                background: var(--fm-state-off);
+            }
+        }
+
+        &.is-unsupported-protocol,
+        &.is-live-replaced {
+            border-style: dashed;
+
+            &::before {
+                background: var(--fm-state-idle);
+            }
+        }
+
+        &.is-error,
+        &.is-live-error {
+            background  : color-mix(in srgb, var(--fm-state-wedged) 14%, var(--fm-panel));
+            border-color: color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line));
+            color       : var(--fm-ink);
+
+            &::before {
+                background: var(--fm-state-wedged);
+            }
+        }
+    }
+
+    .fm-conversation-older-bar {
+        background   : var(--fm-panel-2);
+        border       : 1px solid var(--fm-line-soft);
+        border-radius: var(--fm-chip-radius, 4px);
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-micro);
+        padding      : var(--fm-space-1) var(--fm-space-2);
+        text-align   : center;
+    }
+
+    .fm-conversation-older-btn {
+        align-self: center;
+    }
+
+    .fm-conversation-state {
+        align-items    : center;
+        background     : var(--fm-ground);
+        border         : 1px solid var(--fm-line-soft);
+        border-radius  : var(--fm-space-2);
+        justify-content: center;
+        min-height     : 0;
+        overflow-y     : auto;
+        padding        : var(--fm-space-4);
+
+        &:focus-visible {
+            outline       : 2px solid var(--fm-signal);
+            outline-offset: -2px;
+        }
+    }
+
+    .fm-conversation-state-card {
+        background    : var(--fm-panel);
+        border        : 1px solid var(--fm-line);
+        border-left   : var(--fm-chip-mark-w, 3px) solid var(--fm-line);
+        border-radius : var(--fm-space-2);
+        box-sizing    : border-box;
+        gap           : var(--fm-space-2);
+        max-width     : 480px;
+        padding       : var(--fm-space-4);
+        width         : 100%;
+    }
+
+    .fm-conversation-state.is-state-unsupported-protocol .fm-conversation-state-card {
+        border-left-color: var(--fm-state-idle);
+    }
+
+    .fm-conversation-state.is-state-stopped .fm-conversation-state-card {
+        border-left-color: var(--fm-state-off);
+    }
+
+    .fm-conversation-state.is-state-no-session .fm-conversation-state-card {
+        border-left-color: var(--fm-state-starting);
+    }
+
+    .fm-conversation-state.is-state-error .fm-conversation-state-card {
+        border-left-color: var(--fm-state-wedged);
+    }
+
+    .fm-conversation-state-kicker {
+        color         : var(--fm-ink-dim);
+        font          : var(--fm-text-chrome);
+        letter-spacing: var(--fm-text-chrome-tracking, .08em);
+        text-transform: uppercase;
+    }
+
+    .fm-conversation-state-headline {
+        color        : var(--fm-ink);
+        font         : var(--fm-text-display);
+        margin       : 0;
+        overflow-wrap: anywhere;
+    }
+
+    .fm-conversation-state-detail {
+        color        : var(--fm-ink);
+        font         : var(--fm-text-body);
+        margin       : 0;
+        overflow-wrap: anywhere;
+    }
+
+    .fm-conversation-state-next {
+        background   : var(--fm-panel-2);
+        border       : 1px solid var(--fm-line-soft);
+        border-radius: var(--fm-chip-radius, 4px);
+        color        : var(--fm-ink-dim);
+        font         : var(--fm-text-body);
+        margin       : 0;
+        overflow-wrap: anywhere;
+        padding      : var(--fm-space-2) var(--fm-space-3);
+    }
+
+    .fm-conversation-state-retry {
+        align-self: flex-start;
+        margin-top: var(--fm-space-1);
+    }
+
+    .fm-conversation-messages {
+        background   : var(--fm-ground);
+        border       : 1px solid var(--fm-line-soft);
+        border-radius: var(--fm-space-2);
+        min-height   : 0;
+        min-width    : 0;
+        overflow     : hidden;
+
+        .neo-chat-message-rows {
+            overflow-x: hidden;
+            padding   : var(--fm-space-2) 0;
+        }
+
+        .neo-chat-message-row {
+            min-width: 0;
+            padding  : var(--fm-space-1) var(--fm-space-2);
+        }
+
+        .neo-chat-message-view {
+            min-width    : 0;
+            overflow-wrap: anywhere;
+
+            .neo-chat-message-parts:empty {
+                display: none;
+            }
+
+            .fm-conversation-turn-error {
+                background   : color-mix(in srgb, var(--fm-state-wedged) 12%, var(--fm-panel));
+                border       : 1px solid color-mix(in srgb, var(--fm-state-wedged) 45%, var(--fm-line));
+                border-left  : var(--fm-chip-mark-w, 3px) solid var(--fm-state-wedged);
+                border-radius: var(--fm-chip-radius, 4px);
+                color        : var(--fm-ink);
+                font         : var(--fm-text-body);
+                margin       : 0;
+                overflow-wrap: anywhere;
+                padding      : var(--fm-space-2) var(--fm-space-3);
+            }
+
+            &.fm-conversation-origin-wake {
+                align-self         : stretch;
+                background-color   : color-mix(in srgb, var(--fm-kind-a2a) 10%, var(--fm-panel));
+                border-color       : color-mix(in srgb, var(--fm-kind-a2a) 40%, var(--fm-line));
+                border-left        : var(--fm-chip-mark-w, 3px) solid var(--fm-kind-a2a);
+                margin-inline-start: 0;
+                max-width          : 100%;
+                width              : 100%;
+
+                .neo-chat-message-header {
+                    flex-direction: row;
+                }
+
+                .neo-chat-message-role {
+                    background-color: color-mix(in srgb, var(--fm-kind-a2a) 18%, var(--fm-panel-2));
+                    border          : 1px solid color-mix(in srgb, var(--fm-kind-a2a) 45%, var(--fm-line));
+                    color           : var(--fm-ink);
+                }
+
+                .neo-chat-message-footer {
+                    justify-content: flex-start;
+                }
+            }
+        }
+
+        .neo-chat-part-text {
+            font         : var(--fm-text-body);
+            min-width    : 0;
+            overflow-wrap: anywhere;
+
+            pre {
+                max-width : 100%;
+                overflow-x: auto;
+            }
+        }
+    }
+}
+
+/* Narrow-width regime (360px side-by-side or compact vessel): tighten insets and allow wide user
+   bubbles so every message, tool call, plan, and state card reads cleanly without horizontal scroll. */
+@container fm-conversation-pane (max-width: 420px) {
+    .fm-conversation-pane {
+        --neo-chat-message-padding      : var(--fm-space-2) var(--fm-space-3);
+        --neo-chat-message-user-max-width: 96%;
+
+        .fm-conversation-head {
+            gap: var(--fm-space-1) var(--fm-space-2);
+        }
+
+        .fm-conversation-subtitle {
+            flex       : 1 0 100%;
+            white-space: normal;
+        }
+
+        .fm-conversation-state {
+            padding: var(--fm-space-2);
+        }
+
+        .fm-conversation-state-card {
+            padding: var(--fm-space-3);
+        }
+
+        .fm-conversation-messages .neo-chat-message-row {
+            padding: var(--fm-space-1);
+        }
+    }
+}

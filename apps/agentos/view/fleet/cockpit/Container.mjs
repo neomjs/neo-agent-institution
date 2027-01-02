@@ -435,10 +435,13 @@ class FleetCockpit extends VesselContainer {
         // the record and the roster observation it was read under travel as ONE write: a re-seat
         // inside an admission carries the admission's clock, so the pane never renders a new
         // record against the previous roster's instant
-        oldValue !== undefined && me.getAgentDetailPane()?.set({
-            record          : value ?? null,
-            rosterObservedAt: me.getController()?.rosterObservedAt ?? null
-        });
+        if (oldValue !== undefined) {
+            me.getAgentDetailPane()?.set({
+                record          : value ?? null,
+                rosterObservedAt: me.getController()?.rosterObservedAt ?? null
+            });
+            me.getConversationPane?.()?.set({record: value ?? null})
+        }
         me.pushVesselTitles()
     }
 

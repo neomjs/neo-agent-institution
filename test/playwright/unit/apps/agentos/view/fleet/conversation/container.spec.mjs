@@ -1,0 +1,747 @@
+import {setup} from '../../../../../../setup.mjs';
+
+setup({
+    appConfig: {
+        name: 'SeatConversationContainerTest'
+    }
+});
+
+import {test, expect}         from '@playwright/test';
+import Neo                    from '../../../../../../../../node_modules/neo.mjs/src/Neo.mjs';
+import * as core              from '../../../../../../../../node_modules/neo.mjs/src/core/_export.mjs';
+import '../../../../../../../../node_modules/neo.mjs/src/manager/Instance.mjs';
+import ConversationContainer   from '../../../../../../../../apps/agentos/view/fleet/conversation/Container.mjs';
+import ConversationInterrupt   from '../../../../../../../../apps/agentos/view/fleet/conversation/Interrupt.mjs';
+import ConversationMessageView from '../../../../../../../../apps/agentos/view/fleet/conversation/MessageView.mjs';
+import EngineInterruptPart     from '../../../../../../../../node_modules/neo.mjs/src/chat/part/Interrupt.mjs';
+import PlanPartComponent       from '../../../../../../../../apps/agentos/view/fleet/conversation/PlanPartComponent.mjs';
+
+/**
+ * @summary Builds a controllable in-memory Fleet bridge fake for `listTranscripts`,
+ * `readTranscript`, and `openSeatStream` with explicit emit and close tracking per seat.
+ * @param {Object} [config={}]
+ * @returns {Object}
+ */
+function createMockConversationBridge({sessionsBySeat = {}, entriesBySession = {}} = {}) {
+    const
+        closedStreams = [],
+        openCalls     = [],
+        readCalls     = [],
+        streams       = new Map();
+
+    const bridge = {
+        async listTranscripts({agentId}) {
+            return {
+                agentId,
+                sessions: structuredClone(sessionsBySeat[agentId] ?? [])
+            }
+        },
+        async readTranscript({agentId, before = null, limit = 100, sessionId}) {
+            readCalls.push({agentId, before, limit, sessionId});
+
+            const all = structuredClone(entriesBySession[sessionId] ?? []);
+            let slice;
+
+            if (Number.isInteger(before)) {
+                const earlier = all.filter(entry => entry.seq < before);
+
+                slice = earlier.slice(-limit);
+                return {
+                    agentId,
+                    entries : slice,
+                    firstSeq: slice[0]?.seq ?? null,
+                    hasMore : earlier.length > slice.length,
+                    lastSeq : slice.at(-1)?.seq ?? null,
+                    sessionId
+                }
+            }
+
+            slice = all.slice(-limit);
+
+            return {
+                agentId,
+                entries : slice,
+                firstSeq: slice[0]?.seq ?? null,
+                hasMore : all.length > slice.length,
+                lastSeq : slice.at(-1)?.seq ?? null,
+                sessionId
+            }
+        },
+        openSeatStream(seatId, {after = 0, onEvent, sessionId = null} = {}) {
+            const entry = {after, closed: false, onEvent, seatId, sessionId};
+
+            openCalls.push({after, seatId, sessionId});
+            streams.set(seatId, entry);
+
+            return {
+                close() {
+                    if (entry.closed) return;
+                    entry.closed = true;
+                    closedStreams.push({after, seatId, sessionId})
+                }
+            }
+        }
+    };
+
+    return {
+        bridge,
+        closedStreams,
+        emit(seatId, frame) {
+            const target = streams.get(seatId);
+
+            // Intentionally allow emitting even after close to verify controller fencing!
+            target?.onEvent?.({
+                kind: 'seat-stream',
+                seatId,
+                ...frame
+            })
+        },
+        openCalls,
+        readCalls,
+        streams
+    }
+}
+
+/**
+ * @summary Waits for pending microtasks and a single macrotask turn so async controller loads settle.
+ * @returns {Promise<void>}
+ */
+const settle = () => new Promise(resolve => setTimeout(resolve, 15));
+
+test.describe('AgentOS.view.fleet.conversation.Container', () => {
+    test('renders honest non-active states for no-selection, unsupported protocol, stopped seat, and running seat without a session', async () => {
+        const
+            mock = createMockConversationBridge({
+                sessionsBySeat: {'acp-idle': []}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                list     = pane.getReference('message-list');
+
+            // Single-store invariant: MessageList binds directly to StateProvider's one Messages store
+            expect(list.store).toBe(provider.getStore('messages'));
+            expect(provider.getData('viewState')).toBe('no-selection');
+            expect(provider.getData('statusHeadline')).toContain('Select');
+
+            // 1. Agent that doesn't speak the protocol
+            pane.record = {
+                agentId    : 'ada-desktop',
+                displayName: 'Ada',
+                harnessType: 'claude-desktop',
+                state      : 'ok'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('unsupported-protocol');
+            expect(provider.getData('statusHeadline')).toContain('Ada');
+            expect(provider.getData('statusDetail')).toContain('Claude');
+            expect(provider.getData('statusNextStep')).toContain('Next step');
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 2. Stopped ACP seat
+            pane.record = {
+                agentId    : 'phoebe-stopped',
+                displayName: 'Phoebe',
+                harnessType: 'acp',
+                state      : 'off'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('stopped');
+            expect(provider.getData('statusHeadline')).toContain('Phoebe is stopped');
+            expect(provider.getData('statusNextStep').toLowerCase()).toContain('start phoebe');
+            expect(mock.openCalls).toHaveLength(0);
+
+            // 3. Running ACP seat without a session yet (still subscribes live so first turn activates it)
+            pane.record = {
+                agentId    : 'acp-idle',
+                displayName: 'Iris',
+                harnessType: 'acp',
+                state      : 'ok'
+            };
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('no-session');
+            expect(provider.getData('statusHeadline')).toContain('Iris has no session yet');
+            expect(provider.getData('statusNextStep')).toContain('Next step');
+            expect(mock.openCalls).toEqual([{after: 0, seatId: 'acp-idle', sessionId: null}]);
+
+            // Live arrival transitions the no-session seat directly into active conversation
+            mock.emit('acp-idle', {
+                data : {after: 0, seatId: 'acp-idle', sessionId: 'sess-new'},
+                event: 'ready'
+            });
+            mock.emit('acp-idle', {
+                data : {
+                    baseSeq  : 0,
+                    kind     : 'message',
+                    offset   : 0,
+                    role     : 'agent',
+                    seatId   : 'acp-idle',
+                    sessionId: 'sess-new',
+                    text     : 'Session started live!',
+                    totalLen : 21,
+                    turn     : 1
+                },
+                event: 'chunk'
+            });
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(provider.getData('liveStatus')).toBe('live');
+            expect(provider.getStore('messages').count).toBe(1);
+            expect(provider.getStore('messages').getAt(0).parts[0].text).toBe('Session started live!')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('AC-4: switching selected agents closes the prior stream and ignores late frames from the previous seat', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-a': [
+                        {agentId: 'seat-a', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-a', text: 'History from seat A.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                        {agentId: 'seat-a', kind: 'turn_end', seq: 2, sessionId: 'sess-a', stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                    ],
+                    'sess-b': [
+                        {agentId: 'seat-b', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-b', text: 'History from seat B.', ts: '2027-01-01T12:05:00.000Z', turn: 1},
+                        {agentId: 'seat-b', kind: 'turn_end', seq: 2, sessionId: 'sess-b', stopReason: 'end_turn', ts: '2027-01-01T12:05:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {
+                    'seat-a': [{sessionId: 'sess-a', title: 'Seat A session'}],
+                    'seat-b': [{sessionId: 'sess-b', title: 'Seat B session'}]
+                }
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const store = pane.getStateProvider().getStore('messages');
+
+            pane.record = {agentId: 'seat-a', displayName: 'Seat A', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(store.count).toBe(1);
+            expect(store.getAt(0).parts[0].text).toBe('History from seat A.');
+
+            // Switch to seat B while seat A keeps emitting live chunks and entries
+            pane.record = {agentId: 'seat-b', displayName: 'Seat B', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(mock.closedStreams.some(call => call.seatId === 'seat-a')).toBe(true);
+
+            // Seat A emits late frames after switch — every single one must be discarded!
+            mock.emit('seat-a', {
+                data : {baseSeq: 2, kind: 'message', offset: 0, role: 'agent', seatId: 'seat-a', sessionId: 'sess-a', text: 'STALE LEAK FROM SEAT A', totalLen: 22, turn: 2},
+                event: 'chunk'
+            });
+            mock.emit('seat-a', {
+                data : {
+                    entries  : [{agentId: 'seat-a', kind: 'message', role: 'agent', seq: 3, sessionId: 'sess-a', text: 'STALE ENTRY FROM SEAT A', ts: '2027-01-01T12:06:00.000Z', turn: 2}],
+                    fromSeq  : 3,
+                    seatId   : 'seat-a',
+                    sessionId: 'sess-a',
+                    toSeq    : 3
+                },
+                event: 'entries'
+            });
+
+            // Seat B emits its own live chunk
+            mock.emit('seat-b', {
+                data : {baseSeq: 2, kind: 'message', offset: 0, role: 'agent', seatId: 'seat-b', sessionId: 'sess-b', text: 'Live from seat B.', totalLen: 17, turn: 2},
+                event: 'chunk'
+            });
+
+            const allText = store.items.flatMap(rec => rec.parts.map(p => p.text ?? '')).join(' | ');
+
+            expect(allText).toContain('History from seat B.');
+            expect(allText).toContain('Live from seat B.');
+            expect(allText).not.toContain('seat A');
+            expect(allText).not.toContain('SEAT A')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('reachStart prepends older history via a second reducer without duplicating records, and gap reconnects from cursor', async () => {
+        // Build 12 turns so the newest page (pageLimit=24 -> 8 turns = 16 messages) overflows the
+        // 400px viewport and keeps scrollTop below reachStartThreshold until the reader scrolls up.
+        const entries = [];
+        let seq = 0;
+
+        for (let turn = 1; turn <= 12; turn++) {
+            const baseTs = Date.UTC(2027, 0, 1, 11, turn, 0);
+
+            entries.push(
+                {agentId: 'ada', kind: 'message', role: 'user', seq: ++seq, sessionId: 'sess-paged', text: `Turn ${turn} prompt`, ts: new Date(baseTs).toISOString(), turn},
+                {agentId: 'ada', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-paged', text: `Turn ${turn} reply`, ts: new Date(baseTs + 1000).toISOString(), turn},
+                {agentId: 'ada', kind: 'turn_end', seq: ++seq, sessionId: 'sess-paged', stopReason: 'end_turn', ts: new Date(baseTs + 2000).toISOString(), turn}
+            )
+        }
+
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {'sess-paged': entries},
+                sessionsBySeat  : {ada: [{sessionId: 'sess-paged', title: 'Paged session'}]}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                pageLimit       : 24,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                store      = pane.getStateProvider().getStore('messages');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            // Initial load read the newest 24 entries (turns 5..12 = 16 messages) and did NOT fetch earlier yet
+            expect(store.count).toBe(16);
+            expect(store.getAt(0).parts[0].text).toBe('Turn 5 prompt');
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Turn 12 reply');
+            expect(pane.getStateProvider().getData('hasMoreHistory')).toBe(true);
+
+            // Simulate MessageList reachStart -> prepends turns 1..4 in front via second reducer + temp store
+            const prepended = await controller.onReachStart();
+
+            expect(prepended).toBe(true);
+            expect(store.count).toBe(24);
+            expect(store.getAt(0).parts[0].text).toBe('Turn 1 prompt');
+            expect(store.getAt(1).parts[0].text).toBe('Turn 1 reply');
+            expect(store.getAt(8).parts[0].text).toBe('Turn 5 prompt');
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Turn 12 reply');
+            expect(pane.getStateProvider().getData('hasMoreHistory')).toBe(false);
+
+            // Trigger a gap frame on live stream -> closes and reopens from last committed seq (36)
+            mock.emit('ada', {data: {from: 37, gap: true}, event: 'gap'});
+
+            expect(mock.openCalls).toEqual([
+                {after: 36, seatId: 'ada', sessionId: 'sess-paged'},
+                {after: 36, seatId: 'ada', sessionId: 'sess-paged'}
+            ]);
+
+            // Deliver overlapping seq 36 + new seq 37 after reconnect -> zero duplicates
+            mock.emit('ada', {data: {after: 36, seatId: 'ada', sessionId: 'sess-paged'}, event: 'ready'});
+            mock.emit('ada', {
+                data: {
+                    entries: [
+                        entries.at(-1),
+                        {agentId: 'ada', kind: 'message', role: 'agent', seq: 37, sessionId: 'sess-paged', text: 'Post-gap message', ts: '2027-01-01T12:30:00.000Z', turn: 13}
+                    ],
+                    fromSeq  : 36,
+                    seatId   : 'ada',
+                    sessionId: 'sess-paged',
+                    toSeq    : 37
+                },
+                event: 'entries'
+            });
+
+            expect(store.count).toBe(25);
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Post-gap message')
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('PlanPartComponent and Engine-backed ConversationInterrupt render clean VDOM without raw JSON', () => {
+        const
+            planCmp = Neo.create(PlanPartComponent, {
+                expanded: true,
+                part    : {
+                    entries : [
+                        {content: 'Inspect translator', priority: 'high', status: 'completed'},
+                        {content: 'Verify UI states', status: 'in_progress'}
+                    ],
+                    id      : 'plan-1',
+                    planType: 'items',
+                    type    : 'plan'
+                }
+            }),
+            interruptCmp = Neo.create(ConversationInterrupt, {
+                part: {
+                    id        : 'perm-1',
+                    message   : 'execute: npm run test-unit',
+                    resolution: {
+                        decidedAt : '2027-01-01T12:00:05.000Z',
+                        decidedBy : '@tobiu',
+                        option    : {kind: 'allow_once', name: 'Allow once', optionId: 'allow-1'},
+                        outcome   : 'selected',
+                        resolvedAt: '2027-01-01T12:00:05.000Z'
+                    },
+                    type: 'interrupt'
+                }
+            });
+
+        try {
+            const
+                planVdom      = planCmp.getVdomRoot(),
+                detailsSlot   = interruptCmp.getReference('details'),
+                resolutionCmp = detailsSlot?.items?.[0],
+                resCn         = resolutionCmp?.vdom?.cn ?? [];
+
+            expect(planVdom.cn[0].cn[2].text).toBe('1/2 done');
+            expect(planVdom.cn[1].cn[0].cn).toHaveLength(2);
+            expect(planVdom.cn[1].cn[0].cn[0].cn[1].text).toBe('Inspect translator');
+
+            expect(interruptCmp instanceof EngineInterruptPart).toBe(true);
+            expect(interruptCmp.getReference('prompt')?.vdom?.cn?.[1]?.text).toBe('execute: npm run test-unit');
+            expect(resCn[0]?.text).toBe('Allow once · by @tobiu');
+            expect(resCn[1]?.tag).toBe('time');
+            expect(resCn[1]?.datetime).toBe('2027-01-01T12:00:05.000Z');
+            expect(resCn[1]?.text).toBeTruthy();
+            expect(interruptCmp.getReference('actions')?.hidden).toBe(true)
+        } finally {
+            planCmp.destroy();
+            interruptCmp.destroy()
+        }
+    });
+
+    test('ConversationMessageView uses Prompt for unstamped user turns, agent name for assistant cards, and renders failed turn reasons', () => {
+        const view = Neo.create(ConversationMessageView, {
+            agentName: 'Alpha',
+            record   : {
+                createdAt: '2027-01-01T12:00:00.000Z',
+                id       : 'm-cockpit',
+                metadata : {source: 'cockpit'},
+                parts    : [{id: 'p1', text: 'Run checks', type: 'text'}],
+                role     : 'user',
+                status   : 'complete'
+            }
+        });
+
+        try {
+            const
+                roleCmp  = view.getReference('role'),
+                errorCmp = view.getReference('error');
+
+            expect(roleCmp.text).toBe('Cockpit');
+            expect(view.cls).toContain('fm-conversation-origin-cockpit');
+            expect(view.vdom['data-origin']).toBe('cockpit');
+            expect(view.partModules.plan.module).toBe(PlanPartComponent);
+            expect(view.partModules.interrupt.module).toBe(ConversationInterrupt);
+            expect(view.partModules.text).toBeTruthy();
+            expect(errorCmp.hidden).toBe(true);
+
+            // Legacy source: 'operator' stays in the cockpit bucket
+            view.record = {
+                createdAt: '2027-01-01T12:01:00.000Z',
+                id       : 'm-operator',
+                metadata : {author: '@tobiu', source: 'operator'},
+                parts    : [{id: 'p2', text: 'Check PR', type: 'text'}],
+                role     : 'user',
+                status   : 'complete'
+            };
+            expect(roleCmp.text).toBe('Cockpit · @tobiu');
+            expect(view.cls).toContain('fm-conversation-origin-cockpit');
+            expect(view.vdom['data-origin']).toBe('cockpit');
+
+            // Wake turn swaps styling & label distinctly
+            view.record = {
+                createdAt: '2027-01-01T12:02:00.000Z',
+                id       : 'm-wake',
+                metadata : {author: '@neo-opus-ada', source: 'wake'},
+                parts    : [{id: 'p3', text: 'Review notice', type: 'text'}],
+                role     : 'user',
+                status   : 'complete'
+            };
+            expect(roleCmp.text).toBe('Wake · @neo-opus-ada');
+            expect(view.cls).toContain('fm-conversation-origin-wake');
+            expect(view.cls).not.toContain('fm-conversation-origin-cockpit');
+            expect(view.vdom['data-origin']).toBe('wake');
+
+            // Unstamped user turn uses neutral 'Prompt' instead of guessing 'You'
+            view.record = {
+                createdAt: '2027-01-01T12:03:00.000Z',
+                id       : 'm-plain',
+                metadata : {},
+                parts    : [{id: 'p4', text: 'Plain turn', type: 'text'}],
+                role     : 'user',
+                status   : 'complete'
+            };
+            expect(roleCmp.text).toBe('Prompt');
+            expect(view.cls).not.toContain('fm-conversation-origin-wake');
+            expect(view.vdom['data-origin']).toBeUndefined();
+
+            // Assistant card shows the agent's own name and surfaces failed turn reason even with zero parts
+            view.record = {
+                createdAt: '2027-01-01T12:04:00.000Z',
+                id       : 'm-fail-empty',
+                metadata : {error: {code: 'error', message: 'Upstream model timed out after 30s'}},
+                parts    : [],
+                role     : 'assistant',
+                status   : 'failed'
+            };
+            expect(roleCmp.text).toBe('Alpha');
+            expect(errorCmp.hidden).toBe(false);
+            expect(errorCmp.text).toBe('Upstream model timed out after 30s');
+
+            // Failed turn WITH prior text also shows its failure reason
+            view.record = {
+                createdAt: '2027-01-01T12:05:00.000Z',
+                id       : 'm-fail-after-text',
+                metadata : {error: {code: 'error', message: 'HTTP 429 rate limit exceeded'}},
+                parts    : [{id: 'p5', text: 'Partial answer before error.', type: 'text'}],
+                role     : 'assistant',
+                status   : 'failed'
+            };
+            expect(roleCmp.text).toBe('Alpha');
+            expect(errorCmp.hidden).toBe(false);
+            expect(errorCmp.text).toBe('HTTP 429 rate limit exceeded');
+
+            // Successful assistant card hides the error banner
+            view.record = {
+                createdAt: '2027-01-01T12:06:00.000Z',
+                id       : 'm-ok',
+                metadata : {},
+                parts    : [{id: 'p6', text: 'Clean finish.', type: 'text'}],
+                role     : 'assistant',
+                status   : 'complete'
+            };
+            expect(errorCmp.hidden).toBe(true)
+        } finally {
+            view.destroy()
+        }
+    });
+
+    test('older pages spanning the middle of a turn prepend all older parts in front without dropping any tool calls', async () => {
+        // Build 1 earlier turn + 1 giant turn with 25 tool calls + 2 text blocks spanning 3 pages (pageLimit = 10)
+        const entries = [
+            {agentId: 'ada', kind: 'message', role: 'user', seq: 1, sessionId: 'sess-split', text: 'Turn 1 prompt', ts: '2027-01-01T11:00:00.000Z', turn: 1},
+            {agentId: 'ada', kind: 'message', role: 'agent', seq: 2, sessionId: 'sess-split', text: 'Turn 1 reply', ts: '2027-01-01T11:00:01.000Z', turn: 1},
+            {agentId: 'ada', kind: 'turn_end', seq: 3, sessionId: 'sess-split', stopReason: 'end_turn', ts: '2027-01-01T11:00:02.000Z', turn: 1},
+            {agentId: 'ada', kind: 'message', role: 'user', seq: 4, sessionId: 'sess-split', text: 'Run all 25 checks', ts: '2027-01-01T11:01:00.000Z', turn: 2}
+        ];
+
+        let seq = 4;
+
+        for (let i = 1; i <= 25; i++) {
+            entries.push({
+                agentId   : 'ada',
+                kind      : 'tool_call',
+                rawInput  : {step: i},
+                rawOutput : {ok: true},
+                seq       : ++seq,
+                sessionId : 'sess-split',
+                status    : 'completed',
+                title     : `Check #${i}`,
+                toolCallId: `tc-split-${i}`,
+                toolKind  : 'execute',
+                ts        : new Date(Date.UTC(2027, 0, 1, 11, 1, i)).toISOString(),
+                turn      : 2
+            });
+
+            if (i === 12) {
+                entries.push({
+                    agentId: 'ada', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-split',
+                    text   : 'Mid-turn progress update.', ts: '2027-01-01T11:01:12.500Z', turn: 2
+                })
+            }
+        }
+
+        entries.push(
+            {agentId: 'ada', kind: 'message', role: 'agent', seq: ++seq, sessionId: 'sess-split', text: 'All 25 checks finished.', ts: '2027-01-01T11:02:00.000Z', turn: 2},
+            {agentId: 'ada', kind: 'turn_end', seq: ++seq, sessionId: 'sess-split', stopReason: 'end_turn', ts: '2027-01-01T11:02:01.000Z', turn: 2}
+        );
+
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {'sess-split': entries},
+                sessionsBySeat  : {ada: [{sessionId: 'sess-split', title: 'Split turn session'}]}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride  : mock.bridge,
+                pageLimit       : 10,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            // Initial page only has tail of turn 2 (8 tool calls + final text)
+            expect(store.count).toBe(1);
+            expect(provider.getData('hasMoreHistory')).toBe(true);
+
+            // Page backward until start of transcript
+            let pagesLoaded = 0;
+
+            while (provider.getData('hasMoreHistory') && pagesLoaded < 10) {
+                const loaded = await controller.onReachStart();
+
+                expect(loaded).toBe(true);
+                pagesLoaded++
+            }
+
+            expect(provider.getData('hasMoreHistory')).toBe(false);
+            expect(store.count).toBe(4);
+            expect(store.getAt(0).parts[0].text).toBe('Turn 1 prompt');
+            expect(store.getAt(1).parts[0].text).toBe('Turn 1 reply');
+            expect(store.getAt(2).parts[0].text).toBe('Run all 25 checks');
+
+            const
+                turn2Asst = store.getAt(3),
+                toolIds   = turn2Asst.parts.filter(p => p.type === 'toolCall').map(p => p.id),
+                texts     = turn2Asst.parts.filter(p => p.type === 'text').map(p => p.text);
+
+            expect(turn2Asst.status).toBe('complete');
+            expect(toolIds).toEqual(Array.from({length: 25}, (_, i) => `tc-split-${i + 1}`));
+            expect(texts).toEqual(['Mid-turn progress update.', 'All 25 checks finished.']);
+            // Distinct part IDs across cross-page text blocks
+            expect(new Set(turn2Asst.parts.map(p => p.id)).size).toBe(turn2Asst.parts.length)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('unexpected stream close shows Reconnecting, reconnects from cursor with growing backoff, and replaced stops reconnecting', async () => {
+        const
+            mock = createMockConversationBridge({
+                entriesBySession: {
+                    'sess-live': [
+                        {agentId: 'ada', kind: 'message', role: 'agent', seq: 1, sessionId: 'sess-live', text: 'Initial history.', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                        {agentId: 'ada', kind: 'turn_end', seq: 2, sessionId: 'sess-live', stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                    ]
+                },
+                sessionsBySeat: {ada: [{sessionId: 'sess-live', title: 'Live session'}]}
+            }),
+            pane = Neo.create(ConversationContainer, {
+                bridgeOverride       : mock.bridge,
+                reconnectDelayMs     : 0,
+                reconnectFloorMs     : 15,
+                reconnectMaxBackoffMs: 60
+            });
+
+        try {
+            const
+                controller = pane.getController(),
+                provider   = pane.getStateProvider(),
+                store      = provider.getStore('messages');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            mock.emit('ada', {data: {after: 2, seatId: 'ada', sessionId: 'sess-live'}, event: 'ready'});
+            expect(provider.getData('liveStatus')).toBe('live');
+            expect(provider.getData('headerBadgeLabel')).toBe('Live');
+
+            // Verify growing exponential backoff calculation (15 -> 30 -> 60 -> 60)
+            expect(controller.computeReconnectDelay(true)).toBe(15);
+            expect(controller.computeReconnectDelay(true)).toBe(30);
+            expect(controller.computeReconnectDelay(true)).toBe(60);
+            expect(controller.computeReconnectDelay(true)).toBe(60);
+            controller.reconnectAttempts = 0;
+
+            // Server stops and drops the stream
+            mock.emit('ada', {data: {reason: 'stream ended'}, event: 'closed'});
+            expect(provider.getData('liveStatus')).toBe('reconnecting');
+            expect(provider.getData('headerBadgeLabel')).toBe('Reconnecting');
+
+            // Reconnect fires after floor delay from last committed cursor (after: 2)
+            await expect.poll(() => mock.openCalls.length).toBe(2);
+            expect(mock.openCalls[1]).toEqual({after: 2, seatId: 'ada', sessionId: 'sess-live'});
+
+            // Server comes back, delivers ready + new words
+            mock.emit('ada', {data: {after: 2, seatId: 'ada', sessionId: 'sess-live'}, event: 'ready'});
+            mock.emit('ada', {
+                data : {
+                    entries  : [{agentId: 'ada', kind: 'message', role: 'agent', seq: 3, sessionId: 'sess-live', text: 'Back online!', ts: '2027-01-01T12:01:00.000Z', turn: 2}],
+                    fromSeq  : 3,
+                    seatId   : 'ada',
+                    sessionId: 'sess-live',
+                    toSeq    : 3
+                },
+                event: 'entries'
+            });
+
+            expect(provider.getData('liveStatus')).toBe('live');
+            expect(controller.reconnectAttempts).toBe(0);
+            expect(store.getAt(store.count - 1).parts[0].text).toBe('Back online!');
+
+            // Terminal replaced event halts reconnects permanently
+            mock.emit('ada', {data: {reason: 'Stream moved to another window'}, event: 'replaced'});
+            expect(provider.getData('liveStatus')).toBe('replaced');
+            expect(provider.getData('headerBadgeLabel')).toBe('Replaced');
+
+            await new Promise(resolve => setTimeout(resolve, 80));
+            expect(mock.openCalls.length).toBe(2)
+        } finally {
+            pane.destroy()
+        }
+    });
+
+    test('error state exposes a working Try again button that reloads the selected seat', async () => {
+        let failFirst = true;
+
+        const
+            bridge = {
+                async listTranscripts({agentId}) {
+                    if (failFirst) {
+                        failFirst = false;
+                        throw new Error('Fleet server unreachable')
+                    }
+                    return {agentId, sessions: [{sessionId: 'sess-ok', title: 'Recovered'}]}
+                },
+                async readTranscript({agentId, sessionId}) {
+                    return {
+                        agentId,
+                        entries  : [
+                            {agentId, kind: 'message', role: 'agent', seq: 1, sessionId, text: 'Loaded after retry!', ts: '2027-01-01T12:00:00.000Z', turn: 1},
+                            {agentId, kind: 'turn_end', seq: 2, sessionId, stopReason: 'end_turn', ts: '2027-01-01T12:00:01.000Z', turn: 1}
+                        ],
+                        firstSeq : 1,
+                        hasMore  : false,
+                        lastSeq  : 2,
+                        sessionId
+                    }
+                },
+                openSeatStream() {
+                    return {close() {}}
+                }
+            },
+            pane   = Neo.create(ConversationContainer, {
+                bridgeOverride  : bridge,
+                reconnectDelayMs: 0
+            });
+
+        try {
+            const
+                provider = pane.getStateProvider(),
+                retryBtn = pane.getReference('state-retry-button');
+
+            pane.record = {agentId: 'ada', displayName: 'Ada', harnessType: 'acp', state: 'ok'};
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('error');
+            expect(provider.getData('statusNextStep')).not.toContain('select the agent again');
+            expect(retryBtn.hidden).toBe(false);
+            expect(retryBtn.text).toBe('Try again');
+
+            // Clicking Try again reloads the same seat without needing to switch agents
+            pane.getController().onRetryClick();
+            await settle();
+
+            expect(provider.getData('viewState')).toBe('active');
+            expect(retryBtn.hidden).toBe(true);
+            expect(provider.getStore('messages').getAt(0).parts[0].text).toBe('Loaded after retry!')
+        } finally {
+            pane.destroy()
+        }
+    })
+});

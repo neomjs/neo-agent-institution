@@ -276,6 +276,15 @@ class VesselContainer extends Workspace {
     }
 
     /**
+     * @summary Resolve the live {@link AgentOS.view.fleet.conversation.Container} instance whether
+     * it is docked, parked, vesseled, or in flight home without materializing one.
+     * @returns {Neo.container.Base|null} The conversation pane, or `null` before materialization.
+     */
+    getConversationPane() {
+        return this.getLivePane('conversation')
+    }
+
+    /**
      * @summary Delegates live detached window ID lookup to
      * {@link AgentOS.util.CockpitVesselBridge#getDetachedWindowIds}.
      * @param {String|null} [windowId=null] Optional single vessel window ID to validate instead of scanning all vessels.

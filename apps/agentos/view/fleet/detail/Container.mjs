@@ -378,6 +378,7 @@ class AgentDetail extends Container {
         Object.assign(me.vdom, {role: 'region', 'aria-label': 'Agent detail'});
         me.shellTools?.length && (me.getReference('detail-tabs').headerActions = me.shellTools);
         me.getReference('seat-sleep')?.on({sleepChanged: data => me.fire('seatSleepChanged', data)});
+        me.getReference('seat-window-target')?.on({windowTargetChanged: data => me.fire('seatWindowTargetChanged', data)});
 
         configPane?.set({
             agentDefinitionsStore: me.agentDefinitions,

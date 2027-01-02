@@ -822,7 +822,7 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
             onEvent: frame => browserEvents.push(frame)
         });
 
-        await expect.poll(() => browserEvents.length).toBe(1);
+        await expect.poll(() => browserEvents.length).toBe(2);
         expect(browserCalls[0]).toEqual({
             accept: 'text/event-stream',
             auth  : `Bearer ${testBearer}`,
@@ -832,6 +832,13 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
             data  : {entries: [{seq: 4, text: 'live'}], fromSeq: 4, toSeq: 4},
             event : 'entries',
             id    : '4',
+            kind  : 'seat-stream',
+            seatId: 'seat-b'
+        });
+        expect(browserEvents[1]).toMatchObject({
+            data  : {reason: 'stream ended'},
+            event : 'closed',
+            id    : null,
             kind  : 'seat-stream',
             seatId: 'seat-b'
         });
@@ -862,7 +869,9 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
         });
 
         openBridge.openSeatStream('seat-batch', {
-            onEvent: frame => allIds.push(frame.id)
+            onEvent: frame => {
+                if (frame.event === 'entries') allIds.push(frame.id)
+            }
         });
 
         await expect.poll(() => allIds).toEqual(['1', '2']);
@@ -904,5 +913,54 @@ test.describe('installFleetBridge — App-Worker wiring of the dev-server app<->
         await new Promise(resolve => setTimeout(resolve, 25));
         expect(capturedSignal.aborted).toBe(true);
         expect(closedIds).toEqual(['1'])
+    });
+
+    test('exposes the four seat window-target verbs across direct-browser and shell transports while preserving FLEET_WIRE_METHODS key parity', async () => {
+        const
+            sent   = [],
+            bridge = installFleetBridge({
+                bearerToken: testBearer,
+                fetchImpl  : async (_url, init) => {
+                    const body = JSON.parse(init.body);
+                    sent.push(body);
+
+                    if (body.method === 'applySeatWindowTarget') {
+                        return {
+                            json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.unsupportedMethod, {
+                                error: "fleet: method 'applySeatWindowTarget' is not on the control surface"
+                            })
+                        }
+                    }
+
+                    return {
+                        json: async () => createFleetWireResponse(FLEET_WIRE_RESPONSE_STATES.ok, {
+                            result: {echo: body.method, params: body.params}
+                        })
+                    }
+                },
+                target: {},
+                url   : fleetUrl
+            });
+
+        expect(Object.keys(bridge).sort()).toEqual([...FLEET_WIRE_METHODS].sort());
+
+        await expect(bridge.getSeatWindowState({agentId: 'ada'})).resolves.toEqual({echo: 'getSeatWindowState', params: {agentId: 'ada'}});
+        await expect(bridge.adoptSeatWindowTarget({agentId: 'ada'})).resolves.toEqual({echo: 'adoptSeatWindowTarget', params: {agentId: 'ada'}});
+        await expect(bridge.setSeatWindowTarget({agentId: 'ada', target: null})).resolves.toEqual({echo: 'setSeatWindowTarget', params: {agentId: 'ada', target: null}});
+
+        let unsupportedError = null;
+        try {
+            await bridge.applySeatWindowTarget({agentId: 'ada'})
+        } catch (error) {
+            unsupportedError = error
+        }
+
+        expect(unsupportedError?.fleetWireState).toBe(FLEET_WIRE_RESPONSE_STATES.unsupportedMethod);
+        expect(sent.map(entry => entry.method)).toEqual([
+            'getSeatWindowState',
+            'adoptSeatWindowTarget',
+            'setSeatWindowTarget',
+            'applySeatWindowTarget'
+        ])
     });
 });
